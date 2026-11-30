@@ -488,6 +488,14 @@ export function getHistory(recordType, id) {
   ).all(recordType, id);
 }
 
+export function getLatestAssemblyDate(through) {
+  return getDB().prepare("SELECT date FROM assembly_records WHERE date <= ? ORDER BY date DESC LIMIT 1").get(through)?.date ?? null;
+}
+
+export function getLatestInjectionDate(through) {
+  return getDB().prepare("SELECT date FROM injection_records WHERE date <= ? ORDER BY date DESC LIMIT 1").get(through)?.date ?? null;
+}
+
 export function getAssemblyEntriesForDate(date) {
   return getDB()
     .prepare("SELECT * FROM assembly_records WHERE date = ? ORDER BY line ASC, id ASC")

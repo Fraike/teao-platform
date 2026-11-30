@@ -1,7 +1,7 @@
 .container {
-  max-width: 1040px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 40px 24px 32px;
+  padding: 30px 24px 32px;
 }
 
 .containerMobile {
@@ -103,3 +103,21 @@
   font-size: 12px;
   color: #b0b8c4;
 }
+
+.shortcuts {
+  padding: 12px 16px;
+  border: 1px solid #dce5ef;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.shortcuts > summary {
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 650;
+  color: #23405d;
+}
+
+.shortcuts[open] > summary { margin-bottom: 16px; }
+
+.moduleLink { display: block; height: 100%; }

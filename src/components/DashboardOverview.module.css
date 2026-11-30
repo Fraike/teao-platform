@@ -1,0 +1,120 @@
+.overview {
+  margin-bottom: 24px;
+  color: #13263a;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 18px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #cbd8e4;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 36px);
+  line-height: 1.17;
+}
+
+.period,
+.note {
+  margin: 8px 0 0;
+  color: #526477;
+  font-size: 13px;
+}
+
+.grid,
+.reportRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.reportRow { grid-column: 1 / -1; }
+
+.card {
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #dce5ef;
+  border-top: 3px solid var(--card-accent);
+  border-radius: 10px;
+  padding: 15px 18px;
+}
+
+.people { --card-accent: #385c91; }
+.standards { --card-accent: #775223; }
+.production { --card-accent: #1c6c63; }
+.quotes { --card-accent: #675193; }
+
+.cardHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.cardHeading h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.cardHeading a {
+  color: #1d5593;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(70px, 100%), 1fr));
+  gap: 10px 14px;
+  margin: 14px 0 0;
+}
+
+.metrics dt {
+  font-size: 13px;
+  color: #526477;
+}
+
+.metrics dd {
+  margin: 2px 0 0;
+  font-size: clamp(20px, 3vw, 27px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+
+.metrics > :first-child dd { color: var(--card-accent); }
+
+.publications {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 2px 0 0;
+  border-top: 1px solid #e4ebf2;
+}
+
+.publications li + li { border-top: 1px solid #eef2f7; }
+
+.publications a {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) max-content;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 0;
+  color: #284e78;
+  font-size: 13px;
+}
+
+.publications strong,
+.publications span { overflow-wrap: anywhere; }
+.publications time { color: #526477; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 767px) {
+  .grid,
+  .reportRow { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 14px; }
+}

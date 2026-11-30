@@ -289,6 +289,18 @@ export function listQuotations({ keyword = "", market = "", dateFrom = "", dateT
   return { data: rows.map(rowToSummary), total, page: safePage, pageSize: safePageSize };
 }
 
+export function getDashboardQuotationCounts({ start, end }, owner) {
+  const scope = owner === null ? {} : { owner };
+  return getDB().prepare(`
+    SELECT COUNT(*) AS total,
+           COUNT(CASE WHEN market = 'domestic' THEN 1 END) AS domestic,
+           COUNT(CASE WHEN market = 'international' THEN 1 END) AS international
+    FROM quotations
+    WHERE julianday(created_at) >= julianday(@start) AND julianday(created_at) < julianday(@end)
+      ${owner === null ? "" : "AND created_by = @owner"}
+  `).get({ start, end, ...scope });
+}
+
 export function getQuotation(id) {
   return rowToQuotation(getDB().prepare("SELECT * FROM quotations WHERE id = ?").get(id));
 }

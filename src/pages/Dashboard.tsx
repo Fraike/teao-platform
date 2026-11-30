@@ -1,5 +1,6 @@
 import { useTabPageAdapter } from "../lib/tabPageContext";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { DashboardOverview } from "../components/DashboardOverview";
 import { Card, Row, Col } from "antd";
 import {
   TeamOutlined,
@@ -24,7 +25,6 @@ type SystemEntry = { key: string; title: string; description: string; icon: Reac
 
 export function Dashboard() {
   useTabPageAdapter();
-  const navigate = useNavigate();
   const isMobile = useIsMobile();
   const user = useAuthStore((s) => s.user);
 
@@ -49,43 +49,47 @@ export function Dashboard() {
 
   return (
     <div className={isMobile ? `${styles.container} ${styles.containerMobile}` : styles.container}>
-      {/* Categorized Modules */}
-      {Object.entries(grouped).map(([category, items]) => (
-        <div key={category} className={styles.section}>
-          <div className={styles.sectionHeader}>
-            <span className={styles.sectionDot} style={{ background: items[0].color }} />
-            <span className={styles.sectionTitle}>{category}</span>
-            <span className={styles.sectionCount}>· {items.length} 个模块</span>
-          </div>
+      {user && <DashboardOverview key={JSON.stringify([user.id, user.username, user.role, user.permissions])} />}
+      <details className={styles.shortcuts}>
+        <summary>快捷操作</summary>
+        {Object.entries(grouped).map(([category, items]) => (
+          <div key={category} className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionDot} style={{ background: items[0].color }} />
+              <span className={styles.sectionTitle}>{category}</span>
+              <span className={styles.sectionCount}>· {items.length} 个模块</span>
+            </div>
 
-          <Row gutter={[14, 14]}>
-            {items.map((sys) => (
-              <Col xs={24} sm={12} md={8} key={sys.key}>
-                <Card
-                  hoverable
-                  className={`${styles.moduleCard}`}
-                  style={{ borderLeft: `3px solid ${sys.color}` }}
-                  styles={{ body: { padding: 0 } }}
-                  onClick={() => navigate(sys.path)}
-                >
-                  <div className={styles.moduleInner}>
-                    <div
-                      className={styles.moduleIconBox}
-                      style={{ background: `${sys.color}14`, color: sys.color }}
+            <Row gutter={[14, 14]}>
+              {items.map((sys) => (
+                <Col xs={24} sm={12} md={8} key={sys.key}>
+                  <Link className={styles.moduleLink} to={sys.path}>
+                    <Card
+                      hoverable
+                      className={`${styles.moduleCard}`}
+                      style={{ borderLeft: `3px solid ${sys.color}` }}
+                      styles={{ body: { padding: 0 } }}
                     >
-                      {sys.icon}
-                    </div>
-                    <div className={styles.moduleText}>
-                      <div className={styles.moduleName}>{sys.title}</div>
-                      <div className={styles.moduleDesc}>{sys.description}</div>
-                    </div>
-                  </div>
-                </Card>
-              </Col>
-            ))}
-          </Row>
-        </div>
-      ))}
+                      <div className={styles.moduleInner}>
+                        <div
+                          className={styles.moduleIconBox}
+                          style={{ background: `${sys.color}14`, color: sys.color }}
+                        >
+                          {sys.icon}
+                        </div>
+                        <div className={styles.moduleText}>
+                          <div className={styles.moduleName}>{sys.title}</div>
+                          <div className={styles.moduleDesc}>{sys.description}</div>
+                        </div>
+                      </div>
+                    </Card>
+                  </Link>
+                </Col>
+              ))}
+            </Row>
+          </div>
+        ))}
+      </details>
     </div>
   );
 }

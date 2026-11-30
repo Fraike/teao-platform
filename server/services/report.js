@@ -7,6 +7,8 @@ import {
   getInjectionEntriesForDate,
   getInjectionEntriesForRange,
   getInjectionReportPage,
+  getLatestAssemblyDate,
+  getLatestInjectionDate,
 } from "./production-store.js";
 
 // ---- aggregation ----
@@ -115,6 +117,22 @@ function aggregateLocalInjection(records) {
     },
     rawCount: records.length,
   };
+}
+
+export function getRecentAssemblySummary(through) {
+  const date = getLatestAssemblyDate(through);
+  if (!date) return null;
+  const { rawCount, summary } = aggregateLocalAssembly(getAssemblyEntriesForDate(date));
+  if (!rawCount) return null;
+  return { date, plan: summary.totalPlanQty, actual: summary.totalActualQty, defects: summary.totalDefects, rate: summary.avgAchievementRate };
+}
+
+export function getRecentInjectionSummary(through) {
+  const date = getLatestInjectionDate(through);
+  if (!date) return null;
+  const { rawCount, summary } = aggregateLocalInjection(getInjectionEntriesForDate(date));
+  if (!rawCount) return null;
+  return { date, actual: summary.totalQty, defects: summary.totalDefects, rate: summary.avgQualifiedRate };
 }
 
 // ---- WeCom content builder ----

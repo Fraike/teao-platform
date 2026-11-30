@@ -15,6 +15,7 @@
   },
   "include": [
     "server/routes/ai.ts",
+    "server/routes/dashboard.ts",
     "server/services/ai-*.ts",
     "server/routes/products.ts",
     "server/routes/automation-data.ts",

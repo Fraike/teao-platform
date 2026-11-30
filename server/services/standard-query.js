@@ -104,6 +104,32 @@ export function listStandardPage(options={}) {
   return structuredClone(result);
 }
 
+export function getDashboardStandardCounts({ start, end }) {
+  const d = getDB();
+  const firstPublications = `WITH first_publications AS (
+    SELECT standard_id, model, published_at,
+      ROW_NUMBER() OVER (PARTITION BY standard_id ORDER BY julianday(published_at), version_no, id) AS position
+    FROM product_standard_versions
+    WHERE status IN ('published', 'archived', 'obsolete')
+      AND julianday(published_at) < julianday(@end)
+  )`;
+  const { firstPublished, active } = d.prepare(`${firstPublications}
+    SELECT COUNT(CASE WHEN position = 1 AND julianday(published_at) >= julianday(@start) THEN 1 END) AS firstPublished,
+      (SELECT COUNT(DISTINCT standard_id) FROM product_standard_versions WHERE status = 'published') AS active
+    FROM first_publications
+  `).get({ start, end });
+  const recent = d.prepare(`${firstPublications}
+    SELECT s.id, s.serial_no AS serialNo, COALESCE(f.model, '') AS model,
+      date(f.published_at, '+8 hours') AS firstPublishedOn
+    FROM first_publications f
+    JOIN product_standards s ON s.id = f.standard_id
+    WHERE f.position = 1
+    ORDER BY julianday(f.published_at) DESC, s.serial_no, s.id
+    LIMIT 5
+  `).all({ end });
+  return { firstPublished, active, recent };
+}
+
 export function listPendingStandardNotifications(user,{limit=20}={}) {
   if(!user) return {total:0,items:[]};
   const d=getDB(),params={userId:user.id,userName:user.name||user.username||''};

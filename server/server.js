@@ -1,3 +1,4 @@
+import { registerDashboardRoutes } from "./routes/dashboard.ts";
 import { registerAiRoutes } from './routes/ai.ts';
 import { registerStartupDiagnostics } from "./routes/startup-diagnostics.ts";
 import express from "express";
@@ -48,6 +49,7 @@ app.get("/api/health", (_req, res) => res.json({ ok: true, service: "teao-api" }
 // ---- routes ----
 
 registerAiRoutes(app);
+registerDashboardRoutes(app);
 registerHistoryRoutes(app);
 registerQuotationRoutes(app);
 registerProductionRoutes(app);

@@ -70,12 +70,12 @@ function normalizeEmployee(emp) {
   };
 }
 
-function readEmployeesUnsafe() {
+function readEmployeesUnsafe(strict = false) {
   try {
-    if (!fs.existsSync(EMPLOYEES_FILE)) return [];
     const data = JSON.parse(fs.readFileSync(EMPLOYEES_FILE, "utf-8"));
     return (data.employees || data).map(normalizeEmployee);
-  } catch {
+  } catch (error) {
+    if (strict && error.code !== "ENOENT") throw error;
     return [];
   }
 }
@@ -160,8 +160,8 @@ export async function initEmployeeData() {
   });
 }
 
-export function listEmployees(status) {
-  let list = readEmployeesUnsafe(); // read-only, no lock needed
+export function listEmployees(status, { strict = false } = {}) {
+  let list = readEmployeesUnsafe(strict); // read-only, no lock needed
   if (status === "active") list = list.filter((e) => e.status === "active");
   if (status === "resigned") list = list.filter((e) => e.status === "resigned");
   return list;
