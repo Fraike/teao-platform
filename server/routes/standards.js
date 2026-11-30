@@ -88,14 +88,15 @@ export function registerStandardRoutes(app) {
       if (req.query.all === "true" && (typeof category !== "string" || !category.trim())) {
         return res.status(400).json({ error: "全量查询必须指定分类" });
       }
-      const onlyPublished = !canEdit(req.user) && !canReview(req.user);
+      const publishedOnly = req.query.publishedOnly === "true";
+      const onlyPublished = publishedOnly || (!canEdit(req.user) && !canReview(req.user));
       const result = listStandardPage({
         category: category || undefined,
         status: status || undefined,
         standardType: standardType || undefined,
         search: search || undefined,
         onlyPublished,
-        reviewerId: onlyPublished ? req.user.id : undefined,
+        reviewerId: onlyPublished && !publishedOnly ? req.user.id : undefined,
         includeObsolete: req.query.includeObsolete === "true",
         excludeObsolete: req.query.excludeObsolete === "true",
         serialNo: req.query.serialNo, customer: req.query.customer, model: req.query.model, customerPartNo: req.query.customerPartNo,

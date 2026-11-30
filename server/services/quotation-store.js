@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { DATA_DIR } from "../config.js";
+import { maxQuotationProjectCodeLength, normalizeQuotationProjectCode } from "../shared/quotation-project-code.ts";
+import { applyProjectCodes, previewProjectCodes } from "./quotation-project-backfill.js";
 
 const DB_PATH = process.env.QUOTATION_DB_PATH || path.join(DATA_DIR, "quotation.db");
 let db = null;
@@ -30,6 +32,7 @@ export function initQuotationDB() {
       id TEXT PRIMARY KEY,
       market TEXT NOT NULL CHECK (market IN ('domestic', 'international')),
       quote_no TEXT NOT NULL,
+      project_code TEXT NOT NULL DEFAULT '',
       quote_date TEXT NOT NULL,
       customer_name TEXT NOT NULL,
       currency TEXT NOT NULL DEFAULT '',
@@ -66,6 +69,9 @@ export function initQuotationDB() {
   }
   if (!columns.some((column) => column.name === "actual_quoter_name")) {
     database.exec("ALTER TABLE quotations ADD COLUMN actual_quoter_name TEXT NOT NULL DEFAULT ''");
+  }
+  if (!columns.some((column) => column.name === "project_code")) {
+    database.exec("ALTER TABLE quotations ADD COLUMN project_code TEXT NOT NULL DEFAULT ''");
   }
   database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_legacy_history_id ON quotations(legacy_history_id)");
 }
@@ -153,7 +159,12 @@ function validateQuotation(market, quotation) {
   });
   if (market === "domestic") validateDomesticMolds(quotation);
 
-  const snapshot = JSON.stringify(quotation);
+  const { projectCode: inputCode, ...quoteMeta } = quotation.quoteMeta;
+  const projectCode = market === "domestic"
+    ? asText(normalizeQuotationProjectCode(inputCode), "项目代号", { max: maxQuotationProjectCodeLength })
+    : "";
+  if (projectCode) quoteMeta.projectCode = projectCode;
+  const snapshot = JSON.stringify({ ...quotation, quoteMeta });
   if (Buffer.byteLength(snapshot, "utf8") > 15 * 1024 * 1024) {
     throw validationError("报价内容过大，单份报价不能超过15MB");
   }
@@ -169,6 +180,7 @@ function validateQuotation(market, quotation) {
   return {
     market,
     quoteNo,
+    projectCode,
     quoteDate,
     customerName,
     currency: asText(quotation.quoteMeta.currency, "币种", { max: 30 }),
@@ -185,6 +197,7 @@ function rowToQuotation(row) {
     id: row.id,
     market: row.market,
     quoteNo: row.quote_no,
+    projectCode: row.project_code,
     quoteDate: row.quote_date,
     customerName: row.customer_name,
     currency: row.currency,
@@ -221,6 +234,7 @@ function rowToSummary(row) {
     id: summary.id,
     market: summary.market,
     quoteNo: summary.quote_no,
+    projectCode: summary.project_code,
     quoteDate: summary.quote_date,
     customerName: summary.customer_name,
     currency: summary.currency,
@@ -242,7 +256,7 @@ export function listQuotations({ keyword = "", market = "", dateFrom = "", dateT
   const params = {};
 
   if (keyword) {
-    conditions.push("(quote_no LIKE @keyword OR customer_name LIKE @keyword OR sales_name LIKE @keyword OR actual_quoter_name LIKE @keyword)");
+    conditions.push("(quote_no LIKE @keyword OR customer_name LIKE @keyword OR sales_name LIKE @keyword OR actual_quoter_name LIKE @keyword OR project_code LIKE @keyword)");
     params.keyword = `%${keyword.trim()}%`;
   }
   if (market === "domestic" || market === "international") {
@@ -291,10 +305,10 @@ export function createQuotation({ market, quotation }, user) {
   database.transaction(() => {
     database.prepare(`
       INSERT INTO quotations (
-        id, market, quote_no, quote_date, customer_name, currency, sales_name, actual_quoter_name, product_count,
+        id, market, quote_no, project_code, quote_date, customer_name, currency, sales_name, actual_quoter_name, product_count,
         total_amount, quotation_json, created_at, updated_at, created_by, updated_by
       ) VALUES (
-        @id, @market, @quoteNo, @quoteDate, @customerName, @currency, @salesName, @actualQuoterName, @productCount,
+        @id, @market, @quoteNo, @projectCode, @quoteDate, @customerName, @currency, @salesName, @actualQuoterName, @productCount,
         @totalAmount, @quotationJson, @createdAt, @updatedAt, @createdBy, @updatedBy
       )
     `).run({ ...values, id, actualQuoterName, createdAt: now, updatedAt: now, createdBy: createdBy || "unknown", updatedBy: createdBy || "unknown" });
@@ -373,6 +387,11 @@ export function migrateLegacyHistory(records) {
 export function updateQuotation(id, { market, quotation }, user) {
   const existing = getQuotation(id);
   if (!existing) return null;
+  // Older editors omit the field. A current editor clears it with an explicit empty string.
+  if (market === "domestic" && existing.projectCode && quotation?.quoteMeta
+    && !Object.hasOwn(quotation.quoteMeta, "projectCode")) {
+    quotation = { ...quotation, quoteMeta: { ...quotation.quoteMeta, projectCode: existing.projectCode } };
+  }
   const values = validateQuotation(market, quotation);
   const database = getDB();
   const now = new Date().toISOString();
@@ -380,7 +399,7 @@ export function updateQuotation(id, { market, quotation }, user) {
   database.transaction(() => {
     database.prepare(`
       UPDATE quotations SET
-        market = @market, quote_no = @quoteNo, quote_date = @quoteDate, customer_name = @customerName,
+        market = @market, quote_no = @quoteNo, project_code = @projectCode, quote_date = @quoteDate, customer_name = @customerName,
         currency = @currency, sales_name = @salesName, product_count = @productCount,
         total_amount = @totalAmount, quotation_json = @quotationJson, updated_at = @updatedAt,
         updated_by = @updatedBy
@@ -407,4 +426,18 @@ export function deleteQuotation(id, user) {
     database.prepare("DELETE FROM quotations WHERE id = ?").run(id);
   })();
   return true;
+}
+
+export function previewQuotationProjectCodes() {
+  return previewProjectCodes(getDB());
+}
+
+export function applyQuotationProjectCodes(selections, actor) {
+  if (!Array.isArray(selections) || !selections.length || selections.length > 500
+    || selections.some(item => !item || typeof item.id !== "string" || typeof item.code !== "string"
+      || !/^[A-Z]{1,3}\d{2,4}$/.test(item.code) || typeof item.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(item.fingerprint))
+    || new Set(selections.map(item => item.id)).size !== selections.length) {
+    throw validationError("请选择有效且不重复的项目代号候选，每次最多 500 条");
+  }
+  return applyProjectCodes(getDB(), selections, actor || "unknown");
 }

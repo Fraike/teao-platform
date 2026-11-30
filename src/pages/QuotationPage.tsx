@@ -112,7 +112,13 @@ export default function QuotationPage({ headerHeight }: Props) {
       const result = activeEditingId
         ? await api.put<{ ok: true; data: ManagedQuotation }>(`/api/quotations/${encodeURIComponent(activeEditingId)}`, payload)
         : await api.post<{ ok: true; data: ManagedQuotation }>("/api/quotations", payload);
-      saved(result.data.id, quotation);
+      const projectCode = result.data.quotation.quoteMeta.projectCode ?? quotation.quoteMeta.projectCode;
+      const submitted = { ...quotation, quoteMeta: { ...quotation.quoteMeta, projectCode } };
+      const store = useQuotationStore.getState();
+      if (store.quotation.quoteMeta.projectCode === quotation.quoteMeta.projectCode && projectCode !== quotation.quoteMeta.projectCode) {
+        store.setQuoteMeta(meta => ({ ...meta, projectCode }));
+      }
+      saved(result.data.id, submitted);
       setSearchParams({ id: result.data.id });
       messageApi.success(activeEditingId ? "报价已更新并提交后台" : "报价已提交后台");
     } catch (err) {

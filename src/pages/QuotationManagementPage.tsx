@@ -1,4 +1,6 @@
 import { useCallback, useState } from "react";
+import { QuotationProjectCodeReview } from "../components/QuotationProjectCodeReview";
+import { useAuthStore } from "../lib/authStore";
 import { MoldPriceSummary } from "../components/MoldPriceSummary";
 import { useNavigate } from "react-router-dom";
 import {
@@ -46,6 +48,8 @@ interface QuotationResponse {
 
 export default function QuotationManagementPage() {
   const navigate = useNavigate();
+  const canReviewProjectCodes = useAuthStore(state => state.user?.role === "admin");
+  const [reviewingCodes, setReviewingCodes] = useState(false);
   useTabPageAdapter();
   const [loadedQuery, setLoadedQuery] = useTabState<string | null>("management:loadedQuery", null);
   const [writing, setWriting] = useState(false);
@@ -141,6 +145,8 @@ export default function QuotationManagementPage() {
       ellipsis: true,
       render: (value: string) => <Text code style={{ whiteSpace: "nowrap" }}>{value}</Text>,
     },
+    { title: "项目代号", dataIndex: "projectCode", width: 105, align: "left", ellipsis: true,
+      render: (value: string | undefined, record) => record.market === "domestic" && value ? <Text code>{value}</Text> : "—" },
     { title: "报价日期", dataIndex: "quoteDate", width: 108, align: "left" },
     { title: "客户名称", dataIndex: "customerName", width: 170, align: "left", ellipsis: true },
     {
@@ -193,7 +199,10 @@ export default function QuotationManagementPage() {
           <Typography.Title level={4} style={{ margin: 0 }}>报价管理</Typography.Title>
           <Text type="secondary">集中查询、查看和维护已提交的国内及国际报价</Text>
         </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void loadRecords()} loading={loading}>刷新</Button>
+        <Space wrap>
+          {canReviewProjectCodes && <Button onClick={() => setReviewingCodes(true)}>核对历史项目代号</Button>}
+          <Button icon={<ReloadOutlined />} onClick={() => void loadRecords()} loading={loading}>刷新</Button>
+        </Space>
       </div>
 
       <Space wrap style={{ marginBottom: 16 }}>
@@ -203,7 +212,7 @@ export default function QuotationManagementPage() {
           onChange={(event) => { setKeyword(event.target.value); setPage(1); }}
           onPressEnter={() => void loadRecords()}
           prefix={<SearchOutlined />}
-          placeholder="报价单号、客户、报价人"
+          placeholder="报价单号、项目代号、客户、报价人"
           style={{ width: 250 }}
         />
         <Select
@@ -244,7 +253,7 @@ export default function QuotationManagementPage() {
         dataSource={records}
         loading={loading}
         tableLayout="fixed"
-        minWidth={1482}
+        minWidth={1587}
         pagination={{
           current: page,
           pageSize,
@@ -256,6 +265,8 @@ export default function QuotationManagementPage() {
         locale={{ emptyText: "暂无已提交报价" }}
       />
 
+      {canReviewProjectCodes && reviewingCodes &&
+        <QuotationProjectCodeReview onClose={() => setReviewingCodes(false)} onApplied={() => void loadRecords()} />}
       <QuotationDetailDrawer record={selected} onClose={() => setSelected(null)} onEdit={editQuotation} onCopy={copyQuotation} />
     </div>
   );
@@ -314,6 +325,7 @@ function QuotationDetailDrawer({ record, onClose, onEdit, onCopy }: { record: Ma
         <Space orientation="vertical" size={20} style={{ width: "100%" }}>
           <Descriptions title="报价信息" bordered size="small" column={2}>
             <Descriptions.Item label="报价单号">{record.quoteNo}</Descriptions.Item>
+            {record.market === "domestic" && <Descriptions.Item label="项目代号">{record.projectCode || "—"}</Descriptions.Item>}
             <Descriptions.Item label="报价日期">{record.quoteDate}</Descriptions.Item>
             <Descriptions.Item label="报价人">{record.salesName || "-"}</Descriptions.Item>
             <Descriptions.Item label="实际报价人">{record.actualQuoterName || "-"}</Descriptions.Item>

@@ -14,7 +14,13 @@
     ]
   },
   "include": [
+    "server/routes/ai.ts",
+    "server/services/ai-*.ts",
     "server/routes/products.ts",
+    "server/routes/automation-data.ts",
+    "server/services/automation-worker.ts",
+    "server/services/automation-trend-worker.ts",
+    "server/services/automation-supervisor.ts",
     "server/routes/assembly-scheduling.ts",
     "server/routes/engineering-changes.ts",
     "server/routes/startup-diagnostics.ts",

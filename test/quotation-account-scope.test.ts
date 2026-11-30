@@ -109,3 +109,33 @@ test('domestic molds require one product and guard all product insertion actions
  assert.equal(useIntlQuotationStore.getState().quotation.products.length,count+1);
  setQuotationUserScope(null);
 });
+
+test('new and copied international quotations include the default settlement term', () => {
+ const settlement = '6. 结算方式： 入库结算。';
+ setQuotationUserScope('intl-settlement');
+ try {
+  const store = useIntlQuotationStore.getState();
+  store.resetToSample();
+  const source = useIntlQuotationStore.getState().quotation;
+  assert.equal(source.terms.at(-1), settlement);
+
+  const legacy = {...source, terms: ['1. Negotiated terms', 'Custom remark']};
+  const copy = prepareQuotationCopy(legacy, '2026-11-28', 'international');
+  assert.deepEqual(copy.terms, [...legacy.terms, settlement]);
+  assert.deepEqual(legacy.terms, ['1. Negotiated terms', 'Custom remark']);
+  assert.deepEqual(prepareQuotationCopy(copy, '2026-11-28', 'international').terms, copy.terms);
+  assert.deepEqual(prepareQuotationCopy(legacy, '2026-11-28', 'domestic').terms, legacy.terms);
+ } finally {
+  setQuotationUserScope(null);
+ }
+});
+
+
+test('a domestic copy retains its project code without modifying the source', () => {
+ const source = structuredClone(useQuotationStore.getState().quotation);
+ source.quoteMeta.projectCode = 'B70';
+ const copy = prepareQuotationCopy(source, '2026-11-30', 'domestic');
+ assert.equal(copy.quoteMeta.projectCode, 'B70');
+ copy.quoteMeta.projectCode = '';
+ assert.equal(source.quoteMeta.projectCode, 'B70');
+});

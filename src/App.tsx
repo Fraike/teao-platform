@@ -1,3 +1,4 @@
+import { AiAssistant } from './components/AiAssistant';
 import { ENGINEERING_CHANGE_PERMISSION } from '../server/shared/engineering-change-content.ts';
 import {lazyWithFallback as lazy} from './lib/lazyWithFallback';
 import type {Location} from 'react-router-dom';
@@ -53,6 +54,7 @@ const AssemblySchedulingPage = import.meta.env?.DEV === true
   : null;
 const ProductionReportPage = lazy<Record<string,never>>(() => import("./pages/ProductionReportPage").then((m) => ({ default: m.ProductionReportPage })));
 const ProductionEntryPage = lazy<Record<string,never>>(() => import("./pages/ProductionEntryPage").then((m) => ({ default: m.ProductionEntryPage })));
+const AutomationDataPage = lazy<Record<string, never>>(() => import("./pages/AutomationDataPage").then(m => ({ default: m.AutomationDataPage })));
 const ProductionEntryInjectionPage = lazy<Record<string,never>>(() => import("./pages/ProductionEntryInjectionPage").then((m) => ({ default: m.ProductionEntryInjectionPage })));
 const SystemSettingsPage = lazy<Record<string,never>>(() => import("./pages/SystemSettingsPage").then((m) => ({ default: m.SystemSettingsPage })));
 const AdminPage = lazy<Record<string,never>>(() => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })));
@@ -97,6 +99,7 @@ function renderTabPage(location:Location) {
                 {AssemblySchedulingPage && <Route path="/assembly-scheduling" element={<AuthGuard permission="production"><AssemblySchedulingPage /></AuthGuard>} />}
                 <Route path="/production-report" element={<AuthGuard permission="production"><ProductionReportPage /></AuthGuard>} />
                 <Route path="/production-entry" element={<AuthGuard permission="production"><ProductionEntryPage /></AuthGuard>} />
+                <Route path="/automation-data" element={<AuthGuard permission="production"><AutomationDataPage /></AuthGuard>} />
                 <Route path="/production-entry-injection" element={<AuthGuard permission="production"><ProductionEntryInjectionPage /></AuthGuard>} />
                 <Route path={CUSTOMER_ACCOUNT_PATH} element={<AuthGuard permission={CUSTOMER_ACCOUNT_PERMISSION}><CustomerSystemAccountsPage /></AuthGuard>} />
                 <Route path="/process" element={<AuthGuard permission="tools"><ProcessCenter /></AuthGuard>} />
@@ -339,6 +342,7 @@ function AppLayout() {
           {/* 用户区域 */}
           {user && (
             <Space size={4} className={styles.headerUserArea}>
+              <AiAssistant />
               <NotificationBell />
               <Dropdown
               menu={{

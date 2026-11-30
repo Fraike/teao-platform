@@ -1,0 +1,91 @@
+.metrics {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 112px;
+  padding: 14px;
+  background: #f4f7fb;
+  border: 1px solid #e6edf5;
+  border-top: 3px solid currentColor;
+  border-radius: 8px;
+}
+
+.metricLabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+
+.metricValue {
+  margin: 0;
+  font-size: clamp(23px, 2.4vw, 36px);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.metricValue span {
+  margin-inline-start: 5px;
+  font-size: 13px;
+  letter-spacing: normal;
+  font-weight: 500;
+}
+
+.output {
+  color: #124470;
+  background: #eaf3fd;
+}
+
+.yield {
+  color: #07664b;
+  background: #eaf7f0;
+}
+
+.ng {
+  color: #9c3d2b;
+  background: #fdf1ec;
+}
+
+.ok {
+  color: #1e5b56;
+}
+
+.stations {
+  margin-top: 14px;
+}
+
+.coverage {
+  margin-bottom: 10px;
+  color: #4d6076;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.yieldNote {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  color: #354c65;
+  background: #f4f7fb;
+  border-inline-start: 3px solid #93b1cb;
+  border-radius: 4px;
+  line-height: 1.6;
+}
+
+.yieldNote strong {
+  margin-inline-end: 8px;
+}

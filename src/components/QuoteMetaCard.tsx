@@ -9,6 +9,7 @@ import type { Dayjs } from "dayjs";
 import type { QuoteMeta } from "../types/quotation";
 import { taxNoteFromSelection, taxSelectionFromNote } from "../lib/quotationCompatibility";
 import type { TaxSelection } from "../lib/quotationCompatibility";
+import { maxQuotationProjectCodeLength, normalizeQuotationProjectCode } from "../../server/shared/quotation-project-code";
 import styles from "./QuoteMetaCard.module.css";
 
 interface MetaField {
@@ -22,6 +23,7 @@ interface MetaField {
 const DOMESTIC_FIELDS: MetaField[] = [
   { key: "no", label: "报价单号", type: "input" },
   { key: "date", label: "报价日期", type: "date" },
+  { key: "projectCode", label: "项目代号", placeholder: "选填，例如 E15、B70", type: "input" },
   {
     key: "currency", label: "币种", type: "select",
     selectOptions: [
@@ -141,6 +143,10 @@ function QuoteMetaCardInner({
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setMeta((prev) => ({ ...prev, [f.key]: e.target.value }))
                   }
+                  maxLength={f.key === "projectCode" ? maxQuotationProjectCodeLength : undefined}
+                  onBlur={f.key === "projectCode" ? () => setMeta(prev => ({
+                    ...prev, projectCode: normalizeQuotationProjectCode(prev.projectCode),
+                  })) : undefined}
                   placeholder={f.placeholder}
                 />
               </Form.Item>

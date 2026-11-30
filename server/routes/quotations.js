@@ -1,4 +1,4 @@
-import { jwtAuth, requirePermission } from "../middleware/jwt-auth.js";
+import { adminAuth, jwtAuth, requirePermission } from "../middleware/jwt-auth.js";
 import {
   initQuotationDB,
   listQuotations,
@@ -7,6 +7,8 @@ import {
   updateQuotation,
   deleteQuotation,
   migrateLegacyHistory,
+  previewQuotationProjectCodes,
+  applyQuotationProjectCodes,
 } from "../services/quotation-store.js";
 import { readData } from "../config.js";
 import { getUserById } from "../services/users.js";
@@ -27,6 +29,23 @@ export function registerQuotationRoutes(app) {
     } catch (err) {
       console.error("[quotations] list error:", err);
       res.status(500).json({ error: "报价查询失败" });
+    }
+  });
+
+  app.get("/api/quotations/project-code-backfill", jwtAuth, adminAuth, (_req, res) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      res.json({ ok: true, data: previewQuotationProjectCodes() });
+    } catch {
+      res.status(500).json({ error: "无法读取项目代号候选" });
+    }
+  });
+
+  app.post("/api/quotations/project-code-backfill", jwtAuth, adminAuth, (req, res) => {
+    try {
+      res.json({ ok: true, ...applyQuotationProjectCodes(req.body?.selections, req.user?.username) });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.status === 400 ? err.message : "项目代号回填失败" });
     }
   });
 

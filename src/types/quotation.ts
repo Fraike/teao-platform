@@ -34,6 +34,7 @@ export interface CustomerInfo {
 
 export interface QuoteMeta {
   no: string;
+  projectCode?: string;
   date: string;
   salesName: string;
   salesTel: string;
@@ -90,6 +91,7 @@ export interface QuotationProductPreview {
 
 export interface ManagedQuotation {
   id: string;
+  projectCode?: string;
   market: QuotationMarket;
   quoteNo: string;
   quoteDate: string;
@@ -119,4 +121,17 @@ export interface ProductTableColumnWidths {
   packaging: number;
   remark: number;
   freight: number;
+}
+
+export interface QuotationProjectCodeCandidate {
+  id: string;
+  quoteNo: string;
+  codes: string[];
+  remarks: Array<{ productName: string; text: string }>;
+  fingerprint: string;
+}
+
+export interface QuotationProjectCodeBackfillResult {
+  applied: string[];
+  skipped: Array<{ id: string; reason: 'not_eligible' | 'already_set' | 'remark_changed' | 'candidate_conflict' }>;
 }

@@ -47,6 +47,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   ...(assemblySchedulingAvailable ? ([{ key: "/assembly-scheduling", title: "装配排单", description: "订单与库存、次日计划和发布", category: "生产管理", group: "production", permission: "production", icon: "tool", color: "#1677ff", menu: true, dashboard: true }] satisfies NavigationItem[]) : []),
   { key: "/production-report", title: "生产日报汇总", description: "装配部、注塑部生产数据汇总", category: "生产管理", group: "production", permission: "production", icon: "chart", color: "#13c2c2", menu: true, dashboard: true },
   { key: "/production-entry", title: "装配部生产日报", description: "装配部生产日报录入与导入", category: "生产管理", group: "production", permission: "production", icon: "tool", color: "#1677ff", menu: true, dashboard: true },
+  { key: "/automation-data", title: "自动化数据", description: "查询设备测试记录和产量统计", category: "生产管理", group: "production", permission: "production", icon: "chart", color: "#1677ff", menu: true, dashboard: false },
   { key: "/production-entry-injection", title: "注塑部生产日报", description: "注塑部生产日报录入与导入", category: "生产管理", group: "injection", permission: "production", icon: "tool", color: "#722ed1", menu: true, dashboard: true },
   { key: "/organization", title: "组织架构", description: "部门、在职员工与负责人", category: "人事管理", group: "hr", icon: "team", color: "#1677ff", menu: true, dashboard: true },
   { key: "/employees", title: "员工管理", description: "员工档案与合同管理", category: "人事管理", group: "hr", permission: "hr", icon: "team", color: "#eb2f96", menu: true, dashboard: true },

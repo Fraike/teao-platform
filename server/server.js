@@ -1,3 +1,4 @@
+import { registerAiRoutes } from './routes/ai.ts';
 import { registerStartupDiagnostics } from "./routes/startup-diagnostics.ts";
 import express from "express";
 import { registerProductRoutes } from "./routes/products.ts";
@@ -30,6 +31,9 @@ import { createStandardReviewReminders } from "./services/standard-review-remind
 import { productionQueryMetrics } from "./middleware/request-metrics.js";
 import { productionRecoveryLock } from "./middleware/production-recovery-lock.js";
 
+import { startAutomationWorker } from "./services/automation-supervisor.ts";
+import { registerAutomationDataRoutes } from "./routes/automation-data.ts";
+
 const app = express();
 const assemblySchedulingAvailable = process.env.NODE_ENV === "development";
 registerCustomerAccountRoutes(app);
@@ -43,9 +47,11 @@ app.get("/api/health", (_req, res) => res.json({ ok: true, service: "teao-api" }
 
 // ---- routes ----
 
+registerAiRoutes(app);
 registerHistoryRoutes(app);
 registerQuotationRoutes(app);
 registerProductionRoutes(app);
+registerAutomationDataRoutes(app);
 if (assemblySchedulingAvailable) registerAssemblySchedulingRoutes(app);
 registerAuthRoutes(app);
 registerAdminRoutes(app);
@@ -85,6 +91,7 @@ const standardPublicationWorker = createPublicationWorker(getStandardDB(), readC
     }
     console.log(`teao-api running on port ${PORT}`);
     productionScheduler.start();
+    startAutomationWorker();
     if (assemblySchedulingAvailable) {
       cron.schedule("* * * * *", () => {
         try { generateScheduledDraft(); }

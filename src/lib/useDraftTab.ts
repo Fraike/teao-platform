@@ -50,7 +50,7 @@ export function useQuotationDraftTab(quotation:Quotation,queryId:string|null,cop
     if(!active)return;
     if(latest.current.busy||draft.isBusy()||JSON.stringify(latest.current.quotation)!==before){restore();return;}
     if(result.data.market!==market)throw new Error('报价类型不匹配 / Quotation market mismatch');
-    const value=copyId?prepareQuotationCopy(result.data.quotation):result.data.quotation;
+    const value=copyId?prepareQuotationCopy(result.data.quotation,undefined,market):result.data.quotation;
     replace(value);setEditingId(copyId?null:result.data.id);draft.markSaved(value);setLoadedQuery(query);setLoadedMarket(market);setAcceptedUrl(url);
    }catch(error:unknown){if(active){restore();onError(error instanceof Error?error.message:'报价读取失败')}}
   };

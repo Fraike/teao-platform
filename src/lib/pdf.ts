@@ -1,6 +1,7 @@
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
-import type { Quotation } from "../types/quotation";
+import { quotationPdfFilename } from "./quotationPdfFilename";
+import type { Quotation, QuotationMarket } from "../types/quotation";
 
 async function waitForImages(el: HTMLElement): Promise<void> {
   const images = Array.from(el.querySelectorAll("img"));
@@ -22,10 +23,8 @@ async function waitForImages(el: HTMLElement): Promise<void> {
 async function doExportPDF(
   previewEl: HTMLElement,
   quotation: Quotation,
-  labels: { defaultCustomer: string; defaultNo: string; filenamePrefix: string }
+  market: QuotationMarket
 ): Promise<void> {
-  const { quoteMeta, customer } = quotation;
-
   await waitForImages(previewEl);
 
   const exportEl = previewEl.cloneNode(true) as HTMLElement;
@@ -82,27 +81,16 @@ async function doExportPDF(
       }
     }
 
-    const safeCustomer = (customer.name || labels.defaultCustomer).replace(/[\\/:*?"<>|]/g, "_");
-    const safeNo = (quoteMeta.no || labels.defaultNo).replace(/[\\/:*?"<>|]/g, "_");
-    const filename = `${labels.filenamePrefix}_${safeNo}_${safeCustomer}_${quoteMeta.date}.pdf`;
-    pdf.save(filename);
+    pdf.save(quotationPdfFilename(quotation, market));
   } finally {
     exportEl.remove();
   }
 }
 
 export async function exportPDF(previewEl: HTMLElement, quotation: Quotation): Promise<void> {
-  return doExportPDF(previewEl, quotation, {
-    defaultCustomer: "客户",
-    defaultNo: "报价单",
-    filenamePrefix: "报价单",
-  });
+  return doExportPDF(previewEl, quotation, "domestic");
 }
 
 export async function exportPDFIntl(previewEl: HTMLElement, quotation: Quotation): Promise<void> {
-  return doExportPDF(previewEl, quotation, {
-    defaultCustomer: "Customer",
-    defaultNo: "Quotation",
-    filenamePrefix: "Quotation",
-  });
+  return doExportPDF(previewEl, quotation, "international");
 }

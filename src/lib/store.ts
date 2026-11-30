@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import { cloneQuoteData } from "./cloneQuoteData";
-import type { Quotation, Product, MoldItem, CustomerInfo } from "../types/quotation";
+import type { Quotation, Product, MoldItem, CustomerInfo, ManagedQuotation } from "../types/quotation";
 import { sampleQuotation } from "./sample";
 import { sampleIntlQuotation } from "./sample-intl";
-import { DEFAULT_PRODUCT_TABLE_COLUMN_WIDTHS, DEFAULT_AMORTIZE_QTY, DEFAULT_TERMS, DEFAULT_TERMS_EN } from "./constants";
+import { DEFAULT_PRODUCT_TABLE_COLUMN_WIDTHS, DEFAULT_AMORTIZE_QTY, DEFAULT_TERMS, DEFAULT_TERMS_EN, DEFAULT_INTL_SETTLEMENT_TERM } from "./constants";
 import { ensureUniqueProductIds, removeProductById, syncDomesticTaxTerm } from "./quotationCompatibility";
 
 // ---- helpers ----
@@ -17,7 +17,11 @@ export function quoteNoForDate(no: string, date: string): string {
   return base ? `${base}-${suffix}${revision}` : `Q-${date.slice(0, 4)}-${suffix}${revision}`;
 }
 
-export function prepareQuotationCopy(quotation: Quotation, date = new Date().toISOString().slice(0, 10)): Quotation {
+export function prepareQuotationCopy(
+  quotation: Quotation,
+  date = new Date().toISOString().slice(0, 10),
+  market?: ManagedQuotation["market"],
+): Quotation {
   const copy = cloneQuoteData(quotation);
   const datedQuoteNo = quoteNoForDate(copy.quoteMeta.no, date);
   const revisionMatch = datedQuoteNo.match(/-R(\d+)$/i);
@@ -30,6 +34,13 @@ export function prepareQuotationCopy(quotation: Quotation, date = new Date().toI
     no: nextQuoteNo,
     date,
   };
+  if (market === "international") {
+    const terms = copy.terms ?? DEFAULT_TERMS_EN;
+    const settlement = DEFAULT_INTL_SETTLEMENT_TERM.replace(/\s/g, "");
+    copy.terms = terms.some(term => term.replace(/\s/g, "") === settlement)
+      ? [...terms]
+      : [...terms, DEFAULT_INTL_SETTLEMENT_TERM];
+  }
   return copy;
 }
 

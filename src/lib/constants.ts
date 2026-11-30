@@ -67,6 +67,8 @@ Bank Name: AGRICULTURAL BANK OF CHINA DONGGUAN BRANCH HUANGJIANG SUB
 Bank Address: NO.176 HUANGJIANG ROAD HUANGJIANG TOWN DONGGUAN CITY GUANGDONG PROV, P.R.CHINA (523750)
 Country/Region: CHINA`;
 
+export const DEFAULT_INTL_SETTLEMENT_TERM = "6. 结算方式： 入库结算。";
+
 export const DEFAULT_TERMS_EN = [
   "1. Product unit price is based on EXW term.",
   "2. Trade term: 50% deposit, 50% balance before shipment.",
@@ -76,4 +78,5 @@ export const DEFAULT_TERMS_EN = [
   "",
   "Please write our full company name: Dongguan Teao Electronic Technology Co., Ltd.",
   "If the account name cannot write with full name, please remark full name on the notes place.",
+  DEFAULT_INTL_SETTLEMENT_TERM,
 ];

@@ -73,3 +73,12 @@ node server/scripts/repair-assembly-lines.js --db /var/www/teao-platform/data/pr
 ```
 
 修复仅改产线及更新人/时间，逐条记录审计，不合并或删除生产记录，不改业务数量、不改写历史审计、不重发日报。未知产线或预览后数据变化均阻止执行。回退按记录检查修复后的完整快照；存在后续修改时整体拒绝，转人工确认，不能用旧备份覆盖当前整库。每次备份均检查 SQLite 完整性，执行中校验全部记录的其他业务字段不变。当前只准备本地实现，尚未修复生产数据。
+
+## 013 自动化采集试运行
+
+先发布 API 耗时埋点，保持生产环境的 `AUTOMATION_WORKER_ENABLED=false`，在正常业务时段采集生产日报、商品和图纸接口的基线。随后配置 013 的 `YUNPLC_DEVICE_SERIAL` 和 `YUNPLC_DEVICE_PASSWORD`，再启用开关。API 启动独立采集子进程，子进程退出后等待 60 秒重试。
+
+- 默认每 5 分钟同步，单次最多处理 4 页，每页最多 1,000 条。可将 `AUTOMATION_HISTORY_MAX_PAGES` 调为 1 至 4。历史记录按设备和源时间去重，旧数据保留，并重新补齐云端尚可读取的空样本。
+- 默认生产库为 `/var/lib/teao-platform/automation/automation-data.db`，在站点发布备份目录之外。自定义 `AUTOMATION_DATA_DIR` 时使用本机持久磁盘并保留这一隔离。可用空间低于 8 GiB 或库与 WAL 达到 2 GiB 时告警。可用空间低于 512 MiB 时暂停新采集，空间恢复后自动重试。
+- 配置 `AUTOMATION_BACKUP_S3_URI` 后，使用 AWS CLI 向企业私有对象存储每天北京时间 03:15 上传一致性快照和 SHA-256 清单。使用服务端凭据或实例角色，不填写到仓库。还原时只选择已带清单的快照，校验大小和 SHA-256 后在隔离目录打开数据库。备份不改变发布历史的现有保留策略。
+- 用相同工作时段分别汇总启用前后两组日志。命令为 `journalctl -u teao-api --since "$FROM" --until "$TO" --no-pager -o cat | node server/scripts/automation-performance.js`。同时用系统 `sar -u` 观察 I/O 等待。试运行满 7 天后核对 P95、采集成功率及磁盘增长。关键接口 P95 持续增加超过 50 ms 时，将每轮补拉页数降到 1 后复测。

@@ -12,16 +12,28 @@ const QUERY_PATHS = new Set([
   "/api/standards",
   "/api/standards/categories",
   "/api/notifications",
+  "/api/products",
+  "/api/automation-data",
 ]);
 
+function metricPath(path) {
+  if (QUERY_PATHS.has(path)) return path;
+  if (["/api/products/resolve", "/api/products/sync", "/api/products/imports"].includes(path)) return null;
+  if (/^\/api\/products\/[^/]+\/files\/[^/]+\/content$/.test(path)) return "/api/products/:id/files/:fileId/content";
+  if (/^\/api\/products\/[^/]+$/.test(path)) return "/api/products/:id";
+  return null;
+}
+
 export function productionQueryMetrics(req, res, next) {
-  if (req.method !== "GET" || !QUERY_PATHS.has(req.path)) return next();
+  if (req.method !== "GET") return next();
+  const path = metricPath(req.path);
+  if (!path) return next();
   const startedAt = performance.now();
   res.once("finish", () => {
     const responseBytes = res.locals?.responseBytes ?? Number(res.getHeader?.("content-length"));
     console.info(JSON.stringify({
       event: "api_query",
-      path: req.path,
+      path,
       status: res.statusCode,
       durationMs: Math.round(performance.now() - startedAt),
       error: res.statusCode >= 400,
