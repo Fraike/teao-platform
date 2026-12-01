@@ -1,4 +1,6 @@
 import { formatShanghaiDate } from '../config.js';
+import { engineeringChanges } from '../routes/engineering-changes.ts';
+import { canAccessEngineeringChanges } from '../shared/engineering-change-content.ts';
 import { listEmployees } from './employees.js';
 import { getDashboardQuotationCounts } from './quotation-store.js';
 import { getRecentAssemblySummary, getRecentInjectionSummary } from './report.js';
@@ -7,7 +9,7 @@ import type { Employee } from '../../src/types/employee.ts';
 import type { User } from '../../src/types/auth.ts';
 import type { DashboardSummary } from '../../src/types/dashboard.ts';
 
-type Viewer = Pick<User, 'username' | 'role' | 'permissions'>;
+type Viewer = Pick<User, 'id' | 'username' | 'role' | 'permissions'>;
 
 function readCard<T>(name: string, read: () => T): T | 'unavailable' {
   try {
@@ -40,6 +42,9 @@ export function getDashboardSummary(user: Viewer, now = new Date()): DashboardSu
   const cards: DashboardSummary['cards'] = {
     standards: readCard('standards', () => getDashboardStandardCounts(bounds)),
   };
+  if (canAccessEngineeringChanges(user)) {
+    cards.engineeringChanges = readCard('engineering changes', () => engineeringChanges().dashboardSummary(user));
+  }
   if (can('hr')) cards.hr = readCard('hr', () => employeeCounts(from, to));
   if (can('production')) {
     cards.assembly = readCard('assembly', () => getRecentAssemblySummary(to));

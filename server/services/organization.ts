@@ -4,7 +4,7 @@ import type { ChangeConfig } from '../../src/types/engineeringChange.ts';
 import type { DepartmentLeader, EmployeeAccountLink, EmployeeWecomBinding, OrganizationReconciliation, OrganizationView } from '../../src/types/organization.ts';
 import type { WecomDirectoryMember } from '../../src/types/wecomDirectory.ts';
 
-type Staff = Pick<Employee, 'id' | 'name' | 'department' | 'employeeNo' | 'status' | 'position'>;
+type Staff = Pick<Employee, 'id' | 'name' | 'department' | 'employeeNo' | 'status' | 'position' | 'registrationWecomUserid'>;
 interface Account {
   id: string;
   name: string;
@@ -127,7 +127,7 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
       const rows = directoryNames.get(name);
       const contact = name && state.staffNames.get(name)?.length === 1 && rows?.length === 1 &&
         directoryIds.get(userKey(rows[0].userId))?.length === 1 ? rows[0] : undefined;
-      return { ...identity, status: 'unregistered', wecomUserid: contact?.userId ?? '' };
+      return { ...identity, status: 'unregistered', wecomUserid: employee.registrationWecomUserid || contact?.userId || '' };
     });
   }
 

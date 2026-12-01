@@ -1,7 +1,10 @@
+import type { ChangeListItem } from "./engineeringChange.ts";
+
 interface DashboardStandard {
   id: string;
   serialNo: string;
   model: string;
+  customer: string;
   firstPublishedOn: string;
 }
 
@@ -17,6 +20,7 @@ export interface DashboardSummary {
   cards: {
     hr?: { active: number; joined: number; resigned: number } | 'unavailable';
     standards: { firstPublished: number; active: number; recent: DashboardStandard[] } | 'unavailable';
+    engineeringChanges?: { pending: number; recent: Pick<ChangeListItem, 'id' | 'number' | 'title' | 'status'>[] } | 'unavailable';
     assembly?: (DashboardProduction & { plan: number }) | null | 'unavailable';
     injection?: DashboardProduction | null | 'unavailable';
     quotations?: { total: number; domestic: number; international: number } | 'unavailable';

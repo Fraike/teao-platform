@@ -1,24 +1,23 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Card, Form, Input, Button, Typography, message, Space, Alert } from "antd";
+import { Card, Form, Input, Button, Typography, App, Space, Alert } from "antd";
 import { UserOutlined, LockOutlined, IdcardOutlined } from "@ant-design/icons";
 import { useAuthStore } from "../lib/authStore";
+import { WecomVerificationField } from "../components/auth/WecomVerificationField";
+import type { RegisterRequest } from "../types/auth";
 import styles from "./AuthPage.module.css";
 
 const { Title, Text } = Typography;
 
 export function RegisterPage() {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<RegisterRequest & { confirmPassword: string }>();
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const register = useAuthStore((s) => s.register);
   const navigate = useNavigate();
 
-  const onFinish = async (values: {
-    name: string;
-    username: string;
-    password: string;
-    confirmPassword: string;
-  }) => {
+  const onFinish = async (values: RegisterRequest & { confirmPassword: string }) => {
     if (values.password !== values.confirmPassword) {
       message.error("两次密码输入不一致");
       return;
@@ -29,6 +28,7 @@ export function RegisterPage() {
         name: values.name,
         username: values.username,
         password: values.password,
+        code: values.code,
       });
       message.success(msg);
       setSubmitted(true);
@@ -45,8 +45,8 @@ export function RegisterPage() {
         <Card className={styles.card}>
           <Space orientation="vertical" size="large" style={{ width: "100%" }}>
             <div className={styles.titleArea}>
-              <Title level={3}>申请已提交</Title>
-              <Text type="secondary">请等待管理员审核通过后，再登录系统</Text>
+              <Title level={3}>注册成功</Title>
+              <Text type="secondary">请使用刚设置的用户名和密码登录</Text>
             </div>
             <Button type="primary" block onClick={() => navigate("/login")}>
               返回登录
@@ -62,20 +62,27 @@ export function RegisterPage() {
       <Card className={styles.card}>
         <Space orientation="vertical" size="large" style={{ width: "100%" }}>
           <div className={styles.titleArea}>
-            <Title level={3}>申请注册</Title>
-            <Text type="secondary">请使用真实姓名提交注册申请</Text>
+            <Title level={3}>员工注册</Title>
+            <Text type="secondary">请使用花名册中的真实姓名</Text>
           </div>
           <Alert
-            title="请使用真实姓名注册，提交后需等待管理员审核通过方可登录。"
+            title="请在企业微信接收验证码。收不到时请联系管理员。"
             type="info"
             showIcon
           />
-          <Form onFinish={onFinish} size="large">
+          <Form form={form} onFinish={onFinish} size="large">
             <Form.Item
               name="name"
-              rules={[{ required: true, message: "请输入真实姓名" }]}
+              rules={[{ required: true, whitespace: true, max: 100, message: "请输入真实姓名" }]}
             >
-              <Input prefix={<IdcardOutlined />} placeholder="真实姓名" />
+              <Input prefix={<IdcardOutlined />} placeholder="真实姓名" maxLength={100} autoComplete="name" />
+            </Form.Item>
+            <Form.Item>
+              <WecomVerificationField
+                purpose="register"
+                readIdentity={async () => (await form.validateFields(["name"])).name}
+                disabled={loading}
+              />
             </Form.Item>
             <Form.Item
               name="username"
@@ -92,7 +99,7 @@ export function RegisterPage() {
               name="password"
               rules={[
                 { required: true, message: "请输入密码" },
-                { min: 6, message: "密码至少 6 位" },
+                { min: 6, max: 128, message: "密码需 6-128 位" },
                 { pattern: /^(?=.*[a-zA-Z])(?=.*\d)/, message: "密码必须同时包含字母和数字" },
               ]}
             >
@@ -116,7 +123,7 @@ export function RegisterPage() {
             </Form.Item>
             <Form.Item>
               <Button type="primary" htmlType="submit" loading={loading} block>
-                提交申请
+                注册
               </Button>
             </Form.Item>
           </Form>

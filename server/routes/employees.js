@@ -2,7 +2,7 @@ import {
   listEmployees, getEmployee, createEmployee,
   updateEmployee, resignEmployee, getContractReminders, replaceEmployees,
 } from "../services/employees.js";
-import { disableEmployeeAccount, setUserWecomUserid } from "../services/users.js";
+import { disableEmployeeAccount, saveEmployeeRegistrationWecom, setUserWecomUserid } from "../services/users.js";
 import { organizationStore } from "./organization.ts";
 import { jwtAuth, requirePermission, requireAnyPermission } from "../middleware/jwt-auth.js";
 
@@ -37,29 +37,45 @@ export function registerEmployeeRoutes(app) {
   });
 
   app.post("/api/employees", jwtAuth, hrAuth, async (req, res) => {
-    const { wecomBinding, wecomUserid, ...data } = req.body ?? {};
-    if (wecomBinding !== undefined || wecomUserid !== undefined) {
-      return res.status(400).json({ error: "请在关联平台账号后编辑企业微信账号" });
+    const { wecomBinding, wecomUserid, registrationWecomUserid, ...data } = req.body ?? {};
+    if (wecomBinding !== undefined || registrationWecomUserid !== undefined ||
+        (wecomUserid !== undefined && typeof wecomUserid !== "string")) {
+      return res.status(400).json({ error: "企业微信账号参数无效" });
     }
     if (!data.name || !data.department || !data.position) {
       return res.status(400).json({ error: "姓名、部门、职位为必填项" });
     }
-    const emp = await createEmployee(data);
-    if (emp.error) return res.status(400).json({ error: emp.error });
-    res.status(201).json(emp);
+    try {
+      const value = wecomUserid?.trim();
+      const emp = await createEmployee(value ? { ...data, registrationWecomUserid: value } : data,
+        value ? (next, employees, commit) => saveEmployeeRegistrationWecom(
+          null, next, employees, organizationStore().confirmedLinks, commit,
+        ) : undefined);
+      if (emp.error) return res.status(emp.status || 400).json({ error: emp.error });
+      return res.status(201).json(emp);
+    } catch {
+      return res.status(500).json({ error: "保存员工信息失败，请稍后重试" });
+    }
   });
 
   app.put("/api/employees/:id", jwtAuth, hrAuth, async (req, res) => {
-    const { wecomBinding, wecomUserid, ...data } = req.body ?? {};
-    if (wecomBinding !== undefined || wecomUserid !== undefined) {
+    const { wecomBinding, wecomUserid, registrationWecomUserid, ...data } = req.body ?? {};
+    if (registrationWecomUserid !== undefined ||
+        (wecomUserid !== undefined && (typeof wecomUserid !== "string" || wecomBinding !== undefined))) {
+      return res.status(400).json({ error: "企业微信账号参数无效" });
+    }
+    if (wecomBinding !== undefined) {
       if (req.user.role !== "admin") return res.status(403).json({ error: "仅管理员可以修改企业微信账号" });
       if (!wecomBinding || typeof wecomBinding.userId !== "string" || typeof wecomBinding.value !== "string") {
         return res.status(400).json({ error: "企业微信账号参数无效" });
       }
     }
-    const persistEdit = (previous, next, save) => {
+    const persistEdit = (previous, next, save, employees) => {
       const organization = organizationStore();
       const commit = () => organization.commitEmployeeEdit(previous, next, save);
+      if (wecomUserid !== undefined) {
+        return saveEmployeeRegistrationWecom(previous, next, employees, organization.confirmedLinks, commit);
+      }
       if (!wecomBinding) {
         commit();
         return {};
@@ -70,7 +86,9 @@ export function registerEmployeeRoutes(app) {
       });
     };
     try {
-      const emp = await updateEmployee(req.params.id, data, persistEdit);
+      const emp = await updateEmployee(req.params.id,
+        wecomUserid === undefined ? data : { ...data, registrationWecomUserid: wecomUserid.trim() },
+        persistEdit);
       if (!emp) return res.status(404).json({ error: "员工不存在" });
       if (emp.error) return res.status(emp.status || 400).json({ error: emp.error });
       res.json(emp);

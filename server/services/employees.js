@@ -175,23 +175,30 @@ function workNumber(value) {
   return typeof value === "string" ? value.normalize("NFKC").trim().toUpperCase() : "";
 }
 
-export async function createEmployee(data) {
-  return withEmployees(async (employees) => {
+export async function createEmployee(data, persistCreate) {
+  return empMutex.run(async () => {
+    const employees = readEmployeesUnsafe();
     const employeeNo = workNumber(data.employeeNo);
     if (!employeeNo) return { error: "工号为必填项" };
     if (employees.some(e => workNumber(e.employeeNo) === employeeNo)) {
       return { error: `工号 ${employeeNo} 已存在` };
     }
-    const emp = {
+    const emp = normalizeEmployee({
       ...data,
       employeeNo,
       id: generateId(),
       status: "active",
       createdAt: today(),
       updatedAt: today(),
-    };
-    employees.push(normalizeEmployee(emp));
-    return normalizeEmployee(emp);
+    });
+    const commit = () => writeEmployeesUnsafe([...employees, emp]);
+    if (persistCreate) {
+      const result = await persistCreate(emp, employees, commit);
+      if (result.error) return result;
+    } else {
+      commit();
+    }
+    return emp;
   });
 }
 
@@ -205,7 +212,16 @@ export async function replaceEmployees(records) {
 
   return withEmployees(async (employees) => {
     const backupFile = backupEmployeesUnsafe(employees);
-    const imported = records.map(normalizeImportedEmployee);
+    const previous = new Map(employees.filter(row => row.status === "active" && row.registrationWecomUserid)
+      .map(row => [workNumber(row.employeeNo), row]));
+    const imported = records.map(record => {
+      const employee = normalizeImportedEmployee(record);
+      const existing = previous.get(employee.employeeNo);
+      if (existing?.name.normalize("NFKC").trim() === employee.name.normalize("NFKC").trim()) {
+        employee.registrationWecomUserid = existing.registrationWecomUserid;
+      }
+      return employee;
+    });
     employees.splice(0, employees.length, ...imported);
     return { count: imported.length, backupFile };
   });
@@ -230,7 +246,7 @@ export async function updateEmployee(id, data, persistEdit) {
       return () => writeEmployeesUnsafe(employees);
     };
     if (persistEdit) {
-      const result = await persistEdit(previous, next, commit);
+      const result = await persistEdit(previous, next, commit, employees);
       if (result.error) return result;
     } else {
       commit();

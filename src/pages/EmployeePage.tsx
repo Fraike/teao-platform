@@ -175,9 +175,10 @@ export function EmployeePage() {
       render: (_: unknown, employee: Employee) => {
         const binding = bindingFor(employee);
         if (!binding) return "—";
+        const canEditBinding = binding.status === "unregistered" || (isAdmin && Boolean(binding.userId));
         return <Space size={4} wrap>
           <Tag color={binding.status === "linked" ? "success" : undefined}>{accountLabels[binding.status]}</Tag>
-          {isAdmin && binding.userId ? <Button type="link" size="small" onClick={() => handleEdit(employee)}>{binding.wecomUserid || "填写企微账号"}</Button> : binding.wecomUserid}
+          {canEditBinding ? <Button type="link" size="small" onClick={() => handleEdit(employee)}>{binding.wecomUserid || "填写企微账号"}</Button> : binding.wecomUserid}
         </Space>;
       },
     }] : []),

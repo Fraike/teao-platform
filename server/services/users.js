@@ -208,9 +208,134 @@ export async function registerUser({ name, username, password }) {
   });
 }
 
+function normalizeAccountName(value) {
+  return typeof value === "string" ? value.normalize("NFKC").trim() : "";
+}
+
+function registrationWecomError(users, staff, employee, userId) {
+  const error = validateWecomBinding(users, "", userId);
+  if (error || !userId) return error;
+  if (userId.includes("@")) return "用于接收验证码的企业微信账号不能包含 @";
+  const key = userId.toLowerCase();
+  if (staff.some(row => row.id !== employee.id && row.status === "active" &&
+      normalizeAccountName(row.registrationWecomUserid).toLowerCase() === key)) {
+    return "此企业微信账号已录入其他员工档案";
+  }
+}
+
+function hasEmployeeAccount(users, links, employee) {
+  if (!employee) return false;
+  const number = normalizeAccountName(employee.employeeNo).toUpperCase();
+  const name = normalizeAccountName(employee.name);
+  return (number && links.some(link => link.employeeNo === number)) ||
+    users.some(user => (name && normalizeAccountName(user.name) === name) ||
+      user.selfRegisteredEmployeeId === employee.id || (number && user.selfRegisteredEmployeeNo === number));
+}
+
+export function saveEmployeeRegistrationWecom(previous, next, staff, getLinks, commit) {
+  return userMutex.run(() => {
+    const users = readUsersUnsafe({ strict: true });
+    const links = getLinks();
+    if (next.status !== "active" || hasEmployeeAccount(users, links, previous) ||
+        hasEmployeeAccount(users, links, next)) {
+      return { error: "仅可为未注册的在职员工录入企微账号。已有平台账号请由管理员处理", status: 403 };
+    }
+    const error = registrationWecomError(users, staff, next, next.registrationWecomUserid);
+    if (error) return { error };
+    commit();
+    return {};
+  });
+}
+
+function resolveSelfServiceTarget(users, purpose, identity, { employees, links }) {
+  if (purpose === "recover") {
+    const matches = users.filter(row => row.role === "user" && row.status === "active" && normalizeAccountName(row.name) === identity);
+    if (matches.length !== 1) return;
+    const [user] = matches;
+    if (!user.wecomUserid.trim() ||
+        validateWecomBinding(users, user.id, user.wecomUserid)) return;
+    return {
+      user,
+      wecomUserid: user.wecomUserid,
+      revision: JSON.stringify([user.id, user.wecomUserid, user.passwordVersion || 0]),
+    };
+  }
+
+  const staff = employees();
+  const matches = staff.filter(row => row.status === "active" && normalizeAccountName(row.name) === identity);
+  if (matches.length !== 1) return;
+  const [employee] = matches;
+  const employeeNo = normalizeAccountName(employee.employeeNo).toUpperCase();
+  if (employeeNo && staff.some(row => row !== employee && row.status === "active" &&
+      normalizeAccountName(row.employeeNo).toUpperCase() === employeeNo)) return;
+  const confirmed = links();
+  if (hasEmployeeAccount(users, confirmed, employee)) return;
+  const manualUserId = normalizeAccountName(employee.registrationWecomUserid);
+  const suggestion = manualUserId ? { kind: "matched", userId: manualUserId } :
+    suggestWecomBinding({ id: "", name: identity }, users, confirmed);
+  if (suggestion.kind !== "matched" || registrationWecomError(users, staff, employee, suggestion.userId)) return;
+  return {
+    name: employee.name.trim(),
+    employeeId: employee.id,
+    employeeNo,
+    wecomUserid: suggestion.userId,
+    revision: JSON.stringify([employee.id, employeeNo, suggestion.userId]),
+  };
+}
+
+export function identifySelfServiceTarget(purpose, identity, sources) {
+  const target = resolveSelfServiceTarget(readUsersUnsafe({ strict: true }), purpose, identity, sources);
+  return target && { wecomUserid: target.wecomUserid, revision: target.revision };
+}
+
+export async function completeSelfServiceAuth({ purpose, identity, proof, username, password }, sources, consume) {
+  return userMutex.run(async () => {
+    const users = readUsersUnsafe({ strict: true });
+    const target = resolveSelfServiceTarget(users, purpose, identity, sources);
+    if (!consume(purpose, identity, proof, target)) {
+      return { error: purpose === "recover" ? "验证已失效，请重新验证身份" :
+        "验证码无效或已失效，请重新获取。无法验证时请联系管理员。" };
+    }
+    if (purpose === "register" && users.some(user => user.username === username)) {
+      return { error: "用户名已存在，请更换用户名后重新获取验证码" };
+    }
+    const passwordHash = await hashPassword(password);
+    const current = resolveSelfServiceTarget(users, purpose, identity, sources);
+    if (current?.revision !== target.revision) return { error: "账号资料已变更，请重新获取验证码" };
+    if (purpose === "register") {
+      users.push({
+        id: generateId(), name: target.name, username, passwordHash,
+        role: "user", status: "active", permissions: [...DEFAULT_PERMISSIONS],
+        wecomUserid: target.wecomUserid, passwordVersion: 0, createdAt: new Date().toISOString(),
+        selfRegisteredEmployeeId: target.employeeId, selfRegisteredEmployeeNo: target.employeeNo,
+      });
+    } else {
+      applyPasswordReset(target.user, passwordHash);
+    }
+    const temporary = `${USERS_FILE}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporary, JSON.stringify({ users }, null, 2), { flag: "wx", mode: 0o600 });
+      fs.renameSync(temporary, USERS_FILE);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+    return { ok: true };
+  });
+}
+
+export const AMBIGUOUS_LOGIN_NAME_MESSAGE = "存在同名账号，请使用用户名登录";
+
 export async function loginUser({ username, password, rememberLogin = false }) {
   return withUsers(async (users) => {
-    const user = users.find((u) => u.username === username);
+    let user = users.find(row => row.username === username);
+    if (!user) {
+      const name = normalizeAccountName(username);
+      const matches = name
+        ? users.filter(row => row.status === "active" && normalizeAccountName(row.name) === name)
+        : [];
+      if (matches.length > 1) return { error: AMBIGUOUS_LOGIN_NAME_MESSAGE };
+      [user] = matches;
+    }
     if (!user) return { error: "用户名或密码错误" };
     if (user.status === "disabled") return { error: "账号已停用，请联系管理员" };
     if (user.status !== "active") return { error: "账号尚未通过审核，请联系管理员" };
@@ -533,6 +658,12 @@ export async function rejectUser(id) {
   });
 }
 
+function applyPasswordReset(user, passwordHash) {
+  user.passwordHash = passwordHash;
+  user.passwordVersion = (user.passwordVersion || 0) + 1;
+  delete user.passwordResetRequest;
+}
+
 export async function resetUserPassword(id, newPassword) {
   return withUsers(async (users) => {
     const idx = users.findIndex((u) => u.id === id);
@@ -544,9 +675,7 @@ export async function resetUserPassword(id, newPassword) {
     if (!/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
       return { error: "密码必须同时包含字母和数字" };
     }
-    users[idx].passwordHash = await hashPassword(newPassword);
-    users[idx].passwordVersion = (users[idx].passwordVersion || 0) + 1;
-    delete users[idx].passwordResetRequest;
+    applyPasswordReset(users[idx], await hashPassword(newPassword));
     return { ok: true, reset: true };
   });
 }

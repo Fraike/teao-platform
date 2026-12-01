@@ -36,6 +36,8 @@ import { startAutomationWorker } from "./services/automation-supervisor.ts";
 import { registerAutomationDataRoutes } from "./routes/automation-data.ts";
 
 const app = express();
+// The production API listens on loopback behind Nginx, which overwrites X-Forwarded-For.
+if (process.env.NODE_ENV === "production") app.set("trust proxy", "loopback");
 const assemblySchedulingAvailable = process.env.NODE_ENV === "development";
 registerCustomerAccountRoutes(app);
 registerStartupDiagnostics(app);

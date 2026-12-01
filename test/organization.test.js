@@ -104,12 +104,15 @@ test('authenticated organization protects employee files and resignation safely 
   const { registerOrganizationRoutes } = await import('../server/routes/organization.ts');
   const { registerEmployeeRoutes } = await import('../server/routes/employees.js');
   const { registerAdminRoutes } = await import('../server/routes/admin.js');
+  const { registerAuthRoutes } = await import('../server/routes/auth.js');
   const { closeDB } = await import('../server/services/standard-store.js');
   const app = express();
   app.use(express.json());
   registerOrganizationRoutes(app);
   registerEmployeeRoutes(app);
   registerAdminRoutes(app);
+  const deliveries = [];
+  registerAuthRoutes(app, { send: async (userId, content) => deliveries.push({ userId, content }) });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const url = `http://127.0.0.1:${server.address().port}/api`;
@@ -143,9 +146,21 @@ test('authenticated organization protects employee files and resignation safely 
     assert.equal(absent.status, 400);
     assert.match(absent.body.error, /工号为必填/);
     assert.equal((await call('hr', '/employees', 'POST', { ...employeeDraft, employeeNo: ' ta-001 ' })).status, 400);
-    const created = await call('hr', '/employees', 'POST', { ...employeeDraft, employeeNo: ' ta-002 ' });
+    const created = await call('hr', '/employees', 'POST', { ...employeeDraft, employeeNo: ' ta-002 ', wecomUserid: 'NewEmployee' });
     assert.equal(created.status, 201);
     assert.equal(created.body.employeeNo, 'TA-002');
+    const createdPath = '/employees/' + created.body.id;
+    const binding = async () => (await call('hr', '/organization/wecom-bindings')).body.data
+      .find(row => row.employeeId === created.body.id);
+    assert.equal((await binding()).wecomUserid, 'NewEmployee');
+    assert.equal((await call('hr', createdPath, 'PUT', { wecomUserid: 'NewEmployee2' })).status, 200);
+    assert.equal((await binding()).wecomUserid, 'NewEmployee2');
+    assert.equal((await call('ordinary', createdPath, 'PUT', { wecomUserid: 'Blocked' })).status, 403);
+    const other = { ...employeeDraft, name: '另一个员工', employeeNo: 'TA-900' };
+    assert.equal((await call('admin', '/employees', 'POST', { ...other, wecomUserid: 'newemployee2' })).status, 400);
+    assert.equal((await call('hr', createdPath, 'PUT', { wecomUserid: 'private-wecom-ordinary' })).status, 400);
+    assert.equal((await call('hr', '/employees/hr-file', 'PUT', { wecomUserid: 'Blocked' })).status, 403);
+    assert.equal((await binding()).wecomUserid, 'NewEmployee2');
     assert.equal((await call('hr', '/employees/hr-file', 'PUT', { employeeNo: '' })).status, 400);
     assert.equal((await call('hr', '/employees/hr-file', 'PUT', { employeeNo: 'ta-002' })).status, 400);
 
@@ -204,6 +219,21 @@ test('authenticated organization protects employee files and resignation safely 
     assert.equal(disabled.wecomUserid, 'UpdatedWx');
     assert.equal((await call('admin', `/employees/${created.body.id}`, 'DELETE')).body.accountStatus, 'disabled');
     assert.equal((await call('admin', '/admin/users/pending/approve', 'POST')).status, 400);
+
+    const newEmployee = await call('admin', '/employees', 'POST', {
+      ...other, wecomUserid: 'VerifiedNewUser',
+    });
+    assert.equal(newEmployee.status, 201);
+    assert.equal((await call('', '/auth/verification-code', 'POST', { purpose: 'register', name: other.name })).status, 200);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].userId, 'VerifiedNewUser');
+    const code = deliveries[0].content.match(/\b\d{6}\b/)[0];
+    assert.equal((await call('', '/auth/register', 'POST', {
+      name: other.name, username: 'new_staff', password: 'TestPassword2026', code,
+    })).status, 200);
+    const registered = users().find(row => row.username === 'new_staff');
+    assert.equal(registered.status, 'active');
+    assert.equal(registered.wecomUserid, 'VerifiedNewUser');
 
   } finally {
     await new Promise(resolve => server.close(resolve));

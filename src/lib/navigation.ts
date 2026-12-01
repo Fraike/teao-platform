@@ -63,7 +63,6 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   { key: "/admin", title: "用户管理", description: "账号审核、权限和密码管理", category: "系统管理", group: "system", adminOnly: true, icon: "setting", color: "#faad14", menu: false, dashboard: true },
 ];
 
-export const DASHBOARD_CATEGORY_ORDER = ["人事管理", "业务系统", "生产管理", "工程管理", "工具", "基础资料", "系统管理"];
 export function canAccessNavigationItem(item: NavigationItem, user: User | null): boolean { return !!user && (!item.adminOnly || user.role === "admin") && (!item.permission || user.role === "admin" || user.permissions.includes(item.permission)); }
 export function getNavigationItem(pathname: string): NavigationItem | undefined { return NAVIGATION_ITEMS.find((item) => item.key === pathname || item.match?.test(pathname)); }
 export function getVisibleNavigationItems(user: User | null): NavigationItem[] { return NAVIGATION_ITEMS.filter((item) => item.dashboard && canAccessNavigationItem(item, user)); }

@@ -1,6 +1,7 @@
 export interface Employee {
   id: string;
   employeeNo: string;
+  registrationWecomUserid?: string;
   name: string;
   gender: "男" | "女";
   idCard: string;

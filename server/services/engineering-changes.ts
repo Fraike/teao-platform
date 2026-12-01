@@ -197,8 +197,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const act = actionTransaction.immediate;
 
-  function list(actor: Actor, scope: string, page: number) {
-    const order = 'ORDER BY c.updatedAt DESC, c.seq DESC LIMIT 31 OFFSET ?';
+  function readVisibleChanges(actor: Actor, scope: string, select: string, limit: number, offset: number) {
     const conditions: Record<string, string> = {
       mine: "json_extract(c.body,'$.creator')=?",
       pending: 'EXISTS (SELECT 1 FROM engineering_change_tasks t WHERE t.changeId=c.id AND t.userId=?)',
@@ -206,9 +205,13 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     };
     const unrestricted = scope === 'all' && actor.role === 'admin';
     const params = unrestricted ? [] : [actor.id];
-    const rows = db.prepare(`SELECT c.body FROM engineering_changes c
-      WHERE ${unrestricted ? '1' : conditions[scope] ?? conditions.all} AND ${visibleChange} ${order}`)
-      .all(...params, (page - 1) * 30) as { body: string }[];
+    return db.prepare(`SELECT ${select} FROM engineering_changes c
+      WHERE ${unrestricted ? '1' : conditions[scope] ?? conditions.all} AND ${visibleChange}
+      ORDER BY c.updatedAt DESC, c.seq DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+  }
+
+  function list(actor: Actor, scope: string, page: number) {
+    const rows = readVisibleChanges(actor, scope, 'c.body', 31, (page - 1) * 30) as { body: string }[];
     return rows.map(({ body }): ChangeListItem => {
       const change = JSON.parse(body) as EngineeringChange;
       const { id, number, title, status, creator, updatedAt } = change;
@@ -272,15 +275,27 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       reassignments, reminderTargets: canRemind(actor, change) ? reminderTargets(id) : [] };
   }
 
-  function pending(actor: Actor) {
+  function pendingCount(actor: Actor) {
     const result = db.prepare('SELECT count(*) AS total FROM engineering_change_tasks WHERE userId=?').get(actor.id) as { total: number };
+    return result.total;
+  }
+
+  function dashboardSummary(actor: Actor) {
+    const recent = readVisibleChanges(actor, 'all', `c.id,
+      json_extract(c.body,'$.number') AS number, json_extract(c.body,'$.title') AS title,
+      json_extract(c.body,'$.status') AS status`, 3, 0) as Pick<ChangeListItem, 'id' | 'number' | 'title' | 'status'>[];
+    return { pending: pendingCount(actor), recent };
+  }
+
+  function pending(actor: Actor) {
+    const total = pendingCount(actor);
     const rows = db.prepare(`SELECT t.changeId, t.task, t.title, t.at AS time, json_extract(c.body,'$.number') AS number,
       json_extract(c.body,'$.title') AS subject
       FROM engineering_change_tasks t JOIN engineering_changes c ON c.id=t.changeId
       WHERE t.userId=? ORDER BY t.at DESC LIMIT 20`).all(actor.id) as {
         changeId: string; task: string; title: string; time: string; number: string; subject: string;
       }[];
-    return { total: result.total, data: rows.map(row => ({
+    return { total, data: rows.map(row => ({
       id: `engineering_change:${row.changeId}:${row.task}`, type: 'engineering_change', title: row.title,
       description: `${row.number} · ${row.subject}`, time: row.time, link: changeLink(row.changeId),
     })) };
@@ -315,5 +330,5 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const attachment = (actor: Actor, id: string, fileId: string) => attachments.content(get(actor, id), fileId);
 
-  return { create, openDraft, get, detail, attachment, act, remind, list, pending, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig };
+  return { create, openDraft, get, detail, attachment, act, remind, list, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig };
 }

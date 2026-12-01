@@ -63,6 +63,8 @@ export function createWecomAppClient({ config = readWecomAppConfig, fetch: reque
   } };
 }
 const client = createWecomAppClient();
+export const sendWecomAuthCode = (userid: string, content: string, options?: WecomAppSendOptions) =>
+  client.send(userid, content, options);
 export const sendWecomAppText = (userid: string, content: string, options?: WecomAppSendOptions, channel: PushChannel = 'standardReview') => {
   const allowed = capturePushGuard(channel);
   return client.send(userid, content, { shouldSend: () => {

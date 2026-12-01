@@ -10,8 +10,11 @@ export interface User {
   passwordResetRequest?: { id: string; requestedAt: string };
 }
 
+export type AuthVerificationPurpose = "register" | "recover";
+
 export interface PasswordRecoveryRequest {
   name: string;
+  resetToken: string;
   newPassword: string;
 }
 
@@ -27,4 +30,5 @@ export interface RegisterRequest {
   name: string;
   username: string;
   password: string;
+  code: string;
 }

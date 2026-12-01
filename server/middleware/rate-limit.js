@@ -6,7 +6,7 @@ const store = new Map();
 setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of store) {
-    if (now - entry.resetTime > entry.windowMs) {
+    if (now >= entry.resetTime) {
       store.delete(key);
     }
   }
@@ -32,8 +32,8 @@ export function createRateLimiter({
       const now = Date.now();
       let entry = store.get(key);
 
-      if (!entry || now - entry.resetTime > windowMs) {
-        entry = { count: 0, resetTime: now + windowMs, windowMs };
+      if (!entry || now >= entry.resetTime) {
+        entry = { count: 0, resetTime: now + windowMs };
       }
 
       entry.count++;

@@ -46,23 +46,23 @@ fixture.close();
 const sd = standards.getDB();
 const addStandard = sd.prepare("INSERT INTO product_standards VALUES (?, ?, 'gear_damper', '', '')");
 const addVersion = sd.prepare(`INSERT INTO product_standard_versions
-  (id, standard_id, version_no, serial_no, category_key, status, model, created_by, created_at, published_at)
-  VALUES (?, ?, ?, ?, 'gear_damper', ?, ?, 'engineer', '', ?)`);
+  (id, standard_id, version_no, serial_no, category_key, status, model, created_by, created_at, published_at, customer)
+  VALUES (?, ?, ?, ?, 'gear_damper', ?, ?, 'engineer', '', ?, ?)`);
 addStandard.run('old', 'S01');
-addVersion.run('old-1', 'old', 1, 'S01', 'archived', 'old model', '2026-10-31T15:59:59Z');
-addVersion.run('old-2', 'old', 2, 'S01', 'published', 'revision', '2026-11-01T09:00:00Z');
+addVersion.run('old-1', 'old', 1, 'S01', 'archived', 'old model', '2026-10-31T15:59:59Z', '');
+addVersion.run('old-2', 'old', 2, 'S01', 'published', 'revision', '2026-11-01T09:00:00Z', '后续版本公司');
 addStandard.run('new', 'S02');
-addVersion.run('new-1', 'new', 1, 'S02', 'published', 'new model', '2026-10-31T16:00:00Z');
-addVersion.run('new-2', 'new', 2, 'S02', 'draft', 'private draft', null);
+addVersion.run('new-1', 'new', 1, 'S02', 'published', 'new model', '2026-10-31T16:00:00Z', '客户甲公司');
+addVersion.run('new-2', 'new', 2, 'S02', 'draft', 'private draft', null, 'private draft company');
 addStandard.run('pending', 'S03');
-addVersion.run('pending-1', 'pending', 1, 'S03', 'pending_review', 'private pending', null);
+addVersion.run('pending-1', 'pending', 1, 'S03', 'pending_review', 'private pending', null, 'private pending company');
 
 production.createEntry({ date: '2026-10-31', line: '1#', customer: 'private customer', productName: 'P', planQty: 40, dailyQty: 30, defects: 2 }, 'tester');
 production.createEntry({ date: '2026-11-02', line: '1#', customer: 'C', productName: 'P', planQty: 90, dailyQty: 80 }, 'tester');
 production.createInjectionEntry({ date: '2026-11-01', machine: '1#', shift: '白班', productName: 'P', dailyQty: 0 }, 'tester');
 
 const now = new Date('2026-10-31T18:00:00Z');
-const admin = { role: 'admin', username: 'admin', permissions: [] };
+const admin = { id: 'admin', role: 'admin', username: 'admin', permissions: [] };
 
 test('uses Beijing dates, independent latest report days and first standard publication', () => {
   const result = getDashboardSummary(admin, now);
@@ -73,8 +73,8 @@ test('uses Beijing dates, independent latest report days and first standard publ
   assert.deepEqual(result.cards.quotations, { total: 2, domestic: 1, international: 1 });
   assert.equal(result.cards.standards.firstPublished, 1);
   assert.equal(result.cards.standards.active, 2);
-  assert.deepEqual(result.cards.standards.recent.map(s => [s.id, s.firstPublishedOn]), [
-    ['new', '2026-11-01'], ['old', '2026-10-31'],
+  assert.deepEqual(result.cards.standards.recent.map(s => [s.id, s.firstPublishedOn, s.customer]), [
+    ['new', '2026-11-01', '客户甲公司'], ['old', '2026-10-31', ''],
   ]);
   assert.doesNotMatch(JSON.stringify(result), /private/);
 });
@@ -85,6 +85,29 @@ test('scopes quotation counts and returns only permitted cards', () => {
   assert.deepEqual(result.cards.quotations, { total: 1, domestic: 1, international: 0 });
   const minimal = getDashboardSummary({ role: 'user', username: 'any', permissions: [] }, now);
   assert.deepEqual(Object.keys(minimal.cards), ['standards']);
+});
+
+test('engineering summary reuses personal task count and visible-item ordering', async () => {
+  const { engineeringChanges } = await import('../server/routes/engineering-changes.ts');
+  engineeringChanges();
+  const add = sd.prepare('INSERT INTO engineering_changes (id, body, updatedAt) VALUES (?, ?, ?)');
+  const participant = sd.prepare('INSERT INTO engineering_change_people VALUES (?, ?)');
+  for (const [id, day] of [['first', '01'], ['second', '02'], ['third', '03'], ['private', '04']]) {
+    add.run(id, JSON.stringify({ id, number: id.toUpperCase(), title: id, status: 'review' }), `2026-11-${day}T00:00:00Z`);
+    if (id !== 'private') participant.run(id, 'engineer');
+  }
+  add.run('empty-draft', JSON.stringify({ id: 'empty-draft', status: 'draft', draft: {} }), '2026-11-05T00:00:00Z');
+  participant.run('empty-draft', 'engineer');
+  const task = sd.prepare('INSERT INTO engineering_change_tasks VALUES (?, ?, ?, ?, ?, ?)');
+  task.run('second', 'review', 'engineer', '1', '会签', '2026-11-02');
+  task.run('private', 'review', 'someone-else', '1', '会签', '2026-11-04');
+  const viewer = { id: 'engineer', role: 'user', username: 'engineer', permissions: ['engineering_change'] };
+  const card = getDashboardSummary(viewer, now).cards.engineeringChanges;
+  assert.equal(card.pending, 1);
+  assert.deepEqual(card.recent.map(item => item.id), ['third', 'second', 'first']);
+  assert.deepEqual(card.recent[0], { id: 'third', number: 'THIRD', title: 'third', status: 'review' });
+  assert.deepEqual(getDashboardSummary(admin, now).cards.engineeringChanges.recent.map(item => item.id), ['private', 'third', 'second']);
+  assert.equal(getDashboardSummary({ ...viewer, permissions: [] }, now).cards.engineeringChanges, undefined);
 });
 
 test('distinguishes no reports from a failed card and returns other cards', () => {

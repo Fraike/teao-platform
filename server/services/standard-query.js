@@ -107,7 +107,7 @@ export function listStandardPage(options={}) {
 export function getDashboardStandardCounts({ start, end }) {
   const d = getDB();
   const firstPublications = `WITH first_publications AS (
-    SELECT standard_id, model, published_at,
+    SELECT standard_id, model, customer, published_at,
       ROW_NUMBER() OVER (PARTITION BY standard_id ORDER BY julianday(published_at), version_no, id) AS position
     FROM product_standard_versions
     WHERE status IN ('published', 'archived', 'obsolete')
@@ -119,7 +119,7 @@ export function getDashboardStandardCounts({ start, end }) {
     FROM first_publications
   `).get({ start, end });
   const recent = d.prepare(`${firstPublications}
-    SELECT s.id, s.serial_no AS serialNo, COALESCE(f.model, '') AS model,
+    SELECT s.id, s.serial_no AS serialNo, COALESCE(f.model, '') AS model, COALESCE(f.customer, '') AS customer,
       date(f.published_at, '+8 hours') AS firstPublishedOn
     FROM first_publications f
     JOIN product_standards s ON s.id = f.standard_id

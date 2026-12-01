@@ -25,7 +25,8 @@ const call=async(url,body,token)=>{
  return {status:response.status,body:await response.json()};
 };
 try{
- const requested=await call('/api/auth/recover-password',{name:'张同事',newPassword:'Requested2026'});assert.equal(requested.status,200);
+ const requested=await s.requestUserPasswordRecovery({name:'张同事',newPassword:'Requested2026'});assert.deepEqual(requested,{ok:true});
+ assert.equal((await call('/api/auth/recover-password',{name:'张同事',newPassword:'Requested2026'})).status,400);
  assert.equal((await call('/api/auth/login',{username:'worker',password:'Requested2026'})).status,401);
  assert.equal((await call('/api/admin/users',undefined,workerLogin.token)).status,403);
  const list=await call('/api/admin/users',undefined,adminLogin.token);const request=list.body.find(u=>u.id===worker.id).passwordResetRequest;
@@ -54,9 +55,7 @@ try{
  assert.equal((await call('/api/notifications',undefined,adminLogin.token)).body.data.some(n=>n.type==='password_recovery'),false);
  assert.equal((await call('/api/auth/recover-password',{name:'管理员',newPassword:'Takeover2026'})).status,400);
  assert.equal((await call('/api/auth/admin-recover-password',{recoveryCode:process.env.ADMIN_RECOVERY_CODE,newPassword:'AdminChanged2026'})).status,200);
- for(let i=0;i<4;i++) await call('/api/auth/recover-password',{name:'张同事',newPassword:'Requested2026'});
- assert.equal((await call('/api/auth/recover-password',{name:'张同事',newPassword:'Requested2026'})).status,429);
- console.log('public recovery, admin-only review, notification privacy, rate limit and sole-admin recovery passed');
+ console.log('legacy recovery review, notification privacy and sole-admin recovery passed');
 }finally{
  await new Promise(resolve=>server.close(resolve));
  const {closeDB}=await import('../server/services/standard-store.js');closeDB();

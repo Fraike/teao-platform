@@ -52,7 +52,9 @@ export function EmployeeFormModal({
   useTabBusy(saving);
   const isEdit = !!employee;
   const linkedUserId = wecomBinding?.userId;
-  const canEditWecom = canManageWecom && Boolean(linkedUserId);
+  const canPrepareWecom = !isEdit || wecomBinding?.status === "unregistered";
+  const canEditWecom = canPrepareWecom || (canManageWecom && Boolean(linkedUserId));
+  const savedWecom = canPrepareWecom ? employee?.registrationWecomUserid ?? "" : wecomBinding?.wecomUserid ?? "";
 
   useTabInitialEffect("employee.editor.initialize", () => {
     setDirty(false);
@@ -62,7 +64,7 @@ export function EmployeeFormModal({
         form.setFieldsValue({
           ...employee,
           employeeNo: employee.employeeNo ?? "",
-          wecomUserid: wecomBinding?.wecomUserid ?? "",
+          wecomUserid: savedWecom,
           entryDate: employee.entryDate ? dayjs(employee.entryDate) : null,
           birthDate: employee.birthDate ? dayjs(employee.birthDate) : null,
           contractStartDate: employee.contractStartDate ? dayjs(employee.contractStartDate) : null,
@@ -75,8 +77,8 @@ export function EmployeeFormModal({
   }, [open, employee?.id], true, { synchronous: true });
 
   useEffect(() => {
-    if (open && isEdit && !wecomDirty) form.setFieldValue("wecomUserid", wecomBinding?.wecomUserid ?? "");
-  }, [form, isEdit, open, wecomBinding?.wecomUserid, wecomDirty]);
+    if (open && isEdit && !wecomDirty) form.setFieldValue("wecomUserid", savedWecom);
+  }, [form, isEdit, open, savedWecom, wecomDirty]);
 
   const handleIdCardBlur = () => {
     const idCard: string = form.getFieldValue("idCard") || "";
@@ -111,14 +113,15 @@ export function EmployeeFormModal({
           : "",
       };
 
+      const value = typeof wecomUserid === "string" ? wecomUserid.trim() : "";
       if (isEdit) {
-        const value = typeof wecomUserid === "string" ? wecomUserid.trim() : "";
-        const wecomUpdate = canEditWecom && wecomDirty && value !== (wecomBinding?.wecomUserid ?? "")
-          ? { wecomBinding: { userId: linkedUserId, value } } : {};
+        const wecomUpdate = canEditWecom && wecomDirty && value !== savedWecom
+          ? canPrepareWecom ? { wecomUserid: value } : { wecomBinding: { userId: linkedUserId, value } }
+          : {};
         await api.put(`/api/employees/${employee!.id}`, { ...data, ...wecomUpdate });
         message.success("员工信息已更新");
       } else {
-        await api.post("/api/employees", data);
+        await api.post("/api/employees", value ? { ...data, wecomUserid: value } : data);
         message.success("员工已添加");
       }
       setDirty(false);
@@ -238,14 +241,14 @@ export function EmployeeFormModal({
           </Col>
         </Row>
 
-        {isEdit && <Row gutter={16}>
+        <Row gutter={16}>
           <Col xs={24} sm={12}>
             <Form.Item name="wecomUserid" label="企业微信账号"
-              extra={!linkedUserId ? "关联平台账号后可填写" : !canManageWecom ? "由管理员修改" : undefined}>
-              <Input maxLength={64} readOnly={!canEditWecom} placeholder="请输入企业微信账号" />
+              extra={canPrepareWecom ? "用于员工自助注册。留空时自动匹配企微通讯录" : !canEditWecom ? "已有平台账号的绑定由管理员处理" : undefined}>
+              <Input maxLength={64} readOnly={!canEditWecom} placeholder="请输入企业微信 UserID" />
             </Form.Item>
           </Col>
-        </Row>}
+        </Row>
 
         <Row gutter={16}>
           <Col span={24}>
