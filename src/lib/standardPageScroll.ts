@@ -27,3 +27,17 @@ export function restoreStandardScroll(root:HTMLElement,position:StandardScrollPo
   }
   const header=root.querySelector<HTMLElement>('.ant-table-header');if(header)header.scrollLeft=body.scrollLeft;
 }
+
+
+export function scrollToStandardRow(root: HTMLElement, id: string): boolean {
+  const row = [...root.querySelectorAll<HTMLElement>('[data-row-key]')].find(element => element.dataset.rowKey === id);
+  if (row) {
+    row.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    return true;
+  }
+  const { body } = scrollElements(root);
+  if (body?.classList.contains('ant-table-tbody-virtual-holder')) {
+    restoreTableScroll(root, { ...captureTableScroll(root), anchorId: id, anchorOffset: 0 });
+  }
+  return false;
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import './standard-frontend-dom.ts';
-import {clearStandardPageSession,openStandardPageSession,saveStandardPageSession,initialStandardPageView} from '../src/lib/standardPageSession.ts';
-import {captureStandardScroll,restoreStandardScroll} from '../src/lib/standardPageScroll.ts';
+import {clearStandardPageSession,openStandardPageSession,saveStandardPageSession,initialStandardPageView,standardPageRequestQuery} from '../src/lib/standardPageSession.ts';
+import {captureStandardScroll,restoreStandardScroll,scrollToStandardRow} from '../src/lib/standardPageScroll.ts';
 import {useTabStore} from '../src/lib/tabStore.ts';
 import type {StandardPageSnapshot} from '../src/types/standardPageSession.ts';
 const saved:StandardPageSnapshot={view:{category:'rack_damper',status:'published',standardType:'formal',filters:{search:'T001',serialNo:'SP1',customer:'客户',model:'',customerPartNo:'',vehicleModel:''}},entryKey:'source-entry',cache:null,scroll:null};
@@ -39,4 +39,33 @@ test('scroll restoration anchors by standard ID and offset after records are ins
  assert.equal(body.scrollTop,160);assert.equal(body.scrollLeft,120);assert.equal(outer.scrollTop,20);
  row.remove();body.scrollTop=0;restoreStandardScroll(root,position);assert.equal(body.scrollTop,100);
  outer.remove();
+});
+
+test('top search spans categories and paginates without dropping shared filters',()=>{
+ const view={...saved.view,category:'sanitary_damper',searchPage:2,filters:{...saved.view.filters,search:' T001 ',customerPartNo:' C-01 '}};
+ const search=new URLSearchParams(standardPageRequestQuery(view,false));
+ assert.equal(search.has('category'),false);
+ assert.equal(search.has('all'),false);
+ assert.equal(search.get('page'),'2');
+ assert.equal(search.get('pageSize'),'50');
+ assert.equal(search.get('search'),'T001');
+ assert.equal(search.get('status'),'published');
+ assert.equal(search.get('standardType'),'formal');
+ assert.equal(search.get('customerPartNo'),'C-01');
+ const browse=new URLSearchParams(standardPageRequestQuery({...view,filters:{...view.filters,search:'  '}},false));
+ assert.equal(browse.get('category'),'sanitary_damper');
+ assert.equal(browse.get('all'),'true');
+ assert.equal(browse.has('page'),false);
+ assert.equal(browse.has('customerPartNo'),false);
+});
+
+test('locating a standard centers its row in the scroll viewport',()=>{
+ const root=document.createElement('div');
+ const row=document.createElement('div');
+ row.dataset.rowKey='target';
+ root.append(row);
+ let options:ScrollIntoViewOptions|undefined;
+ row.scrollIntoView=(value)=>{if(typeof value==='object')options=value;};
+ assert.equal(scrollToStandardRow(root,'target'),true);
+ assert.deepEqual(options,{block:'center',inline:'nearest'});
 });

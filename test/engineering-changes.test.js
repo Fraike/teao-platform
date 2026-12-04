@@ -19,13 +19,18 @@ const proof = { verificationPhoto: {
   name: '金蝶报废记录.pdf', mime: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64'),
 }, kingdeeScrapBillNo: 'BF-001' };
 
-function fixture(lookup = id => ({ id, name: id, status: 'active', permissions: ['engineering_change'] }), historical = false, combined = false) {
+function fixture(lookup = id => ({ id, name: id, status: 'active', permissions: ['engineering_change'] }), historical = false, combined = false, autoFile = true) {
   const db = new Database(':memory:');
   const store = createEngineeringChangeStore(db, lookup);
   store.configure(admin, { pmc: 'pmc', warehouse: 'wh', departments: [{ name: '品质', userId: 'qa' }, { name: '生产', userId: 'prod' }] });
   let doc = store.create(eng, { draft: { title: '待补充' } });
   function act(actor, action, data = {}) {
-    doc = store.act(actor, doc.id, { action, version: doc.version, ...data });
+    const quality = { id: 'quality-officer' };
+    doc = store.act(actor, doc.id, { action, version: doc.version,
+      ...(autoFile && action === 'assess' ? { qualityUserId: quality.id } : {}), ...data });
+    if (autoFile && action === 'assess' && doc.status === 'quality') {
+      doc = store.act(quality, doc.id, { action: 'fileScrapRequest', version: doc.version, scrapRequest: proof.kingdeeScrapEvidence });
+    }
     return doc;
   }
   act(eng, 'save', { draft: { title: '更换材料', routing: { departments: ['品质', '生产'] }, reason: '客户要求', before: 'A', after: 'B', effective: '下一批', references: '', materials: [engineeringMaterial] } });
@@ -41,6 +46,50 @@ function fixture(lookup = id => ({ id, name: id, status: 'active', permissions: 
 function assess(act, quantity, stock = '10', semi = '3', wip = '2') {
   return act(pmc, 'assess', { materials: [engineeringMaterial], note: '现场确认', lines: [{ materialId: 'm1', warehouseScope: '半成品仓', warehouse: '一仓', batch: 'A', stock, semi, wip, scrap: quantity, sourceKind: '现场盘点', source: '实点', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '按原用途继续使用' }] });
 }
+
+test('quality filing gates department review and includes the assigned user in document access', () => {
+  const { store, act, current } = fixture(undefined, false, false, false);
+  const waiting = assess(act, '3');
+  assert.equal(waiting.status, 'quality');
+  assert.deepEqual(store.detail(qa, waiting.id).tasks.map(task => task.key), ['quality']);
+  assert.equal(store.pending(prod).total, 0);
+  assert.throws(() => act(qa, 'approve'), { status: 403 });
+  assert.throws(() => act(qa, 'fileScrapRequest'), { status: 400 });
+  act(admin, 'reassign', { task: 'quality', userId: wh.id, note: '改派开单' });
+  assert.throws(() => act(qa, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence }), { status: 403 });
+  const filed = act(wh, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
+  assert.equal(filed.status, 'review');
+  assert.equal(filed.rounds[0].scrapRequest.userId, wh.id);
+  assert.equal(store.pending(qa).total, 1);
+  assert.throws(() => store.act(wh, filed.id, { action: 'fileScrapRequest', version: filed.version - 1 }), { status: 409 });
+  assert.equal(store.attachment(eng, filed.id, current().rounds[0].scrapRequest.file.id).file.mime, 'application/pdf');
+  assert.throws(() => store.attachment({ id: 'stranger' }, filed.id, filed.rounds[0].scrapRequest.file.id), { status: 404 });
+  assert.deepEqual(store.detail(eng, filed.id).deliveries.map(row => row.userId), [qa.id, wh.id, qa.id, pmc.id]);
+});
+
+test('reassessment reuses an unchanged scrap request, requires a new one for changed quantities, and skips a fully executed plan', () => {
+  const { store, act } = fixture(undefined, false, true, false);
+  assess(act, '5');
+  const first = act(qa, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence }).rounds[0].scrapRequest;
+  act(qa, 'return', { target: 'pmc', note: '请复核库存' });
+  const reused = assess(act, '5', '12');
+  assert.equal(reused.status, 'review');
+  assert.deepEqual(reused.rounds[1].scrapRequest, first);
+  act(qa, 'return', { target: 'pmc', note: '变更数量' });
+  assert.equal(assess(act, '6').status, 'quality');
+  const file = act(qa, 'fileScrapRequest', { scrapRequest: proof.verificationPhoto }).rounds[2].scrapRequest;
+  assert.notEqual(file.file.id, first.file.id);
+  act(qa, 'approve');
+  act(prod, 'approve');
+  const returned = act(wh, 'recordAndVerify', { ...proof, lines: [{ line: 0, quantity: '4' }], note: '调整累计报废量' });
+  assert.equal(returned.status, 'assessment');
+  const fullyExecuted = assess(act, '4', '0', '0', '0');
+  assert.equal(fullyExecuted.status, 'review');
+  assert.equal(fullyExecuted.rounds[3].scrapRequest, undefined);
+  act(qa, 'approve');
+  assert.equal(act(prod, 'approve').status, 'closed');
+  assert.equal(store.attachment(wh, returned.id, first.file.id).file.id, first.file.id);
+});
 
 test('withdrawal invalidates the PMC task and a new submission creates a new generation', () => {
   const { store, act, current } = fixture();
@@ -136,7 +185,7 @@ test('warehouse confirmation closes only after full approval and both proofs', (
   assert.throws(() => act(pmc, 'confirm'), { status: 403 });
   assert.throws(() => act(wh, 'confirm', { kingdeeScrapEvidence: proof.kingdeeScrapEvidence }), /报废现场照片/);
   assert.throws(() => act(wh, 'confirm', { verificationPhoto: proof.verificationPhoto }), /金蝶报废记录/);
-  assert.equal(db.prepare('SELECT count(*) AS total FROM engineering_change_attachments').get().total, 0);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM engineering_change_attachments').get().total, 1);
   assert.throws(() => act(wh, 'confirm', { verificationPhoto: { ...proof.verificationPhoto,
     mime: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') } }), { status: 400 });
   assert.equal(store.get(wh, current().id).version, version);
@@ -166,10 +215,14 @@ test('negative and unallocated actuals leave the approved task intact', () => {
 });
 
 test('historical parallel return and reassignment preserve existing behavior', () => {
-  const { store, act, current } = fixture(undefined, true);
+  const { db, store, act, current } = fixture(undefined, true);
   assess(act, '5');
   const review = current();
-  const messages = [store.claimMessage(), store.claimMessage(), store.claimMessage()];
+  delete review.rounds[0].scrapRequest;
+  delete review.rounds[0].qualityUserId;
+  db.prepare('UPDATE engineering_changes SET body=? WHERE id=?').run(JSON.stringify(review), review.id);
+  const messages = [store.claimMessage(), store.claimMessage(), store.claimMessage(), store.claimMessage()]
+    .filter(message => message.task !== 'quality');
   assert.deepEqual(messages.map(row => row.userId), ['pmc', 'qa', 'prod']);
   assert.equal(store.messageCurrent(messages[0]), false);
   assert.equal(store.messageCurrent(messages[1]), true);
@@ -323,7 +376,10 @@ test('the applicant chooses departments and may assign the same person to PMC an
   assert.equal(doc.assignment.pmc, pmc.id);
   assert.equal(doc.assignment.warehouse, pmc.id);
   store.configure(admin, { pmc: wh.id, warehouse: wh.id, departments: [departments[1]] });
-  assess(act, '5');
+  assert.throws(() => assess(act, '5'), /请选择报废申请单处理人/);
+  const submitQuality = (actor, action, values) => act(actor, action, { ...values, qualityUserId: wh.id });
+  assert.equal(assess(submitQuality, '5').status, 'quality');
+  act(wh, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
   assert.equal(store.pending(prod).total, 0);
   assert.equal(act(qa, 'approve').status, 'verify');
   assert.throws(() => act(pmc, 'confirm'), { status: 403 });
@@ -415,7 +471,7 @@ test('warehouse submits quantities and both proofs atomically and only records o
   assert.throws(() => act(wh, 'recordAndVerify', { ...submit, ...proof }), /差异原因/);
   assert.throws(() => act(wh, 'recordAndVerify', { ...submit, note: '少 2', kingdeeScrapEvidence: proof.kingdeeScrapEvidence }), /报废现场照片/);
   assert.throws(() => act(wh, 'recordAndVerify', { ...submit, note: '少 2', verificationPhoto: proof.verificationPhoto }), /金蝶报废记录/);
-  assert.equal(db.prepare('SELECT count(*) AS total FROM engineering_change_attachments').get().total, 0);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM engineering_change_attachments').get().total, 1);
   assert.equal(store.get(wh, ready.id).version, ready.version);
 
   const returned = act(wh, 'recordAndVerify', { ...submit, ...proof, note: '少 2' });

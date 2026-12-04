@@ -153,7 +153,7 @@ export function hasDifference(change: EngineeringChange) {
 
 export function assigned(change: EngineeringChange, id: string) {
   return (change.status !== 'draft' && change.status !== 'discarded' && changeCcRecipients(change).some(row => row.userId === id)) || change.creator === id || change.assignment?.pmc === id ||
-    change.rounds.some(round => round.reviewers.some(row => row.userId === id)) ||
+    change.rounds.some(round => round.reviewers.some(row => row.userId === id) || round.qualityUserId === id || round.scrapRequest?.userId === id) ||
     (change.assignment?.warehouse === id && (change.status === 'verify' || change.records.length > 0)) ||
     change.history.some(row => row.actor === id);
 }
@@ -168,6 +168,10 @@ export function tasks(change: EngineeringChange): ChangeTask[] {
   switch (change.status) {
     case 'draft': return assignment ? [{ key: 'draft', userId: change.creator, title: '工程变更待修改' }] : [];
     case 'assessment': return assignment ? [{ key: 'assessment', userId: assignment.pmc, title: '工程变更待 PMC 评估' }] : [];
+    case 'quality': {
+      const { qualityUserId } = latestRound(change);
+      return qualityUserId ? [{ key: 'quality', userId: qualityUserId, title: '待品质部开具报废申请单' }] : [];
+    }
     case 'review': {
       const pending = reviewTasks(change);
       return change.reviewMode === 'sequential' ? pending.slice(0, 1) : pending;
@@ -206,6 +210,7 @@ export function actions(change: EngineeringChange, actor: Actor): ChangeAction[]
       }
       return [...result, ...admin];
     }
+    case 'quality': return mine ? ['fileScrapRequest', ...admin] : admin;
     case 'review': return mine ? ['approve', 'return', ...admin] : admin;
     case 'scrap': return mine ? ['record', ...admin] : admin;
     case 'verify': {

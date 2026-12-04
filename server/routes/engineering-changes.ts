@@ -4,6 +4,7 @@ import { getUserById, listUsers } from '../services/users.js';
 import { registerEngineeringPending } from '../services/notifications.js';
 import { getDB } from '../services/standard-store.js';
 import { createEngineeringChangeStore } from '../services/engineering-changes.ts';
+import { defaultQualityUser } from '../services/engineering-change-actions.ts';
 import { canSubmit, fail, latestRound, tasks } from '../services/engineering-change-rules.ts';
 import { canAccessEngineeringChanges, ENGINEERING_CHANGE_PERMISSION, materialDefaultWarehouse, roundAffectedMaterials } from '../shared/engineering-change-content.ts';
 import type { ChangeDraftOptions } from '../../src/types/engineeringChange.ts';
@@ -96,6 +97,14 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
   app.get(`${base}/:id/materials`, route(req => {
     assessable(req);
     return search(req);
+  }));
+  app.get(`${base}/:id/quality-options`, route(req => {
+    assessable(req);
+    return {
+      defaultUserId: defaultQualityUser(store.routingConfig(), getUserById),
+      people: (listUsers() as (Actor & { status: string })[]).filter(user => user.status === 'active' && canAccessEngineeringChanges(user))
+        .map(user => ({ id: user.id, name: user.name || user.username || user.id })),
+    };
   }));
   const draftOptions = (req: AuthenticatedRequest): ChangeDraftOptions => {
     const doc = req.params.id ? assertDraft(req) : undefined;

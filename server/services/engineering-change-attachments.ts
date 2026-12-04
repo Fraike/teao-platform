@@ -60,7 +60,7 @@ export function createChangeAttachmentStore(db: Database.Database) {
   function content(change: EngineeringChange, id: string) {
     const files = [change.scrapVerificationPhoto, change.kingdeeScrapEvidence,
       ...change.records.flatMap(record => [record.verificationPhoto, record.kingdeeScrapEvidence]),
-      ...(change.draft.attachments ?? []), ...change.rounds.flatMap(round => round.draft.attachments ?? [])];
+      ...(change.draft.attachments ?? []), ...change.rounds.flatMap(round => [...(round.draft.attachments ?? []), round.scrapRequest?.file])];
     const file = files.find(item => item?.id === id);
     if (!file) fail(404, '附件不存在');
     const result = read.get(change.id, id) as { bytes: Buffer } | undefined;
@@ -70,6 +70,10 @@ export function createChangeAttachmentStore(db: Database.Database) {
 
   return {
     update, content,
+    scrapRequest: (id: string, upload: unknown) => {
+      if (!upload) fail(400, '请上传报废申请单后提交会签');
+      return storeFile(id, upload, maxBytes);
+    },
     verificationPhoto: (id: string, upload: unknown) => {
       if (!upload) fail(400, '请上传一张报废现场照片后确认');
       return storeFile(id, upload, maxBytes, true);

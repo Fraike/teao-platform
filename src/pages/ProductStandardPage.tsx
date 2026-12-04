@@ -1,6 +1,7 @@
 import {useTabPageSession,useTabState,useTabPageAdapter,useTabBusy,useTabInitialEffect} from "../lib/tabPageContext";
-import {openStandardPageSession,initialStandardPageView,standardPageRequestQuery} from '../lib/standardPageSession';
+import {openStandardPageSession,initialStandardPageView,standardPageRequestQuery,STANDARD_SEARCH_PAGE_SIZE} from '../lib/standardPageSession';
 import {useStandardPageMemory} from '../lib/useStandardPageMemory';
+import { scrollToStandardRow } from '../lib/standardPageScroll';
 import {StandardDrawingBadge} from "../components/standard/StandardDrawingBadge";
 import {useStandardDrawingStatus} from '../lib/useStandardDrawingStatus';
 import { groupStandardFields, activeStandardFields } from "../lib/standardFieldGroups";
@@ -110,6 +111,10 @@ const TYPE_OPTIONS: { value: StandardType | "all"; label: string }[] = [
   { value: "new_pending", label: "新增待定" },
 ];
 
+const emptyFilters = { search: "", serialNo: "", customer: "", model: "", customerPartNo: "", vehicleModel: "" };
+const locateHint = "双击定位到所属分类";
+const interactiveCell = "a, button, input, select, textarea, [role='button']";
+
 const tableComponents = { body: { row: StandardSelectableRow } };
 const virtualTableComponents = { body: { row: StandardVirtualRow } };
 const StandardPrintModal = lazy(() => import("../components/standard/StandardPrintModal").then(module => ({ default: module.StandardPrintModal })));
@@ -156,16 +161,23 @@ function ProductStandardPageContent() {
   const [activeType, setActiveType] = useTabState<StandardType | "all">("standard:activeType",initial.view.standardType);
   const [filters, setFilters] = useTabState("standard:filters",initial.view.filters);
   const [resetVersion, setResetVersion] = useTabState("standard:resetVersion",0);
+  const [searchResetVersion, setSearchResetVersion] = useTabState("standard:searchResetVersion", 0);
+  const [searchPage, setSearchPage] = useTabState("standard:searchPage", initial.view.searchPage ?? 1);
+  const globalSearch = Boolean(filters.search.trim());
+  const [locationTarget, setLocationTarget] = useTabState<{ id: string; query: string; scope: string } | null>("standard:locationTarget", null);
+  const completedLocation = useRef<typeof locationTarget>(null);
   const filterControls = useMemo(() => ({ serialNo: createColumnFilterControl(), customer: createColumnFilterControl(), model: createColumnFilterControl(),
     customerPartNo: createColumnFilterControl(), vehicleModel: createColumnFilterControl() }), []);
   useEffect(() => () => Object.values(filterControls).forEach(control => control.cancelFocus()), [filterControls]);
   const applyFilters = useMemo(() => {
     const apply = (key: keyof typeof filters) => (value: string) => {
       setFilters((current) => current[key] === value ? current : { ...current, [key]: value });
+      setSearchPage(1);
+      if (value.trim()) setLocationTarget(null);
     };
     return { search: apply("search"), serialNo: apply("serialNo"), customer: apply("customer"), model: apply("model"),
       customerPartNo: apply("customerPartNo"), vehicleModel: apply("vehicleModel") };
-  }, [setFilters]);
+  }, [setFilters, setSearchPage, setLocationTarget]);
   // 普通输入及防抖提交不会改变下拉渲染函数，避免 rc-table 重挂载输入框。
   const filterDropdowns = useMemo(() => {
     const dropdown = (key: keyof typeof filterControls, placeholder: string) =>
@@ -190,10 +202,11 @@ function ProductStandardPageContent() {
   const [formInitial, setFormInitial] = useTabState<StandardDetail | null>("standard:formInitial",null);
   const [copySource, setCopySource] = useTabState<StandardDetail | null>("standard:copySource",null);
 
-  const view=useMemo(()=>({category:activeCategory,status:activeStatus,standardType:activeType,filters}),[activeCategory,activeStatus,activeType,filters]);
+  const view=useMemo(()=>({category:activeCategory,status:activeStatus,standardType:activeType,filters,searchPage}),[activeCategory,activeStatus,activeType,filters,searchPage]);
   const requestQuery=useMemo(()=>standardPageRequestQuery(view,canDirectPublish),[view,canDirectPublish]);
   const completionQuery=JSON.stringify([requestQuery,authScope]);
   const [completedQuery,setCompletedQuery]=useTabState<string|null>("standard:completedQuery",null);
+  const [displayedQuery, setDisplayedQuery] = useTabState("standard:displayedQuery", initial.cache?.query ?? "");
   const memory=useStandardPageMemory({scope:authScope,initial:initial.session,initialCache:initial.cache,view,
     entryKey:location.key,query:requestQuery,rows:standards,loading,resume:initial.resume});
   const {root:pageRoot,readCache,writeCache,rememberRow,queueRestore,capturePosition}=memory;
@@ -220,12 +233,20 @@ function ProductStandardPageContent() {
         api.get<StandardPageResponse>(`/api/standards?${requestQuery}`, { signal: controller.signal }),
       ]);
       if (version !== fetchVersion.current || controller.signal.aborted) return;
+      if (globalSearch && Number.isFinite(response.total)) {
+        const lastPage = Math.max(1, Math.ceil(response.total / STANDARD_SEARCH_PAGE_SIZE));
+        if (searchPage > lastPage) {
+          setSearchPage(lastPage);
+          return;
+        }
+      }
       const position=readCache()?.query===requestQuery?capturePosition():null;
       if(position)queueRestore(position,requestQuery);
       writeCache({query:requestQuery,response,categories:categoryData,fetchedAt:Date.now(),refreshedAt:new Date().toISOString()});
       setCategories(categoryData);
       setStandards(response.data);
       setStandardsScope(authScope);
+      setDisplayedQuery(requestQuery);
       setCompletedQuery(completionQuery);
       void refreshPending(response.version ?? "", force);
       if (typeof response.canEdit === "boolean" && typeof response.canReview === "boolean") {
@@ -245,7 +266,7 @@ function ProductStandardPageContent() {
     } finally {
       if (version === fetchVersion.current && !controller.signal.aborted) setLoading(false);
     }
-  }, [requestQuery, authScope, refreshPending,capturePosition,queueRestore,readCache,writeCache,setAccess,setCategories,setLastUpdatedAt,setLoading,setOverallTotal,setRefreshedAt,setStandards,setStandardsScope,setTotal,completionQuery,setCompletedQuery]);
+  }, [requestQuery, authScope, refreshPending,capturePosition,queueRestore,readCache,writeCache,setAccess,setCategories,setLastUpdatedAt,setLoading,setOverallTotal,setRefreshedAt,setStandards,setStandardsScope,setTotal,completionQuery,setCompletedQuery,setDisplayedQuery,globalSearch,searchPage,setSearchPage]);
 
   useTabInitialEffect("standard:load", () => {
     setCompletedQuery(null);
@@ -287,9 +308,9 @@ function ProductStandardPageContent() {
   useEffect(()=>{
     if(location.key===initial.entryKey||!['category','status','standardId'].some(key=>searchParams.has(key)))return;
     let cancelled=false;
-    queueMicrotask(()=>{if(!cancelled){setFilters({search:'',serialNo:'',customer:'',model:'',customerPartNo:'',vehicleModel:''});setActiveStatus('all');setActiveType('all');setResetVersion(value=>value+1);}});
+    queueMicrotask(()=>{if(!cancelled){setFilters(emptyFilters);setLocationTarget(null);setActiveStatus('all');setActiveType('all');setSearchPage(1);setResetVersion(value=>value+1);}});
     return ()=>{cancelled=true;};
-  },[location.key,initial.entryKey,searchParams,setActiveStatus,setActiveType,setFilters,setResetVersion]);
+  },[location.key,initial.entryKey,searchParams,setActiveStatus,setActiveType,setFilters,setResetVersion,setSearchPage,setLocationTarget]);
 
   const urlStandardId = searchParams.get("standardId");
   useEffect(() => {
@@ -352,23 +373,25 @@ function ProductStandardPageContent() {
   }, [tab.managed]);
 
   const activeCategoryObj = useMemo(
-    () => categories.find((c) => c.key === activeCategory),
-    [categories, activeCategory]
+    () => globalSearch ? undefined : categories.find((c) => c.key === activeCategory),
+    [categories, activeCategory, globalSearch]
   );
 
+  const showingRequestedRows = standardsScope === authScope && displayedQuery === requestQuery;
   const filtered = useMemo(() => {
-    if (standardsScope !== authScope) return [];
+    if (!showingRequestedRows) return [];
+    if (globalSearch) return standards;
     const rank = (record: StandardListItem) => record.fields.part_type === "盖" ? 0 : record.fields.part_type === "座" ? 1 : 2;
     return [...standards].sort((a, b) => {
       const reviewOrder = Number(b.status === "pending_review") - Number(a.status === "pending_review");
       if (reviewOrder || activeCategory !== "sanitary_damper") return reviewOrder;
       return rank(a) - rank(b) || a.serialNo.localeCompare(b.serialNo, "zh-CN", { numeric: true }) || a.id.localeCompare(b.id);
     });
-  }, [standardsScope, authScope, standards, activeCategory]);
+  }, [showingRequestedRows, globalSearch, standards, activeCategory]);
   const [virtualized,setVirtualized]=useTabState('standard:virtualized',false);
   const virtualTable=virtualized||filtered.length>=100||(overallTotal??0)>=100;
   useEffect(()=>{if(virtualTable&&!virtualized)setVirtualized(true)},[virtualTable,virtualized,setVirtualized]);
-  const visibleTotal = standardsScope === authScope ? total : 0;
+  const visibleTotal = showingRequestedRows ? total : 0;
 
   const openDetail = useCallback((id: string) => {
     setDetailId(id);
@@ -417,6 +440,49 @@ function ProductStandardPageContent() {
   }, [authScope,setAccess,setCopySource,setDetailOpen,setFormInitial,setFormOpen,setPreparing]);
 
   const openEdit = (detail: StandardDetail) => { void editStandard(detail.id); };
+
+  const resetFilters = useCallback(() => {
+    setLocationTarget(null);
+    setSearchPage(1);
+    setActiveStatus("all");
+    setActiveType("all");
+    setFilters(emptyFilters);
+    setResetVersion(version => version + 1);
+  }, [setLocationTarget, setSearchPage, setActiveStatus, setActiveType, setFilters, setResetVersion]);
+
+  const locateStandard = useCallback((item: StandardListItem) => {
+    const status = item.status === "obsolete" || item.status === "deleted" ? item.status : "all";
+    const query = standardPageRequestQuery({
+      category: item.categoryKey, status, standardType: "all", filters: emptyFilters,
+    }, canDirectPublish);
+    resetFilters();
+    setActiveCategory(item.categoryKey);
+    setActiveStatus(status);
+    setLocationTarget({ id: item.id, query, scope: authScope });
+  }, [authScope, canDirectPublish, resetFilters, setActiveCategory, setActiveStatus, setLocationTarget]);
+
+  const target = locationTarget?.scope === authScope && locationTarget.query === requestQuery ? locationTarget : null;
+  const locatedId = target && filtered.some(item => item.id === target.id) ? target.id : null;
+  useEffect(() => {
+    if (!target || !showingRequestedRows || loading || completedLocation.current === target) return;
+    if (!locatedId) {
+      completedLocation.current = target;
+      message.warning("未找到该标准，数据可能已变更");
+      return;
+    }
+    let frame: number;
+    const deadline = performance.now() + 500;
+    const locate = () => {
+      if (pageRoot.current && scrollToStandardRow(pageRoot.current, locatedId)) {
+        completedLocation.current = target;
+        rememberRow(locatedId);
+      } else if (performance.now() < deadline) {
+        frame = requestAnimationFrame(locate);
+      }
+    };
+    frame = requestAnimationFrame(locate);
+    return () => cancelAnimationFrame(frame);
+  }, [target, showingRequestedRows, loading, locatedId, pageRoot, rememberRow]);
 
   const columns = useMemo<TableColumnsType<StandardListItem>>(() => {
     const isMyReview = (record: StandardListItem) => record.status === "pending_review" && Boolean(currentUserId && record.submittedById && record.submittedById !== currentUserId)
@@ -517,7 +583,18 @@ function ProductStandardPageContent() {
         ),
         filteredValue: filters.customerPartNo ? [filters.customerPartNo] : null,
       },
-      ...fieldColumns,
+      ...(globalSearch ? [{
+        title: "分类",
+        dataIndex: "categoryName",
+        width: 148,
+        render: (name: string, record: StandardListItem) => (
+          <Button type="link" size="small" className={styles.categoryLocation}
+            aria-label={`定位到${name || record.categoryKey}的标准 ${record.serialNo}`}
+            onClick={() => locateStandard(record)}>
+            {name || record.categoryKey}
+          </Button>
+        ),
+      }] : fieldColumns),
       {
         title: "性质/状态",
         key: "typeStatus",
@@ -591,7 +668,7 @@ function ProductStandardPageContent() {
     ];
     return result.filter(column => activeCategoryObj?.key !== "sanitary_damper" || !("dataIndex" in column && (column.dataIndex === "vehicleModel" || column.dataIndex === "customerPartNo")))
       .map((column) => ({ ...column, shouldCellUpdate: (record, previous) => record !== previous }));
-  }, [rememberRow,filters.serialNo, activeCategoryObj, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
+  }, [rememberRow,filters.serialNo, activeCategoryObj, globalSearch, locateStandard, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
     filters.customerPartNo, canEdit, canReview, canRetire, canDirectPublish, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);
 
   const handleSaved = (detail: StandardDetail) => {
@@ -607,11 +684,12 @@ function ProductStandardPageContent() {
     void fetchData();
   };
 
-  const resetFilters = () => {
-    setActiveStatus("all");
-    setActiveType("all");
-    setFilters({ search: "", serialNo: "", customer: "", model: "", customerPartNo: "", vehicleModel: "" });
-    setResetVersion((version) => version + 1);
+  const selectCategory = (category: string) => {
+    setLocationTarget(null);
+    setActiveCategory(category);
+    setFilters(current => current.search ? { ...current, search: "" } : current);
+    setSearchPage(1);
+    setSearchResetVersion(version => version + 1);
   };
 
   const openPendingProduct = (item: StandardPendingReviewItem) => {
@@ -631,7 +709,7 @@ function ProductStandardPageContent() {
           <span>文件编码：TA-WI-ZP-10</span>
           <span className={styles.timeBadge}>数据更新时间：<strong>{lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString("zh-CN", { hour12: false }) : "—"}</strong></span>
           <span className={styles.timeBadge}>上次刷新：<strong>{refreshedAt ? new Date(refreshedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "—"}</strong></span>
-          {STANDARD_CATEGORY_NOTES[activeCategory] && <span>{STANDARD_CATEGORY_NOTES[activeCategory]}</span>}
+          {!globalSearch && STANDARD_CATEGORY_NOTES[activeCategory] && <span>{STANDARD_CATEGORY_NOTES[activeCategory]}</span>}
         </div>
       </div>
 
@@ -642,8 +720,8 @@ function ProductStandardPageContent() {
 
       <StandardCategoryTabs
         categories={categories}
-        activeKey={activeCategory}
-        onChange={setActiveCategory}
+        activeKey={globalSearch ? "" : activeCategory}
+        onChange={selectCategory}
         pendingCounts={Object.fromEntries((pendingError ? [] : pendingData?.categories ?? []).map(category => [category.categoryKey, category.total]))}
         extra={pendingError || pendingData?.overallTotal ? <StandardPendingOverview data={pendingData} loading={pendingLoading} error={pendingError} admin={canDirectPublish}
           onRetry={() => void refreshPending("", true)} onOpen={openPendingProduct}
@@ -654,38 +732,39 @@ function ProductStandardPageContent() {
         <div className={styles.headerActions}>
           {canEdit && <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增标准</Button>}
           <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => fetchData()}>刷新</Button>
-          <Tooltip title={visibleStatus === "deleted" ? "删除归档仅供追溯，请通过变更历史查看完整参数" : undefined}>
-            <span><Button size="small" icon={<PrinterOutlined />} disabled={loading || !categories.length || visibleStatus === "deleted"} onClick={() => setPrintOpen(true)}>导出 / 打印</Button></span>
+          <Tooltip title={globalSearch ? "请回到分类浏览后导出或打印" : visibleStatus === "deleted" ? "删除归档仅供追溯，请通过变更历史查看完整参数" : undefined}>
+            <span><Button size="small" icon={<PrinterOutlined />} disabled={globalSearch || loading || !categories.length || visibleStatus === "deleted"} onClick={() => setPrintOpen(true)}>导出 / 打印</Button></span>
           </Tooltip>
         </div>
         <Select
           size="small"
           className={styles.filterSelect}
           value={visibleStatus}
-          onChange={(value) => { setActiveStatus(value); }}
+          onChange={(value) => { setLocationTarget(null); setActiveStatus(value); setSearchPage(1); }}
           options={canDirectPublish ? [...STATUS_OPTIONS, { value: "deleted", label: "已删除（归档）" }] : STATUS_OPTIONS}
         />
         <Select
           size="small"
           className={styles.filterSelect}
           value={activeType}
-          onChange={(value) => { setActiveType(value); }}
+          onChange={(value) => { setLocationTarget(null); setActiveType(value); setSearchPage(1); }}
           options={TYPE_OPTIONS}
         />
         <StandardFilterInput
           size="small"
           className={styles.searchInput}
-          placeholder={activeCategory === "sanitary_damper" ? "搜索内部料号、客户、产品型号、客户型号" : "搜索内部料号、客户、型号、客户料号"}
+          placeholder="搜索内部料号、客户、型号、客户料号（全部分类）"
+          aria-label="全局搜索产品标准"
           prefix={<SearchOutlined />}
           allowClear
           initialValue={filters.search}
-          resetVersion={resetVersion}
+          resetVersion={resetVersion + searchResetVersion}
           onApply={applyFilters.search}
         />
         <Button className={styles.resetFilterButton} size="small" onClick={resetFilters} icon={<ClearOutlined />}>
           重置筛选
         </Button>
-        <div className={styles.standardCount}>标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>
+        <div className={styles.standardCount}>{globalSearch && <Tag color="blue">全部分类</Tag>}标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>
       </div>
 
       <div className={styles.tableWrap} data-table-height-boundary>
@@ -701,9 +780,31 @@ function ProductStandardPageContent() {
           locale={{ emptyText: <Empty description="没有匹配的标准" /> }}
           dataSource={filtered}
           rowKey="id"
+          onRow={record => ({
+            "data-locate-hint": globalSearch ? locateHint : undefined,
+            "data-standard-located": record.id === locatedId ? "" : undefined,
+            onDoubleClick: event => {
+              if (globalSearch && event.target instanceof Element && !event.target.closest(interactiveCell)) {
+                locateStandard(record);
+              }
+            },
+            onClick: event => {
+              if (target && record.id !== locatedId && event.target instanceof Element && !event.target.closest(interactiveCell)) {
+                setLocationTarget(null);
+              }
+            },
+            onKeyDown: event => {
+              if (target && record.id !== locatedId && event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                setLocationTarget(null);
+              }
+            },
+          })}
           size="small"
           minWidth={1100}
-          pagination={false}
+          pagination={globalSearch ? {
+            current: searchPage, pageSize: STANDARD_SEARCH_PAGE_SIZE, total: standardsScope === authScope ? total : 0,
+            showSizeChanger: false, onChange: setSearchPage,
+          } : false}
         />
         </StandardRowSelectionProvider>
       </div>
@@ -712,7 +813,7 @@ function ProductStandardPageContent() {
         target={pendingAction} onClose={() => setPendingAction(null)} onCompleted={handleChanged} />}
       {(canRetire || canEdit) && retireTarget && <StandardRetireModal key={`${authScope}:${canRetire}:${retireTarget.id}:${retireTarget.versionNo}`} direct={canRetire} target={retireTarget}
         onClose={() => setRetireTarget(null)} onRetired={handleChanged} />}
-      {printOpen && <Suspense fallback={null}><StandardPrintModal key={authScope} categories={categories} currentCategory={activeCategory} currentRows={filtered} onClose={() => setPrintOpen(false)} /></Suspense>}
+      {printOpen && !globalSearch && <Suspense fallback={null}><StandardPrintModal key={authScope} categories={categories} currentCategory={activeCategory} currentRows={filtered} onClose={() => setPrintOpen(false)} /></Suspense>}
 
       <StandardDetailDrawer key={`detail:${authScope}:${canEdit}:${canReview}`}
         open={detailOpen}

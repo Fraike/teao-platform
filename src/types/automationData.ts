@@ -12,6 +12,7 @@ export interface AutomationRecords {
 
 export interface AutomationSummary {
   coverage: [string, string] | null;
+  counterDiscontinuity: boolean;
   total: number | null;
   ok: number | null;
   ng: number | null;

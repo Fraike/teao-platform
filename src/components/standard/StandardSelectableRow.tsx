@@ -1,3 +1,4 @@
+import { Tooltip } from "antd";
 import {useTabState} from "../../lib/tabPageContext";
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import type { ComponentPropsWithRef,ReactNode,Ref } from "react";
@@ -16,7 +17,7 @@ export function StandardRowSelectionProvider({ children, selectionKey = "" }: { 
   return <SelectionContext.Provider value={store}>{children}</SelectionContext.Provider>;
 }
 
-export function StandardSelectableRow({as='tr',ref,...props}:StandardSelectableRowProps) {
+export function StandardSelectableRow({as='tr',ref,'data-locate-hint':locateHint,...props}:StandardSelectableRowProps) {
   const store = useContext(SelectionContext);
   if (!store) throw new Error("标准行选择需要 StandardRowSelectionProvider");
   const id = props["data-row-key"] ?? "";
@@ -35,7 +36,12 @@ export function StandardSelectableRow({as='tr',ref,...props}:StandardSelectableR
         event.preventDefault();
         store.toggle(id);
       }};
-  return as==='div'?<div {...attributes} ref={ref as Ref<HTMLDivElement>}/>:<tr {...attributes} ref={ref as Ref<HTMLTableRowElement>}/>;
+  const row = as === 'div' ? <div {...attributes} ref={ref as Ref<HTMLDivElement>} /> : <tr {...attributes} ref={ref as Ref<HTMLTableRowElement>} />;
+  return locateHint ? (
+    <Tooltip title={locateHint} placement="topLeft" mouseEnterDelay={0} mouseLeaveDelay={0}>
+      {row}
+    </Tooltip>
+  ) : row;
 }
 
 export function StandardVirtualRow(props:ComponentPropsWithRef<'div'>&{'data-row-key'?:string}){

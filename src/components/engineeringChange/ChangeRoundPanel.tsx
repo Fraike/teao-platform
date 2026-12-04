@@ -32,6 +32,14 @@ export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
         { title: '核对时间', render: (_, row) => row.checkedAt ? changeTime(row.checkedAt) : '—' },
         { title: '剩余处置', dataIndex: 'disposition' },
       ]} />}
+    {round.scrapRequest && <section>
+      <Typography.Text strong>报废申请单</Typography.Text>
+      <Typography.Paragraph type="secondary">
+        {people[round.scrapRequest.userId] ?? round.scrapRequest.userId} · {changeTime(round.scrapRequest.at)}
+        {round.scrapRequest.round !== round.number && ` · 沿用第 ${round.scrapRequest.round} 轮`}
+      </Typography.Paragraph>
+      <ChangeAttachmentList changeId={changeId} files={[round.scrapRequest.file]} />
+    </section>}
     {round.reviewers.map(row => <div key={row.name} className={styles.reviewer}>
       <Tag color={row.decision === 'approved' ? 'success' : row.decision === 'returned' ? 'error' : 'default'}>
         {row.decision === 'approved' ? '已通过' : row.decision === 'returned' ? '已退回' : '未审批'}

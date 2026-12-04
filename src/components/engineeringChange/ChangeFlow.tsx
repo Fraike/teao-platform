@@ -52,10 +52,20 @@ function reviewerNodes(round: ChangeRound, name: (id: string) => string, active:
   }));
 }
 
+function qualityNodes(round: ChangeRound, name: (id: string) => string, current = false): FlowNode[] {
+  const request = round.scrapRequest;
+  if (!request && !round.qualityUserId) return [];
+  return [{
+    title: '品质部开具报废申请单', state: request ? 'done' : current ? 'current' : 'pending',
+    person: name(request?.userId ?? round.qualityUserId!), at: request?.at, task: 'quality',
+  }];
+}
+
 function previewNodes(preview: Preview, returned: boolean): FlowNode[] {
   return [
     { title: returned ? '修改并重新提交' : '提交申请', state: 'current', person: preview.author, task: returned ? 'draft' : undefined },
     { title: 'PMC 评估', state: 'pending', person: preview.pmc },
+    { title: '品质部开具报废申请单', state: 'conditional' },
     ...preview.departments.map(({ name, person }): FlowNode => ({ title: name, state: 'pending', person })),
     { title: '仓库登记及复核', state: 'conditional', person: preview.warehouse },
     { title: '结案', state: 'pending' },
@@ -90,6 +100,8 @@ function detailNodes(detail: ChangeDetail): FlowNode[] {
     ...(status === 'draft' && submittedAt ? [{ title: '修改并重新提交', state: 'current' as const, person: name(change.creator), task: 'draft' }] : []),
     { title: 'PMC 评估', state: status === 'assessment' ? 'current' : round ? 'done' : 'pending',
       person: name(assignment?.pmc), at: round?.at, task: 'assessment' },
+    ...(round ? qualityNodes(round, id => name(id)!, status === 'quality') :
+      status === 'assessment' ? [{ title: '品质部开具报废申请单', state: 'conditional' as const }] : []),
     ...(round ? reviewerNodes(round, id => name(id)!, status === 'review' ? active : new Set()) :
       (assignment?.departments ?? []).map((row): FlowNode => ({ title: row.name, state: 'pending', person: name(row.userId) }))),
     ...(!combined ? [{ title: change.correction ? 'PMC 补正报废凭证' : 'PMC 报废登记', state: scrapState,
@@ -137,7 +149,7 @@ export function ChangeFlow({ preview, detail, viewDeliveries, onReminded }: {
     })}
     {past?.map(round => <details className={styles.flowHistory} key={round.number}>
       <summary>第 {round.number} 轮会签 · {changeTime(round.at)}</summary>
-      {nodeList(reviewerNodes(round, name, new Set()))}
+      {nodeList([...qualityNodes(round, name), ...reviewerNodes(round, name, new Set())])}
     </details>)}
     {change && <div className={styles.flowRecords}>
       <details className={styles.flowHistory}>

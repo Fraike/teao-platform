@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { ChangeAction, ChangeConfig, ChangeDelivery, ChangeListItem, ChangeReminderTarget, ChangeSummary, ChangeTask, EngineeringChange } from '../../src/types/engineeringChange.ts';
 import { applyAction, readConfig } from './engineering-change-actions.ts';
 import type { LookupUser } from './engineering-change-actions.ts';
-import { actions, assigned, canSubmit, fail, field, obj, readDraft, reassignableTasks, tasks } from './engineering-change-rules.ts';
+import { actions, assigned, canSubmit, fail, field, latestRound, obj, readDraft, reassignableTasks, tasks } from './engineering-change-rules.ts';
 import type { Actor } from './engineering-change-rules.ts';
 
 interface ChangeMessage {
@@ -91,7 +91,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   function save(change: EngineeringChange) {
     db.prepare('UPDATE engineering_changes SET body=?, updatedAt=? WHERE id=?').run(JSON.stringify(change), change.updatedAt, change.id);
     const people = new Set([change.creator, change.assignment?.pmc, change.assignment?.warehouse, ...changeCcRecipients(change).map(row => row.userId),
-      ...change.rounds.flatMap(round => round.reviewers.map(row => row.userId)), ...change.history.map(row => row.actor)]);
+      ...change.rounds.flatMap(round => [round.qualityUserId, round.scrapRequest?.userId, ...round.reviewers.map(row => row.userId)]),
+      ...change.history.map(row => row.actor)]);
     db.prepare('DELETE FROM engineering_change_people WHERE changeId=?').run(change.id);
     for (const id of people) {
       if (id && assigned(change, id)) db.prepare('INSERT INTO engineering_change_people VALUES(?, ?)').run(change.id, id);
@@ -169,6 +170,10 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const now = new Date().toISOString();
     const files = body.action === 'save' ? attachments.update(change, body) : undefined;
     const note = applyAction(change, actor, body, now, lookup, routingConfig);
+    if (body.action === 'fileScrapRequest') {
+      const round = latestRound(change);
+      round.scrapRequest = { file: attachments.scrapRequest(change.id, body.scrapRequest), userId: actor.id, at: now, round: round.number };
+    }
     if (body.action === 'recordAndVerify') {
       const record = change.records.at(-1)!;
       if (record.lines.some(row => Number(row.quantity) > 0)) {
@@ -264,7 +269,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const ids = new Set([change.creator, change.assignment?.pmc, change.assignment?.warehouse,
       ...change.records.map(row => row.userId), ...changeCcRecipients(change).map(row => row.userId),
       ...(change.assignment?.departments ?? []).map(row => row.userId),
-      ...change.rounds.flatMap(round => round.reviewers.map(row => row.userId)), ...reassignments.map(task => task.userId)]);
+      ...change.rounds.flatMap(round => [round.qualityUserId, round.scrapRequest?.userId, ...round.reviewers.map(row => row.userId)]),
+      ...reassignments.map(task => task.userId)]);
     const people = Object.fromEntries([...ids].filter((id): id is string => Boolean(id)).map(id => {
       const user = lookup(id);
       return [id, user?.name || user?.username || id];

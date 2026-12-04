@@ -78,6 +78,7 @@ export interface ChangeAssessmentValues {
   noImpact: boolean;
   note: string;
   manualCheckedAt?: string;
+  qualityUserId?: string;
 }
 
 export interface ChangeConfig {
@@ -87,8 +88,20 @@ export interface ChangeConfig {
   departments: { name: string; userId: string }[];
 }
 
-export type ChangeStatus = 'draft' | 'assessment' | 'review' | 'scrap' | 'verify' | 'closed' | 'discarded';
-export type ChangeAction = 'save' | 'submit' | 'withdraw' | 'assess' | 'approve' | 'return' | 'record' | 'recordAndVerify' | 'confirm' | 'difference' | 'correct' | 'reassign' | 'discard';
+export type ChangeStatus = 'draft' | 'assessment' | 'quality' | 'review' | 'scrap' | 'verify' | 'closed' | 'discarded';
+export type ChangeAction = 'save' | 'submit' | 'withdraw' | 'assess' | 'fileScrapRequest' | 'approve' | 'return' | 'record' | 'recordAndVerify' | 'confirm' | 'difference' | 'correct' | 'reassign' | 'discard';
+
+export interface ChangeQualityOptions {
+  defaultUserId?: string;
+  people: { id: string; name: string }[];
+}
+
+export interface ChangeScrapRequest {
+  file: ChangeAttachment;
+  userId: string;
+  at: string;
+  round: number;
+}
 
 export interface ChangeRound {
   number: number;
@@ -97,6 +110,8 @@ export interface ChangeRound {
   lines: ChangeAllocation[];
   noImpact?: boolean;
   affectedMaterials?: ChangeMaterial[];
+  qualityUserId?: string;
+  scrapRequest?: ChangeScrapRequest;
   draft: ChangeDraft;
   reviewers: { name: string; userId: string; decision?: 'approved' | 'returned'; note?: string; at?: string }[];
 }

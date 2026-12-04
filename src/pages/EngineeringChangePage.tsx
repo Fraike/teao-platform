@@ -155,7 +155,8 @@ export function EngineeringChangePage() {
       const { data } = await changeApi.act(change, current, values);
       setDetail(data);
       setActionTarget(undefined);
-      void message.success(`${changeAction[current]}成功`);
+      const result = current === 'assess' && data.change.status === 'quality' ? '提交品质开单' : changeAction[current];
+      void message.success(`${result}成功`);
       if (current === 'discard') open();
     } catch (reason) {
       if (isApiError(reason) && reason.status === 409 && reason.message.includes('单据已更新')) {

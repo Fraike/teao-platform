@@ -119,7 +119,8 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
     </Card>}
     {canAssess && <ChangeAssessmentPanel key={change.id} change={change} busy={busy} error={error} onSubmit={onAssess}
       onReturn={actions.includes('return') ? () => onAction('return') : undefined} />}
-    {latest && <Card size="small" title={`PMC 评估与会签 · 已通过 ${latest.reviewers.filter(row => row.decision === 'approved').length}/${latest.reviewers.length}`}>
+    {latest && <Card size="small" title={change.status === 'quality' ? 'PMC 评估与拟报废明细' :
+      `PMC 评估与会签 · 已通过 ${latest.reviewers.filter(row => row.decision === 'approved').length}/${latest.reviewers.length}`}>
       <ChangeRoundPanel round={latest} changeId={change.id} people={people} />
     </Card>}
     {change.records.length > 0 && <ChangeScrapRecords detail={detail} />}
@@ -128,7 +129,7 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
     <ChangeFlow detail={detail} viewDeliveries={viewDeliveries} onReminded={onReminded} />
     {availableActions.length > 0 && <footer className={styles.detailFooter} aria-label="单据办理">
       {availableActions.map(action => <Button key={action}
-        type={['approve', 'confirm', 'record', 'recordAndVerify'].includes(action) ? 'primary' : 'default'}
+        type={['approve', 'confirm', 'record', 'recordAndVerify', 'fileScrapRequest'].includes(action) ? 'primary' : 'default'}
         danger={action === 'withdraw'} disabled={busy} onClick={() => onAction(action)}>{changeAction[action]}</Button>)}
     </footer>}
   </div>;

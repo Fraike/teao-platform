@@ -80,10 +80,8 @@
 }
 
 .searchInput {
-  flex: 1 1 160px;
-  min-width: 140px;
-  width: auto;
-  max-width: 320px;
+  flex: 0 0 auto;
+  width: min(100%, calc(23em + 58px));
 }
 
 .filterDropdown {
@@ -138,9 +136,6 @@
     padding: 8px;
   }
 
-  .searchInput {
-    width: 100%;
-  }
 }
 
 .tableWrap :global(.ant-table-small .ant-table-cell) {
@@ -259,4 +254,21 @@
   color: #0958d9;
   background: #e6f4ff;
   border-color: #4096ff;
+}
+
+.categoryLocation {
+  max-width: 100%;
+  height: auto;
+  padding-inline: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+.tableWrap [data-standard-located] > :global(.ant-table-cell) {
+  background: #e6f4ff;
+  border-color: #91caff;
+}
+
+.tableWrap [data-standard-located] > :first-child {
+  box-shadow: inset 3px 0 #1677ff;
 }

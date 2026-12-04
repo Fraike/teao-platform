@@ -44,9 +44,12 @@ export function AutomationStatistics({ summary }: { summary?: AutomationSummary 
       <Card size="small" title="工位质量" className={styles.stations}>
         <div className={styles.coverage}>
           {summary?.coverage
-            ? '统计覆盖 ' + summary.coverage.map(automationTimeLabel).join(' 至 ')
+            ? (summary.counterDiscontinuity ? '快照范围 ' : '统计覆盖 ') + summary.coverage.map(automationTimeLabel).join(' 至 ')
             : '所选时段至少需要两条计数快照才能计算产量和良率。'}
         </div>
+        {summary?.counterDiscontinuity && (
+          <div className={styles.coverage}>部分计数回落、缺失或总数对不上。产量和良率仅统计计数完整且一致的区间。</div>
+        )}
         <Table
           size="small"
           rowKey="name"

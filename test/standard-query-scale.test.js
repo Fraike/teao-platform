@@ -40,5 +40,16 @@ try{
  assert.equal(s.listStandardPage({status:'deleted'}).overallTotal,1);
  assert.equal(s.listStandardPage({category:'nonexistent',search:'none'}).overallTotal,1);
  assert.equal(s.listStandardPage({onlyPublished:true,status:'obsolete'}).overallTotal,1);
+ for (const [serialNo,categoryKey] of [['CROSS-1','gear_damper'],['CROSS-2','barrel_damper']]) {
+   let item=s.createStandard({...input,serialNo,categoryKey,customer:'跨分类客户'},a);
+   item=s.submitStandard(item.id,a,exp(item));
+   s.reviewStandard(item.id,{approve:true,...exp(item)},b);
+ }
+ s.createStandard({...input,serialNo:'CROSS-3',customer:'跨分类客户'},a);
+ const crossSearch={search:'跨分类客户',onlyPublished:true,pageSize:1};
+ assert.equal(s.listStandardPage(crossSearch).total,2);
+ assert.equal(s.listStandardPage(crossSearch).data[0].categoryKey,'gear_damper');
+ assert.equal(s.listStandardPage({...crossSearch,page:2}).data[0].categoryKey,'barrel_damper');
+ assert.equal(s.listStandardPage({search:'跨分类客户'}).total,3);
  console.log('standard SQL pagination, view permissions, filters, notifications and invalidation passed');
 }finally{s.closeDB();}

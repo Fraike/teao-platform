@@ -10,7 +10,7 @@ export function ChangeStateTag({ status, tasks = [], closedAt, prominent = false
   closedAt?: string;
   prominent?: boolean;
 }) {
-  const active = status === 'assessment' || status === 'review' || status === 'scrap' || status === 'verify';
+  const active = status === 'assessment' || status === 'quality' || status === 'review' || status === 'scrap' || status === 'verify';
   const current = tasks.length === 1 ? tasks[0].title.replace(/^工程变更/, '') : '';
   const label = status === 'review' && current ? `会签中 · ${current}` :
     (status === 'scrap' || status === 'verify') && current ? current : changeStatus[status];

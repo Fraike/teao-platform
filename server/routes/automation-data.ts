@@ -96,7 +96,7 @@ export function registerAutomationDataRoutes(app: Express) {
           storage: { ...storage, paused: storage.freeBytes < minimumFreeBytes },
         },
         summary: db?.summary(serial, first, last) ?? {
-          coverage: null, total: null, ok: null, ng: null, yieldRate: null, stations: [],
+          coverage: null, counterDiscontinuity: false, total: null, ok: null, ng: null, yieldRate: null, stations: [],
         },
         records: db?.records(serial, kind, first, last, page, includeEmpty === '1') ?? { total: 0, rows: [] },
       });

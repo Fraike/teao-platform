@@ -200,6 +200,11 @@ test('list includes applicant and current assignment, inventory follows assessme
     const id = '/' + doc.id;
     const inventory = id + '/inventory?materialId=m';
     assert.equal((await call('pmc', inventory)).body.data.data[0].available, '10');
+    const options = await call('pmc', id + '/quality-options');
+    assert.equal(options.body.data.defaultUserId, 'qa');
+    assert.ok(options.body.data.people.some(person => person.id === 'wh'));
+    assert.ok(!options.body.data.people.some(person => person.id === 'noAccess'));
+    assert.equal((await call('qa', id + '/quality-options')).status, 404);
     unavailable = true;
     assert.equal((await call('pmc', inventory)).status, 503);
     unavailable = false;
@@ -207,7 +212,13 @@ test('list includes applicant and current assignment, inventory follows assessme
       lines: [{ materialId: 'm', warehouseScope: '半成品仓', warehouse: '样本仓', stock: '12', semi: '0', wip: '0', scrap: '1', sourceKind: '现场盘点', source: '核对', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '隔离待处理' }],
     });
     assert.equal(assessment.status, 200);
-    const approved = await call('qa', id + '/actions', 'POST', { action: 'approve', version: assessment.body.data.change.version });
+    assert.equal(assessment.body.data.change.status, 'quality');
+    const qualityVersion = assessment.body.data.change.version;
+    assert.equal((await call('qa', id + '/actions', 'POST', { action: 'approve', version: qualityVersion })).status, 403);
+    const filed = await call('qa', id + '/actions', 'POST', { action: 'fileScrapRequest', version: qualityVersion,
+      scrapRequest: { name: '报废申请单.pdf', mime: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') } });
+    assert.equal(filed.status, 200);
+    const approved = await call('qa', id + '/actions', 'POST', { action: 'approve', version: filed.body.data.change.version });
     assert.equal(approved.body.data.change.status, 'verify');
     assert.deepEqual(approved.body.data.tasks.map(task => task.userId), ['wh']);
     assert.equal((await call('qa', inventory)).status, 403);

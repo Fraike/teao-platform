@@ -48,9 +48,37 @@ test('statistics use in-range snapshots and detect intermediate counter resets',
   store.saveSnapshot('013', times[0], [10,4,3,2,1]);
   assert.equal(store.summary('013',times[0],times[2]).total, null);
   store.saveSnapshot('013', times[1], [15,2,5,3,2]);
-  store.saveSnapshot('013', times[2], [20,5,7,4,3]);
+  store.saveSnapshot('013', times[2], [22,5,7,4,3]);
   const summary = store.summary('013',times[0],times[2]);
-  assert.deepEqual(summary, {coverage:[times[0],times[2]], total:10, ok:null, ng:4, yieldRate:null, stations:[{ok:null,ng:2},{ok:4,ng:2}]});
+  assert.deepEqual(summary, {coverage:[times[0],times[2]], counterDiscontinuity:true, total:7, ok:5, ng:2, yieldRate:5/7, stations:[{ok:3,ng:1},{ok:2,ng:1}]});
+});
+
+test('statistics sum confirmed increments across a device reset and do not bridge missing counts', () => {
+  const store = createAutomationStore(':memory:');
+  const dates = ['20261201193000', '20261201194000', '20261201194500', '20261201195000'];
+  const values = [
+    [10000, 3000, 1600, 4000, 1400],
+    [10287, 3043, 1675, 4106, 1463],
+    [1, 0, 0, 1, 0],
+    [11, 2, 3, 3, 3],
+  ];
+  values.forEach((row, index) => store.saveSnapshot('013', dates[index], row));
+  const stats = store.summary('013', dates[0], dates[3]);
+  assert.deepEqual(stats, {
+    coverage: [dates[0], dates[3]], counterDiscontinuity: true, total: 297,
+    ok: 123, ng: 174, yieldRate: 123 / 297, stations: [{ ok: 45, ng: 108 }, { ok: 78, ng: 66 }],
+  });
+  assert.equal(store.summary('013', dates[1], dates[2]).total, null);
+  store.saveSnapshot('gap', dates[0], [0, 0, 0, null, 0]);
+  store.saveSnapshot('gap', dates[1], [5, 2, 1, 1, 1]);
+  assert.equal(store.summary('gap', dates[0], dates[1]).total, null);
+  assert.equal(store.summary('gap', dates[0], dates[1]).yieldRate, null);
+  assert.equal(store.summary('gap', dates[0], dates[1]).counterDiscontinuity, true);
+  store.saveSnapshot('mismatch', dates[0], [0, 0, 0, 0, 0]);
+  store.saveSnapshot('mismatch', dates[1], [4, 2, 1, 1, 1]);
+  assert.equal(store.summary('mismatch', dates[0], dates[1]).yieldRate, null);
+  assert.equal(store.summary('mismatch', dates[0], dates[1]).counterDiscontinuity, true);
+  assert.equal(store.summary('013', dates[0], dates[1]).counterDiscontinuity, false);
 });
 
 test('history retry resumes from the last saved page', async () => {

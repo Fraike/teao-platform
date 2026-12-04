@@ -1,6 +1,6 @@
 import { api } from './api';
 import { allocationKey, allocationWarehouse, roundAffectedMaterials, scrapExecution, workInProgressScope } from '../../server/shared/engineering-change-content.ts';
-import type { ChangeAction, ChangeAllocation, ChangeAssessmentLine, ChangeAssessmentValues, ChangeAttachmentInput, ChangeConfig, ChangeDetail, ChangeDraftOptions, ChangeDraft, ChangeDraftTransfer, ChangeInventoryRow, ChangeListItem, ChangeMaterial, ChangeReminderTarget, ChangeStatus, ChangeSummary, EngineeringChange } from '../types/engineeringChange';
+import type { ChangeAction, ChangeAllocation, ChangeAssessmentLine, ChangeAssessmentValues, ChangeAttachmentInput, ChangeConfig, ChangeDetail, ChangeDraftOptions, ChangeDraft, ChangeDraftTransfer, ChangeInventoryRow, ChangeListItem, ChangeMaterial, ChangeQualityOptions, ChangeReminderTarget, ChangeStatus, ChangeSummary, EngineeringChange } from '../types/engineeringChange';
 
 const base = '/api/engineering-changes';
 
@@ -29,6 +29,8 @@ export const changeApi = {
     api.getBlob(`${base}/${encodeURIComponent(id)}/attachments/${encodeURIComponent(fileId)}`, { signal }),
   materials: (search: string, signal: AbortSignal, assessmentId?: string) =>
     api.get<{ data: ChangeMaterial[] }>(`${base}${assessmentId ? '/' + encodeURIComponent(assessmentId) : ''}/materials?search=${encodeURIComponent(search)}`, { signal }),
+  qualityOptions: (id: string, signal: AbortSignal) =>
+    api.get<{ data: ChangeQualityOptions }>(`${base}/${encodeURIComponent(id)}/quality-options`, { signal }),
   settings: () => api.get<{ data: { config: ChangeConfig | null; users: ChangePerson[] } }>(`${base}/settings`),
   configure: (values: ChangeConfig) => api.put<{ data: ChangeConfig }>(`${base}/settings`, values),
   inventory: (id: string, materialId: string, signal?: AbortSignal) =>
@@ -51,14 +53,14 @@ export const changeDeliveryStatuses: Record<string, string> = {
 };
 
 export const changeStatus: Record<ChangeStatus, string> = {
-  draft: '草稿 / 待修改', assessment: '待 PMC 评估', review: '部门会签中', scrap: '待 PMC 登记报废',
+  draft: '草稿 / 待修改', assessment: '待 PMC 评估', quality: '待品质部开具报废申请单', review: '部门会签中', scrap: '待 PMC 登记报废',
   verify: '待仓库复核', closed: '已结案', discarded: '已放弃',
 };
 
 export const changeAction: Record<ChangeAction | 'create', string> = {
   create: '创建草稿', save: '保存草稿', submit: '提交 PMC 评估', assess: '提交会签', approve: '通过',
   return: '退回', record: '登记报废', recordAndVerify: '登记报废', confirm: '确认报废并结案', difference: '报废数量有差异，退回重审',
-  correct: '退回补正凭证', reassign: '改派', discard: '放弃草稿', withdraw: '撤回申请',
+  correct: '退回补正凭证', reassign: '改派', discard: '放弃草稿', withdraw: '撤回申请', fileScrapRequest: '上传报废申请单',
 };
 
 export const changeTime = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });

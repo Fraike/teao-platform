@@ -1,4 +1,4 @@
-import { allocationKey, applicationContent, canAccessEngineeringChanges, changeCcRecipients, draftCcUserIds, hasExecutedScrap, roundAffectedMaterials } from '../shared/engineering-change-content.ts';
+import { allocationKey, applicationContent, canAccessEngineeringChanges, changeCcRecipients, draftCcUserIds, hasExecutedScrap, roundAffectedMaterials, scrapRequestDecision } from '../shared/engineering-change-content.ts';
 import type { ChangeConfig, EngineeringChange } from '../../src/types/engineeringChange.ts';
 import {
   executed, fail, field, hasDifference, latestRound, obj, quantity, readAssessment,
@@ -47,7 +47,13 @@ function toAssessment(change: EngineeringChange) {
   change.status = 'assessment';
 }
 
-function startReview(change: EngineeringChange, body: Record<string, unknown>, now: string, lookup: LookupUser) {
+export function defaultQualityUser(config: ChangeConfig | null, lookup: LookupUser) {
+  const id = config?.departments.find(row => /^品质(?:部)?$/.test(row.name.normalize('NFKC').trim()))?.userId;
+  const user = id ? lookup(id) : null;
+  return user?.status === 'active' && canAccessEngineeringChanges(user) ? id : undefined;
+}
+
+function startReview(change: EngineeringChange, body: Record<string, unknown>, now: string, lookup: LookupUser, config: ChangeConfig | null) {
   const noImpact = body.noImpact === true;
   if (noImpact && hasExecutedScrap(change)) fail(400, '已有报废记录，请核对并保留处置明细');
   const previous = change.rounds.at(-1);
@@ -58,8 +64,16 @@ function startReview(change: EngineeringChange, body: Record<string, unknown>, n
   const noScrap = lines.every(row => units(row.scrap) === 0);
   const note = field(body.note, noImpact ? '无影响说明' : noScrap ? '无需报废原因' : '评估说明', 2000, !noScrap);
   const reviewers = change.assignment!.departments.map(row => ({ ...row, userId: activeUser(row.userId, lookup) }));
-  change.rounds.push({ number: change.rounds.length + 1, note, at: now, lines, noImpact, affectedMaterials: materials, draft: change.draft, reviewers });
-  change.status = 'review';
+  const { requiresQuality, existing } = scrapRequestDecision(change, lines);
+  let qualityUserId: string | undefined;
+  if (requiresQuality) {
+    const selected = body.qualityUserId ?? defaultQualityUser(config, lookup);
+    if (!selected) fail(400, '请选择报废申请单处理人');
+    qualityUserId = activeUser(selected, lookup);
+  }
+  change.rounds.push({ number: change.rounds.length + 1, note, at: now, lines, noImpact, affectedMaterials: materials,
+    draft: change.draft, reviewers, qualityUserId, scrapRequest: existing });
+  change.status = requiresQuality ? 'quality' : 'review';
 }
 
 function readScrapLines(change: EngineeringChange, input: unknown) {
@@ -112,7 +126,9 @@ function reassign(change: EngineeringChange, body: Record<string, unknown>, look
   const id = activeUser(body.userId, lookup);
   if (id === task.userId) fail(400, '请选择新的处理人');
   const config = change.assignment!;
-  if (task.key === 'verify') {
+  if (task.key === 'quality') {
+    latestRound(change).qualityUserId = id;
+  } else if (task.key === 'verify') {
     config.warehouse = id;
   } else if (task.key.startsWith('review-next:')) {
     const index = Number(task.key.split(':')[1]);
@@ -196,7 +212,8 @@ export function applyAction(change: EngineeringChange, actor: Actor, body: Recor
       toAssessment(change);
       break;
     }
-    case 'assess': startReview(change, body, now, lookup); break;
+    case 'assess': startReview(change, body, now, lookup, configured()); break;
+    case 'fileScrapRequest': change.status = 'review'; break;
     case 'approve': return approve(change, actor, body.task, note, now);
     case 'return': {
       if (body.target === 'engineering' && change.records.length) fail(400, '已有报废执行记录，请退回 PMC 修正处置方案');

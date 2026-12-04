@@ -21,6 +21,8 @@ function roundText(round: ChangeRound, name: (id: string) => string, currentCont
     ...round.lines.map(line => [allocationLabel(line, materials),
       `仓库实存 ${line.stock}${line.semi === undefined ? '' : ` / 入库半成品 ${line.semi}`} / 在制 ${line.wip} / 拟报废 ${line.scrap}`,
       allocationSource(line), line.checkedAt && `核对时间 ${changeTime(line.checkedAt)}`, line.disposition].filter(Boolean).join(' · ')),
+    ...(round.scrapRequest ? [[`报废申请单 ${round.scrapRequest.file.name}`, name(round.scrapRequest.userId),
+      changeTime(round.scrapRequest.at)].join(' · ')] : []),
     ...round.reviewers.map(row => [row.name, name(row.userId),
       row.decision === 'approved' ? '已通过' : row.decision === 'returned' ? '已退回' : '未审批',
       row.at && changeTime(row.at), row.note].filter(Boolean).join(' · ')),

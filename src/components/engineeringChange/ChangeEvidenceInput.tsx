@@ -10,14 +10,15 @@ interface Props {
   label: string;
   required: boolean;
   photoOnly?: boolean;
+  hint?: string;
 }
 
-export function ChangeEvidenceInput({ name, label, required, photoOnly = false }: Props) {
+export function ChangeEvidenceInput({ name, label, required, photoOnly = false, hint }: Props) {
   const formats = photoOnly ? imageFormats : [...imageFormats, 'application/pdf'];
   return <Form.Item name={name} label={label} required={required}
     rules={[{ required, message: `请上传${label}` }]}>
     <EvidenceUpload label={label} formats={formats}
-      hint={photoOnly ? '照片须看清物料及报废标识 · JPG、PNG、WebP' : '金蝶截图或 PDF · JPG、PNG、WebP、PDF'} />
+      hint={hint ?? (photoOnly ? '照片须看清物料及报废标识 · JPG、PNG、WebP' : '金蝶截图或 PDF · JPG、PNG、WebP、PDF')} />
   </Form.Item>;
 }
 

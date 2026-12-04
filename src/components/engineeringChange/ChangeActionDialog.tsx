@@ -26,6 +26,7 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
   const [encoding, setEncoding] = useState(false);
   const { change } = detail;
   const combined = action === 'recordAndVerify';
+  const filing = action === 'fileScrapRequest';
   const recording = action === 'record' || combined;
   const rows = recording ? scrapRows(change) : [];
   const round = change.rounds.at(-1);
@@ -38,9 +39,17 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
   const needsEvidence = legacyProof || (combined && quantities.some(value => isScrapQuantity(value) && Number(value) > 0));
   const saving = busy || encoding;
 
-  async function finish(values: { lines?: { quantity: string }[]; verificationPhoto?: File; kingdeeScrapEvidence?: File }) {
+  async function finish(values: { lines?: { quantity: string }[]; verificationPhoto?: File; kingdeeScrapEvidence?: File; scrapRequest?: File }) {
     if (saving) return;
-    const { verificationPhoto, kingdeeScrapEvidence, ...fields } = values;
+    const { verificationPhoto, kingdeeScrapEvidence, scrapRequest, ...fields } = values;
+    if (filing && scrapRequest) {
+      setEncodingError('');
+      setEncoding(true);
+      try { onSubmit({ scrapRequest: await encodeChangeAttachment(scrapRequest) }); }
+      catch (reason) { setEncodingError(errorText(reason)); }
+      finally { setEncoding(false); }
+      return;
+    }
     const requiresFiles = legacyProof || (combined && values.lines?.some(row => Number(row.quantity) > 0));
     if (!requiresFiles) { onSubmit(fields); return; }
     if (!verificationPhoto || !kingdeeScrapEvidence) {
@@ -73,7 +82,7 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
     ? { lines: rows.map(row => ({ line: row.index, quantity: '' })), evidence: change.correction ? change.records.at(-1)?.evidence : '' }
     : action === 'return' ? { target: change.status === 'assessment' ? 'engineering' : 'pmc' } : {};
   const needsNote = hasDifference || ['return', 'difference', 'correct', 'reassign'].includes(action);
-  const okText = action === 'approve' ? '确认通过' : combined ? '提交报废' : changeAction[action];
+  const okText = filing ? '提交会签' : action === 'approve' ? '确认通过' : combined ? '提交报废' : changeAction[action];
 
   return <Modal open title={changeAction[action]} width={recording || legacyProof ? 900 : 600}
     okText={okText} cancelText="取消" onCancel={onClose} onOk={() => form.submit()}
@@ -126,6 +135,7 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
       {action === 'withdraw' && <Alert type="warning" showIcon title="确认撤回这笔申请？"
         description="撤回后单据回到草稿，当前 PMC 待办将取消。你可以修改后重新提交，也可以放弃草稿。" />}
       {action === 'confirm' && <Alert type="info" showIcon title="请核对报废凭证、实际数量和适用批次。确认后结案。" />}
+      {filing && <ChangeEvidenceInput name="scrapRequest" label="报废申请单" hint="已开具的申请单 · JPG、PNG、WebP、PDF" required />}
       {(legacyProof || combined) && <div className={styles.evidenceGrid}>
         <ChangeEvidenceInput name="verificationPhoto" label="报废现场照片" required={needsEvidence} photoOnly />
         <ChangeEvidenceInput name="kingdeeScrapEvidence" label="金蝶报废记录" required={needsEvidence} />

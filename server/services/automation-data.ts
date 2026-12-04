@@ -14,16 +14,29 @@ function summarize(records: AutomationRecord[]): AutomationSummary {
   const first = records.at(0);
   const last = records.at(-1);
   const coverage: Gap | null = records.length >= 2 && first && last ? [first.time, last.time] : null;
-  const deltas = Array.from({ length: 5 }, (_, column) => {
-    if (!coverage || !first || !last) return null;
-    if (records.some((row, index) => index > 0 && row.values[column]! < records[index - 1].values[column]!)) return null;
-    return last.values[column]! - first.values[column]!;
-  });
-  const [total, ok1, ok2, ng1, ng2] = deltas;
+  const totals = [0, 0, 0, 0, 0];
+  let validIntervals = 0;
+  for (let index = 1; index < records.length; index++) {
+    const increments = totals.map((_, column) => {
+      const before = records[index - 1].values[column];
+      const after = records[index].values[column];
+      if (typeof before !== 'number' || typeof after !== 'number' ||
+          !Number.isFinite(before) || !Number.isFinite(after) || after < before) {
+        return NaN;
+      }
+      return after - before;
+    });
+    const [total, ok1, ok2, ng1, ng2] = increments;
+    if (!increments.every(Number.isFinite) || total !== ok1 + ok2 + ng1 + ng2) continue;
+    increments.forEach((increment, column) => { totals[column] += increment; });
+    validIntervals++;
+  }
+  const counterDiscontinuity = Boolean(coverage && validIntervals !== records.length - 1);
+  const [total, ok1, ok2, ng1, ng2] = validIntervals ? totals : [null, null, null, null, null];
   const ok = ok1 === null || ok2 === null ? null : ok1 + ok2;
   const ng = ng1 === null || ng2 === null ? null : ng1 + ng2;
   const yieldRate = ok !== null && ng !== null && ok + ng > 0 ? ok / (ok + ng) : null;
-  return { coverage, total, ok, ng, yieldRate, stations: [{ ok: ok1, ng: ng1 }, { ok: ok2, ng: ng2 }] };
+  return { coverage, counterDiscontinuity, total, ok, ng, yieldRate, stations: [{ ok: ok1, ng: ng1 }, { ok: ok2, ng: ng2 }] };
 }
 
 export function createAutomationStore(filename: string, readonly = false) {
