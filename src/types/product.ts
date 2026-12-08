@@ -23,6 +23,11 @@ export interface ProductArchive {
   standards: ProductStandardReference[]; issues: string[];
   drawingCount: number; productionAvailable: boolean;
 }
+export interface FinishedProductModelGroup {
+  categoryId: string;
+  category: string;
+  models: string[];
+}
 export interface ProductSyncState {
   running: boolean; lastAttemptAt: string | null; lastSuccessAt: string | null;
   error: string | null; added: number; updated: number; nextIntervalMinutes: number;

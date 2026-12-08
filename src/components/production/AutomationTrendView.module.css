@@ -22,17 +22,8 @@
   font-weight: 600;
 }
 
-.controls input {
-  box-sizing: border-box;
+.controls :global(.ant-picker) {
   width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  padding: 3px 7px;
-  border: 1px solid #bac7d5;
-  border-radius: 6px;
-  background: #fff;
-  color: #182a3c;
-  font: inherit;
   font-weight: 400;
 }
 

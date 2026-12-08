@@ -1,17 +1,19 @@
-import type { ProductArchive, ProductSeriesIdentity, ProductSeriesGroup } from '../types/product.ts';
+import type { FinishedProductModelGroup, ProductArchive, ProductSeriesIdentity, ProductSeriesGroup } from '../types/product.ts';
 import { PRODUCT_CATEGORY_IDS as ids } from '../../server/shared/product-classification.ts';
 import {SEMI_SERIES_CATEGORY_IDS,isManagedSemiProduct,parseSemiProductName} from '../../server/shared/semi-product-series.ts';
+import { finishedProductModelNames, productFullModels } from '../../server/shared/finished-product-models.ts';
+
+export { finishedProductModelNames, productFullModels };
+
 export const SERIES_CATEGORY_IDS: readonly string[] = [ids.gear, ids.barrel, ids.rack, ids.cord,...SEMI_SERIES_CATEGORY_IDS.filter(id=>id!=='2314560542703938560')];
 const compare = (a: string, b: string) => a.localeCompare(b, 'zh-CN', { numeric: true });
+export const productModelSearchKey = (model: string) => model.normalize('NFKC').trim().toUpperCase().replace(/[\s_–—-]/g, '');
 function parseSeries(value: string): string | null {
   const text = value.trim().toUpperCase();
   const match = text.match(/^(?:RD-)?([A-Z]+\d+[A-Z]*)(?:-\d+(?:\.\d+)?)?(?:-(CW|CCW))?$/);
   if (match) return match[1] + (match[2] ? `-${match[2]}` : '');
   const direction = text.match(/^(?:RD-)?(\d+)(左|右)$/);
   return direction ? direction[1] + direction[2] : null;
-}
-export function productFullModels(product: ProductArchive): string[] {
-  return [...new Set((product.kingdeeId ? [product.material?.name || product.name] : product.standards.map(s => s.model)).map(s => s.trim()).filter(Boolean))].sort(compare);
 }
 export function identifyProductSeries(product: ProductArchive): ProductSeriesIdentity {
   if(isManagedSemiProduct(product)){
@@ -45,4 +47,18 @@ function semiIdentities(product:ProductArchive):ProductSeriesIdentity[]{
 export function productSpecification(product: ProductArchive): string {
   if (product.kingdeeId) return product.material?.model || product.model || '未维护';
   return [...new Set(product.standards.map(s => s.fields.test_standard?.trim()).filter(Boolean))].join(' / ') || '未维护';
+}
+
+export function groupFinishedProductModels(products: ProductArchive[]): FinishedProductModelGroup[] {
+  const groups = new Map<string, { category: string; models: Set<string> }>();
+  for (const product of products) {
+    const names = finishedProductModelNames(product);
+    if (!names.length) continue;
+    const group = groups.get(product.categoryId) ?? { category: product.category, models: new Set<string>() };
+    for (const name of names) group.models.add(name);
+    groups.set(product.categoryId, group);
+  }
+  return [...groups].map(([categoryId, { category, models }]) => ({
+    categoryId, category, models: [...models].sort(compare),
+  })).sort((a, b) => compare(a.category, b.category) || compare(a.categoryId, b.categoryId));
 }

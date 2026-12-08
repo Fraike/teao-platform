@@ -1,0 +1,32 @@
+.list {
+  max-height: 58vh;
+  overflow-y: auto;
+  margin-top: 12px;
+}
+
+.category + .category {
+  margin-top: 12px;
+}
+
+.category h3 {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 6px 10px;
+  background: #f1f5f9;
+  color: #23445c;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.category ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category li {
+  padding: 5px 10px;
+  border-bottom: 1px solid #edf1f5;
+  overflow-wrap: anywhere;
+}

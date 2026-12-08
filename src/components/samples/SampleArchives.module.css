@@ -1,0 +1,7 @@
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
+.panel > * { min-width: 0; }
+.tableWindow { min-width: 0; max-width: 100%; overflow: hidden; }
+.cell { overflow-wrap: anywhere; white-space: pre-wrap; }
+.archiveSelect { width: clamp(210px, 45vw, 420px); max-width: 100%; }
+.sheetSelect { min-width: 130px; }
+.fileInput { width: 100%; }

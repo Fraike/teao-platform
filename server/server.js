@@ -23,6 +23,10 @@ import { registerQuotationRoutes } from "./routes/quotations.js";
 import { registerStandardRoutes } from "./routes/standards.js";
 import { registerOrganizationRoutes } from "./routes/organization.ts";
 import { registerEngineeringChangeRoutes } from "./routes/engineering-changes.ts";
+import { registerInventoryCountRoutes } from "./routes/inventory-counts.ts";
+import { registerSampleRoutes } from "./routes/samples.ts";
+import { registerSampleArchiveRoutes } from "./routes/sample-archives.ts";
+import { registerSampleHistoryRoutes } from "./routes/sample-history.ts";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerSystemSettingsRoutes } from "./routes/system-settings.js";
 import { registerCustomerAccountRoutes } from "./routes/customer-system-accounts.ts";
@@ -70,6 +74,10 @@ registerOrganizationRoutes(app);
 registerFeedbackRoutes(app);
 registerSystemSettingsRoutes(app);
 const productServices = registerProductRoutes(app);
+registerSampleArchiveRoutes(app);
+registerSampleHistoryRoutes(app);
+const inventoryCountWorker = registerInventoryCountRoutes(app);
+const sampleWorker = registerSampleRoutes(app, undefined, undefined, productServices);
 
 // ---- cron: daily push ----
 
@@ -107,5 +115,9 @@ const standardPublicationWorker = createPublicationWorker(getStandardDB(), readC
     standardPublicationWorker.start(cron);
     engineeringChangeWorker.wake();
     cron.schedule("* * * * *", engineeringChangeWorker.wake);
+    inventoryCountWorker.wake();
+    cron.schedule("* * * * *", inventoryCountWorker.wake);
+    sampleWorker.wake();
+    cron.schedule("* * * * *", sampleWorker.wake);
   });
 })();

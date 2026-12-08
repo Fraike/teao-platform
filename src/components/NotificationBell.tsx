@@ -4,6 +4,7 @@ import { BellOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { api, getToken, isApiError } from "../lib/api";
 import { useAuthStore } from "../lib/authStore";
+import { hasSampleAccess, SAMPLE_PATH } from "../../server/shared/sample-access.ts";
 import type { NotificationItem } from "../types/notification";
 import styles from "./NotificationBell.module.css";
 
@@ -119,6 +120,7 @@ export function NotificationBell() {
         {total > 20 && <>
           <Text type="secondary">共 {total} 条通知，仅展示最新 20 条</Text>
           <Button type="link" onClick={() => go("/product-standards?status=pending_review")}>查看标准审核</Button>
+          {user && hasSampleAccess(user) && <Button type="link" onClick={() => go(SAMPLE_PATH + "?pending=1")}>查看样品待办</Button>}
           {user?.role === "admin" && <Button type="link" onClick={() => go("/admin")}>查看用户管理</Button>}
         </>}
       </>}

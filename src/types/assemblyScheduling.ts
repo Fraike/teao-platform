@@ -42,6 +42,7 @@ export interface ScheduleStock {
   product: string;
   qty: number | null;
   onHand: number | null;
+  specification?: string;
   finished: boolean;
   restricted: boolean;
 }

@@ -1,3 +1,4 @@
+import { FinishedProductModels } from '../components/FinishedProductModels';
 import {ProductDrawingGuide} from '../components/ProductDrawingGuide';
 import {useTabState,useTabPage,useTabPageAdapter,useTabInitialEffect,useTabBusy} from '../lib/tabPageContext';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -81,7 +82,7 @@ export function ProductArchivePage() {
     key: node.id, title: <span className={styles.categoryLabel}><span>{node.name}</span><span className={styles.count}>{node.count}</span></span>, children: treeNodes(node.children),
   }));
   return <div className={styles.page}>
-    <header className={styles.header}><div><Typography.Title level={4}>商品资料</Typography.Title><Typography.Text type="secondary">按内部料号汇总金蝶商品与已发布产品标准 · {result?.data.length || 0} 个档案</Typography.Text></div><Space wrap><ProductDrawingGuide /><Button onClick={() => void load()}>刷新页面</Button>{canSync && <Button icon={<ReloadOutlined />} loading={syncing || result?.sync.running} onClick={() => void sync()}>立即同步金蝶</Button>}</Space></header>
+    <header className={styles.header}><div><Typography.Title level={4}>商品资料</Typography.Title><Typography.Text type="secondary">按内部料号汇总金蝶商品与已发布产品标准 · {result?.data.length || 0} 个档案</Typography.Text></div><Space wrap><FinishedProductModels products={result?.data} /><ProductDrawingGuide /><Button onClick={() => void load()}>刷新页面</Button>{canSync && <Button icon={<ReloadOutlined />} loading={syncing || result?.sync.running} onClick={() => void sync()}>立即同步金蝶</Button>}</Space></header>
     <div className={styles.sync}>每小时自动同步 · 最近成功：{result?.sync.lastSuccessAt ? new Date(result.sync.lastSuccessAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '尚未成功同步'}{result?.sync.lastSuccessAt && checkedAt - Date.parse(result.sync.lastSuccessAt) > 7200000 && <Tag color="orange">资料超过2小时未更新</Tag>} · 新增 {result?.sync.added || 0} / 更新 {result?.sync.updated || 0}</div>
     {(error || result?.sync.error) && <Alert className={styles.notice} type="warning" showIcon title={error || `金蝶同步失败：${result?.sync.error}。当前保留上次成功资料。`} />}
     <div className={styles.quickStats}>

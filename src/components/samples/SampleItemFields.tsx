@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'react';
+import { Button, Card, Form, Input, InputNumber, Select, Space, Typography } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import type { SampleItem, SampleProduct } from '../../types/samples';
+import { sampleModelMatchKey, sampleModelOptions, samplesApi, type SampleModelOption } from '../../lib/samples';
+import { SampleProductPicker } from './SampleProductPicker';
+import styles from './Samples.module.css';
+
+interface Props { mode: 'request' | 'technical' | 'production' }
+
+const technicalFields = [['actualModel', '制作型号'], ['partNo', '料号']] as const;
+const productionFields = [
+  ['actualTorque', '实制扭矩'], ['oilType', '油型'], ['oilAmount', '油量'], ['material', '物料信息'],
+  ['weldDelay', '焊接延迟'], ['weldTime', '焊接时间'], ['pressure', '超声气压'], ['weldHeight', '焊接高度'],
+] as const;
+
+const modelKey = (model?: string) => model?.normalize('NFKC').trim().toUpperCase() ?? '';
+
+function SampleProductField({ index, id, onChange, catalog, catalogError, technical }: {
+  index: number; id?: string; onChange?: (model: string) => void; catalog?: SampleModelOption[]; catalogError: boolean; technical: boolean;
+}) {
+  const form = Form.useFormInstance();
+  const watched = Form.useWatch('items', form) as SampleItem[] | undefined;
+  const list = watched ?? form.getFieldValue('items') as SampleItem[] | undefined;
+  const item = list?.[index];
+  const key = modelKey(item?.model);
+  function setModel(model: string) {
+    onChange?.(model);
+    for (const field of ['productId', 'productName', 'productNumber']) form.setFieldValue(['items', index, field], undefined);
+  }
+  const firstUnmatched = !list?.slice(0, index).some(row => !row?.productId && modelKey(row?.model) === key);
+  const candidates = technical && item?.model
+    ? catalog?.find(option => sampleModelMatchKey(option.model) === sampleModelMatchKey(item.model))?.products ?? [] : [];
+  function pick(product?: SampleProduct, automatic?: boolean) {
+    const rows: SampleItem[] = form.getFieldValue('items') ?? [];
+    if (automatic && (rows[index]?.productId || modelKey(rows[index]?.model) !== key)) return;
+    for (const [rowIndex, row] of rows.entries()) {
+      if (rowIndex === index || (automatic && key && !row?.productId && modelKey(row?.model) === key)) {
+        form.setFieldValue(['items', rowIndex, 'productId'], product?.id);
+        form.setFieldValue(['items', rowIndex, 'productName'], product?.name);
+        form.setFieldValue(['items', rowIndex, 'productNumber'], product?.number);
+      }
+    }
+  }
+  return <><SampleProductPicker id={id} item={item ?? { model: '' }} onModel={setModel} onPick={pick} autoMatch={firstUnmatched}
+    catalog={catalog} catalogError={catalogError} />
+    {candidates.length > 1 ? <Select aria-label="确认制作商品" placeholder="确认制作商品" value={item?.productId}
+      options={candidates.map(product => ({ value: product.id, label: product.number + ' · ' + product.name }))}
+      onChange={productId => pick(candidates.find(product => product.id === productId))} /> :
+      item?.productName && <Typography.Text type="secondary">{item.productName} · {item.productNumber}</Typography.Text>}</>;
+}
+
+function TorqueInput({ id, value = '', onChange, readOnly }: {
+  id?: string; value?: string; onChange?: (value: string) => void; readOnly: boolean;
+}) {
+  const [override, setOverride] = useState('gf·cm');
+  const match = /\s+(kgf·cm|gf·cm)$/i.exec(value);
+  const unit = match?.[1].toLowerCase() ?? override;
+  const magnitude = match ? value.slice(0, match.index) : value;
+  if (readOnly) return <Input id={id} value={value} readOnly />;
+  return <Space.Compact block>
+    <Input id={id} aria-label="需求扭矩数值" value={magnitude} maxLength={70}
+      onChange={event => onChange?.(event.target.value ? event.target.value + ' ' + unit : '')} />
+    <Select aria-label="需求扭矩单位" value={unit} options={[{ value: 'gf·cm' }, { value: 'kgf·cm' }]}
+      onChange={next => { setOverride(next); if (magnitude) onChange?.(magnitude + ' ' + next); }} />
+  </Space.Compact>;
+}
+
+export function SampleItemFields({ mode }: Props) {
+  const production = mode === 'production';
+  const [catalog, setCatalog] = useState<SampleModelOption[]>();
+  const [catalogError, setCatalogError] = useState(false);
+  useEffect(() => {
+    if (production) return;
+    const controller = new AbortController();
+    void samplesApi.catalog(controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setCatalog(sampleModelOptions(data));
+    }).catch(() => { if (!controller.signal.aborted) setCatalogError(true); });
+    return () => controller.abort();
+  }, [production]);
+  return <Form.List name="items" rules={[{ validator: (_, rows: unknown[]) =>
+    rows?.length && rows.length <= 40 ? Promise.resolve() : Promise.reject(new Error('请填写 1–40 行样品明细')) }]}>
+    {(fields, { add, remove }, { errors }) => <>
+      {fields.map(({ key, name }) => <div key={key} className={mode === 'request' ? styles.requestItem : styles.item}>
+        <div className={mode === 'request' ? styles.requestItemRow : styles.itemRow}>
+          {production ? <Form.Item name={[name, 'model']} label="需求型号"><Input readOnly /></Form.Item> :
+            <Form.Item name={[name, 'model']} label="需求型号" rules={[{ required: true, whitespace: true }]}>
+              <SampleProductField index={name} catalog={catalog} catalogError={catalogError} technical={mode === 'technical'} />
+            </Form.Item>}
+          <Form.Item name={[name, 'requestedTorque']} label="需求扭矩">
+            <TorqueInput readOnly={production} />
+          </Form.Item>
+          <Form.Item name={[name, 'quantity']} label="数量">
+            <InputNumber readOnly={production} min={1} precision={0} />
+          </Form.Item>
+          {mode === 'request' && <Form.Item name={[name, 'spec']} label="需求规格">
+            <Input maxLength={500} placeholder="补充说明（选填）" />
+          </Form.Item>}
+          {!production && fields.length > 1 && <Button type="link" danger aria-label={'移除第' + (name + 1) + '项明细'}
+            onClick={() => remove(name)}>移除</Button>}
+        </div>
+        <Form.Item name={[name, 'productId']} hidden><Input /></Form.Item>
+        <Form.Item name={[name, 'productName']} hidden><Input /></Form.Item>
+        <Form.Item name={[name, 'productNumber']} hidden><Input /></Form.Item>
+        <Form.Item name={[name, 'torqueSource']} hidden><Input /></Form.Item>
+        {mode !== 'request' && <Card size="small" title="制作参数">
+          <div className={styles.grid}>
+            <Form.Item name={[name, 'spec']} label="需求规格"><Input readOnly={production} maxLength={500} /></Form.Item>
+            {technicalFields.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
+              <Input readOnly={production} maxLength={100} />
+            </Form.Item>)}
+            {productionFields.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
+              <Input maxLength={field === 'material' ? 500 : 80} />
+            </Form.Item>)}
+          </div>
+        </Card>}
+      </div>)}
+      <Form.ErrorList errors={errors} />
+      {!production && <div className={mode === 'request' ? styles.sampleItemActions : undefined}>
+        <Button size={mode === 'request' ? 'small' : 'middle'} type={mode === 'request' ? 'dashed' : 'default'}
+          icon={mode === 'request' ? <PlusOutlined /> : undefined} onClick={() => add({})}
+          disabled={fields.length >= 40}>新增样品</Button>
+      </div>}
+    </>}
+  </Form.List>;
+}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Checkbox, Empty, Segmented, Select, Skeleton } from 'antd';
+import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc.js';
+import { Alert, Button, Checkbox, DatePicker, Empty, Segmented, Select, Skeleton } from 'antd';
 import { api } from '../../lib/api';
 import { useTabState } from '../../lib/tabPageContext';
 import type { AutomationTrend, AutomationTrendMetric, AutomationTrendViewMode } from '../../types/automationData';
@@ -8,7 +10,11 @@ import { trendTimeLabel } from '../../lib/automationDisplay';
 import { AutomationTrendPlot } from './AutomationTrendPlot';
 import styles from './AutomationTrendView.module.css';
 
+dayjs.extend(utc);
+
 type TimeRange = [string, string];
+const inputFormat = 'YYYY-MM-DDTHH:mm:ss';
+const displayFormat = 'YYYY-MM-DD HH:mm:ss';
 const maxDuration = 7 * 86400000;
 const stations = [0, 1] as const;
 const metricOptions: Array<{ label: string; value: AutomationTrendMetric }> = [
@@ -66,13 +72,15 @@ export function AutomationTrendView({ deviceId }: { deviceId: string }) {
   return (
     <div className={styles.view}>
       <form className={styles.controls} onSubmit={submit}>
-        <label>开始时间（北京时间）
-          <input type="datetime-local" step="1" required value={draft[0]}
-            onChange={event => setDraft([event.target.value, draft[1]])} />
+        <label htmlFor="automation-trend-from">开始时间（北京时间）
+          <DatePicker id="automation-trend-from" format={displayFormat} showNow={false} showTime={{ format: 'HH:mm:ss' }}
+            value={draft[0] ? dayjs.utc(draft[0]) : null}
+            onChange={value => setDraft(previous => [value?.format(inputFormat) ?? '', previous[1]])} />
         </label>
-        <label>结束时间（北京时间）
-          <input type="datetime-local" step="1" required value={draft[1]}
-            onChange={event => setDraft([draft[0], event.target.value])} />
+        <label htmlFor="automation-trend-to">结束时间（北京时间）
+          <DatePicker id="automation-trend-to" format={displayFormat} showNow={false} showTime={{ format: 'HH:mm:ss' }}
+            value={draft[1] ? dayjs.utc(draft[1]) : null}
+            onChange={value => setDraft(previous => [previous[0], value?.format(inputFormat) ?? ''])} />
         </label>
         <div className={styles.actions}>
           <Button type="primary" htmlType="submit">查询</Button>

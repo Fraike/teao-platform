@@ -97,6 +97,31 @@ export function nginxConfig(original, marker, expectedRoot = '/var/www/teao-plat
   let end = start + locations[0][0].length, depth = 1;
   while (end < config.length && depth) { if (config[end] === '{') depth++; if (config[end] === '}') depth--; end++; }
   if (depth) throw new Error('nginx API location 未闭合');
-  const proxy = `# teao-release-maintenance\n    if (-f ${marker}) { return 503; }\n    # teao-release-protection-begin\n    location = /server { deny all; }\n    location ^~ /server/ { deny all; }\n    location = /data { deny all; }\n    location ^~ /data/ { deny all; }\n    location ~ /\\.(?!well-known(?:/|$)) { deny all; }\n    # teao-release-protection-end\n    location /api/ {\n        client_max_body_size 30m;\n        proxy_pass http://127.0.0.1:3899;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $remote_addr;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_connect_timeout 30s;\n        proxy_read_timeout 600s;\n        proxy_send_timeout 600s;\n    }`;
+  if (/location\s+(?:=|\^~)?\s*\/api\/samples\/archives\s*\{/.test(config)) throw new Error('样品归档接口已有独立配置，需先审阅后再发布');
+  const upstream = `        proxy_pass http://127.0.0.1:3899;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;`;
+  const proxy = `# teao-release-maintenance
+    if (-f ${marker}) { return 503; }
+    # teao-release-protection-begin
+    location = /server { deny all; }
+    location ^~ /server/ { deny all; }
+    location = /data { deny all; }
+    location ^~ /data/ { deny all; }
+    location ~ /\\.(?!well-known(?:/|$)) { deny all; }
+    location = /api/samples/archives {
+        client_max_body_size 64m;
+${upstream}
+    }
+    # teao-release-protection-end
+    location /api/ {
+        client_max_body_size 30m;
+${upstream}
+    }`;
   return config.slice(0, start) + proxy + config.slice(end);
 }

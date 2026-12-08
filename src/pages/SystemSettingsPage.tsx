@@ -5,6 +5,8 @@ import { api } from '../lib/api';
 import type { PushSettings, PushSettingsInput } from '../types/pushSettings';
 import type { StandardMaintenanceSettings, StandardMaintainerRoster } from '../types/standardMaintenance';
 import { ChangeSettingsForm } from '../components/engineeringChange/ChangeSettingsForm';
+import { InventoryCountSettingsCard } from "../components/inventoryCount/InventoryCountSettingsCard";
+import { SampleSettingsCard } from '../components/samples/SampleSettingsCard';
 import styles from './SystemSettingsPage.module.css';
 
 const endpoint = '/api/admin/system-settings/push';
@@ -92,6 +94,8 @@ export function SystemSettingsPage() {
   if (!settings || !draft || !maintenance || !roster) return <div className={styles.page}>
     <Typography.Title level={3} className={styles.title}>系统设置</Typography.Title>
     {engineeringSettings}
+    <SampleSettingsCard />
+    <InventoryCountSettingsCard />
     {error ? <Alert type="error" title={error} action={<Button disabled={busy} onClick={() => void load()}>刷新设置</Button>} /> : <Spin />}
   </div>;
   const toggle = (key: 'enabled' | 'standardPublicationEnabled' | 'standardReviewEnabled' | 'productionEnabled', label: string) => <Switch aria-label={label} checkedChildren="开启" unCheckedChildren="关闭" checked={draft[key]} onChange={value => setDraft({ ...draft, [key]: value })} />;
@@ -105,6 +109,8 @@ export function SystemSettingsPage() {
     </div>
     {error && <Alert type="error" title={error} showIcon />}
     {engineeringSettings}
+    <SampleSettingsCard />
+    <InventoryCountSettingsCard />
     <Card className={styles.maintenanceCard}>
       <div className={styles.maintenanceHeading}><strong>产品标准临时校对模式</strong>
         <Space><Tag color={maintenance.enabled ? 'orange' : 'default'}>{maintenance.enabled ? '已开启' : '已关闭'}</Tag>

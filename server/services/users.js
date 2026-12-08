@@ -1,4 +1,6 @@
 import { ENGINEERING_CHANGE_PERMISSION } from '../shared/engineering-change-content.ts';
+import { INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
+import { SAMPLE_PERMISSIONS } from '../shared/sample-access.ts';
 import { planWecomDirectoryImport, suggestWecomBinding, validateWecomBinding, writeWecomDirectory } from './wecom-directory.ts';
 import fs from "node:fs";
 import path from "node:path";
@@ -41,7 +43,7 @@ if (isPlaceholderSecret) {
 const SESSION_DURATION_SECONDS = 15 * 24 * 60 * 60;
 
 const DEFAULT_PERMISSIONS = ["business", "production", "tools"];
-const ALL_PERMISSIONS = [ENGINEERING_CHANGE_PERMISSION, "business", "production", "production_import", "production_schedule", "hr", "tools", "admin", "basic_data", "engineering", "engineering_submit", "engineering_maintain", "engineering_review", "engineering_retire", "product_drawing_manage", "customer_accounts_view"];
+const ALL_PERMISSIONS = [ENGINEERING_CHANGE_PERMISSION, INVENTORY_COUNT_PERMISSION, "business", "production", "production_import", "production_schedule", "hr", "tools", "admin", "basic_data", "engineering", "engineering_submit", "engineering_maintain", "engineering_review", "engineering_retire", "product_drawing_manage", "customer_accounts_view"];
 
 const userMutex = createMutex();
 
@@ -362,7 +364,7 @@ export function getTokenSessionUser(token) {
       return null;
     }
     // Only authorization fields may replace claims; never copy stored session or private fields.
-    return { id: user.id, username: user.username, role: user.role, permissions: user.permissions };
+    return { id: user.id, username: user.username, role: user.role, status: user.status, permissions: user.permissions };
   } catch {
     return null;
   }
@@ -681,7 +683,7 @@ export async function resetUserPassword(id, newPassword) {
 }
 
 export async function setUserPermission(id, permission, enabled) {
-  if (!ALL_PERMISSIONS.includes(permission) || permission === "admin") return { error: "无效的权限" };
+  if ((!ALL_PERMISSIONS.includes(permission) && !SAMPLE_PERMISSIONS.includes(permission)) || permission === "admin") return { error: "无效的权限" };
   return withUsers(async (users) => {
     const idx = users.findIndex((u) => u.id === id);
     if (idx < 0) return { error: "用户不存在" };

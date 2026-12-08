@@ -1,0 +1,151 @@
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import type { Express, Request, Response } from 'express';
+import { DATA_DIR } from '../config.js';
+import { jwtAuth, adminAuth, requirePermission } from '../middleware/jwt-auth.js';
+import { listUsers, getUserById } from '../services/users.js';
+import { registerSamplePending } from '../services/notifications.js';
+import { createSampleStore } from '../services/samples.ts';
+import { createSampleReminderWorker } from '../services/sample-reminders.ts';
+import { sampleEngineer } from '../services/sample-workflow.ts';
+import type { SampleActor } from '../services/sample-workflow.ts';
+import { fail, obj } from '../services/engineering-change-rules.ts';
+import { SAMPLE_ACCESS, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_INTAKE_NAMES, SAMPLE_PRIMARY_REVIEWER_NAME } from '../shared/sample-access.ts';
+import type { SampleSettings } from '../../src/types/samples.ts';
+import type { SampleProductLookup } from '../services/sample-fields.ts';
+import type { searchSampleProducts } from '../services/sample-products.ts';
+import { getSampleHistoryStore } from './sample-history.ts';
+
+type AuthRequest = Request & { user: SampleActor };
+type Store = ReturnType<typeof createSampleStore>;
+const base = '/api/samples';
+
+function sampleSettings(store: Store): SampleSettings {
+  const users: SampleActor[] = listUsers();
+  const findEngineer = (name: string) => {
+    const matches = users.filter(user => user.status === 'active' && user.name?.trim() === name);
+    const [user] = matches;
+    return matches.length === 1 && sampleEngineer(user) ? { id: user.id, name } : null;
+  };
+  const primaryReviewer = findEngineer(SAMPLE_PRIMARY_REVIEWER_NAME);
+  const intakeCandidates = SAMPLE_INTAKE_NAMES.flatMap(name => {
+    const person = findEngineer(name);
+    return person ? [person] : [];
+  });
+  return {
+    config: store.configuration(), primaryReviewer, intakeCandidates,
+    backupCandidates: store.options(users).engineers.filter(person => person.id !== primaryReviewer?.id),
+  };
+}
+
+function respond(action: (req: AuthRequest) => unknown) {
+  return (req: Request, res: Response) => {
+    try { res.json({ ok: true, data: action(req as AuthRequest) }); }
+    catch (error) {
+      const handled = error instanceof Error && 'status' in error && typeof error.status === 'number';
+      if (!handled) console.error('[samples] 请求处理失败');
+      res.status(handled ? error.status as number : 500).json({ error: handled ? error.message : '样品管理请求失败' });
+    }
+  };
+}
+
+interface ProductDirectory {
+  sampleProduct: SampleProductLookup;
+  sampleOptions: (search: string, page?: number) => ReturnType<typeof searchSampleProducts>;
+}
+
+export function registerSampleRoutes(app: Express, injectedStore?: Store, notify = createSampleReminderWorker,
+  products?: ProductDirectory) {
+  let store = injectedStore;
+  if (!store) {
+    mkdirSync(DATA_DIR, { recursive: true });
+    const file = join(DATA_DIR, 'samples.db');
+    try { closeSync(openSync(file, 'ax', 0o600)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    const db = new Database(file);
+    db.pragma('journal_mode=WAL');
+    store = createSampleStore(db, getUserById, undefined, products?.sampleProduct);
+  }
+  const samples = store;
+  const worker = notify(samples, getUserById);
+  app.use(base, jwtAuth, requirePermission(SAMPLE_ACCESS), (_req: Request, res: Response, next: () => void) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+  registerSamplePending((user: SampleActor) => samples.pending(user));
+  app.get(base, respond(req => {
+    const view = req.query.view ?? 'mine';
+    if (view !== 'sales' && view !== 'engineering' && view !== 'mine') fail(400, '无效的清单视图');
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) fail(400, '无效的页码');
+    const query = (key: string) => {
+      const value = req.query[key];
+      if (value === undefined) return undefined;
+      if (typeof value !== 'string' || value.length > 160) fail(400, '查询条件无效');
+      return value.trim();
+    };
+    const origin = query('origin') ?? 'all';
+    if (!['all', 'current', 'history'].includes(origin)) fail(400, '无效的样品来源筛选');
+    const status = query('status');
+    const filters = { view, page, customer: query('customer'), model: query('model'), owner: query('owner'),
+      status: status === 'historical' ? undefined : status, date: query('date'), from: query('from'), to: query('to'),
+      pending: query('pending') === 'true' } as const;
+    const current = samples.list(req.user, filters);
+    const live = status === 'historical' || origin === 'history' ? { rows: [], total: 0 } : current;
+    if (origin === 'current' || filters.pending || view === 'mine' || (status && status !== 'historical')) return live;
+    const history = getSampleHistoryStore().list(req.user, {
+      ...filters, limit: 30 - live.rows.length, offset: Math.max(0, (page - 1) * 30 - live.total),
+    });
+    return { rows: [...live.rows, ...history.rows], total: live.total + history.total };
+  }));
+  app.get(base + '/options', respond(() => samples.options(listUsers())));
+  app.get(base + '/products', respond(req => {
+    const search = req.query.q;
+    if (typeof search !== 'string' || search.length > 120) fail(400, '商品搜索条件无效');
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000) fail(400, '商品页码无效');
+    return products?.sampleOptions(search.trim(), page) ?? { items: [] };
+  }));
+  app.get(base + '/settings', adminAuth, respond(() => sampleSettings(samples)));
+  app.put(base + '/settings', adminAuth, respond(req => {
+    const body = obj(req.body);
+    const { intakeCandidates, primaryReviewer } = sampleSettings(samples);
+    if (!intakeCandidates.some(person => person.id === body.intakeId)) {
+      fail(400, '默认接单人请选择已开通样品工程权限的' + SAMPLE_INTAKE_NAMES.join('或'));
+    }
+    if (!primaryReviewer) fail(409, '请核对' + SAMPLE_PRIMARY_REVIEWER_NAME + '的账号并开通样品工程权限');
+    if (body.reviewerId !== undefined && body.reviewerId !== primaryReviewer.id) {
+      fail(400, '主审核人为' + SAMPLE_PRIMARY_REVIEWER_NAME);
+    }
+    return samples.configure(req.user, { ...body, reviewerId: primaryReviewer.id });
+  }));
+  app.post(base, respond(req => {
+    const body = obj(req.body);
+    const owners = body.salesId ? [] : samples.options(listUsers()).sales.filter(person => person.name === SAMPLE_DEFAULT_SALES_NAME);
+    const result = samples.create(req.user, { ...body, salesId: body.salesId || (owners.length === 1 ? owners[0].id : undefined) });
+    worker.wake();
+    return result;
+  }));
+  app.get(base + '/:id', respond(req => {
+    const id = String(req.params.id);
+    return id.startsWith('history-') ? getSampleHistoryStore().detail(req.user, id) : samples.detail(req.user, id);
+  }));
+  app.post(base + '/:id/actions', respond(req => {
+    const result = samples.act(req.user, String(req.params.id), req.body);
+    worker.wake();
+    return result;
+  }));
+  app.get(base + '/:id/attachments/:fileId', (req: Request, res: Response) => {
+    try {
+      const { file, bytes } = samples.attachment((req as AuthRequest).user, String(req.params.id), String(req.params.fileId));
+      res.set({ 'Content-Type': file.mime, 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name) }).send(bytes);
+    } catch (error) {
+      const handled = error instanceof Error && 'status' in error && typeof error.status === 'number';
+      if (!handled) console.error('[samples] 附件读取失败');
+      res.status(handled ? error.status as number : 500).json({ error: handled ? error.message : '附件读取失败' });
+    }
+  });
+  return worker;
+}

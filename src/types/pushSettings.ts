@@ -1,4 +1,4 @@
-export type PushChannel = 'standardPublication' | 'standardReview' | 'production' | 'engineeringChange';
+export type PushChannel = 'standardPublication' | 'standardReview' | 'production' | 'engineeringChange' | 'samples' | 'inventoryCount';
 export interface PushSettings {
   enabled: boolean;
   standardPublicationEnabled: boolean;

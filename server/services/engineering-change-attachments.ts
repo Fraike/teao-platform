@@ -1,17 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ChangeAttachment, EngineeringChange } from '../../src/types/engineeringChange.ts';
-import { fail, field, obj } from './engineering-change-rules.ts';
+import { fail } from './engineering-change-rules.ts';
+import { evidenceMaxBytes as maxBytes, readEvidenceUpload } from './evidence-file.ts';
 
 const maxFiles = 6;
-const maxBytes = 8 * 1024 * 1024;
-const formats: Record<string, (bytes: Buffer) => boolean> = {
-  'image/png': bytes => bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
-  'image/jpeg': bytes => bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')),
-  'image/webp': bytes => bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP',
-  'application/pdf': bytes => bytes.toString('ascii', 0, 5) === '%PDF-',
-};
-
 export function createChangeAttachmentStore(db: Database.Database) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS engineering_change_attachments (
@@ -22,18 +15,7 @@ export function createChangeAttachmentStore(db: Database.Database) {
   const read = db.prepare('SELECT bytes FROM engineering_change_attachments WHERE changeId=? AND id=?');
 
   function storeFile(changeId: string, item: unknown, remaining: number, photoOnly = false): ChangeAttachment {
-    const file = obj(item);
-    const name = field(file.name, '文件名', 180);
-    if (/[\r\n\0/\\]/.test(name) || /[\uD800-\uDFFF]/u.test(name)) fail(400, '文件名无效');
-    const mime = field(file.mime, '文件类型', 60);
-    const check = Object.hasOwn(formats, mime) ? formats[mime] : undefined;
-    if (!check || (photoOnly && !mime.startsWith('image/')) || typeof file.base64 !== 'string' ||
-      file.base64.length > Math.ceil(maxBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)) {
-      fail(400, photoOnly ? '请上传 JPG、PNG 或 WebP 报废照片' : '请上传 JPG、PNG、WebP 或 PDF 文件');
-    }
-    const bytes = Buffer.from(file.base64, 'base64');
-    if (!check(bytes)) fail(400, '附件内容与文件类型不符');
-    if (bytes.length > remaining) fail(400, photoOnly ? '报废照片不能超过 8 MB' : '附件合计不能超过 8 MB');
+    const { name, mime, bytes } = readEvidenceUpload(item, remaining, photoOnly);
     const id = randomUUID();
     insert.run(id, changeId, bytes);
     return { id, name, mime, size: bytes.length };

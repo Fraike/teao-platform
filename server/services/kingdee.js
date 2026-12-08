@@ -309,8 +309,8 @@ export async function fetchCategories() {
  * 获取全部商品列表
  */
 export async function fetchAllMaterials(options = {}) {
-  const { search, categoryId } = options;
-  const baseParams = { enable: "-1" };
+  const { search, categoryId, activeOnly } = options;
+  const baseParams = { enable: activeOnly ? "1" : "-1" };
   if (search) baseParams.search = search;
   if (categoryId) baseParams.parent = categoryId;
   return fetchAllPages("/jdy/v2/bd/material", baseParams);

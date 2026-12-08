@@ -14,10 +14,10 @@ interface SourceOrder {
   bill_close_state: string; material_entity: SourceLine[];
 }
 
-export function quantity(value: unknown): number | null {
+export function quantity(value: unknown, allowNegative = false): number | null {
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") return null;
   const n = Number(value);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  return Number.isFinite(n) && (allowNegative || n >= 0) ? n : null;
 }
 
 export function normalizeOrder(order: SourceOrder, field: ScheduleSettings["shipmentField"]): ScheduleOrder[] {

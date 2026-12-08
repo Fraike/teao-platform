@@ -1,0 +1,254 @@
+import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { formatShanghaiDate } from '../config.js';
+import { SAMPLE_STAGE_LABELS, SAMPLE_STAGES, SAMPLE_STATUS } from '../shared/sample-access.ts';
+import type { SampleAction, SampleConfig, SampleDetail, SampleHistory, SampleListRow, SampleOptions, SampleRecipient, SampleStatus, SampleView } from '../../src/types/samples.ts';
+import { fail, obj } from './engineering-change-rules.ts';
+import { optional, resolveSampleItems, sampleDate, sampleItems, sampleRecipient, sampleSchedule } from './sample-fields.ts';
+import type { SampleProductLookup } from './sample-fields.ts';
+import { createSampleAttachments } from './sample-attachments.ts';
+import { createSampleTasks, taskAllowed } from './sample-tasks.ts';
+import { actionsFor, applySampleAction, canReadSampleBusiness, eligibleEngineer, personName, reassignableSampleRoles, sampleAccess, sampleAdmin, sampleEngineer, sampleSales, sampleTask } from './sample-workflow.ts';
+import type { Sample, SampleActor, SampleLookup } from './sample-workflow.ts';
+
+interface SampleQuery {
+  view: SampleView; page: number; customer?: string; model?: string; owner?: string;
+  status?: string; date?: string; from?: string; to?: string; pending?: boolean;
+}
+
+const privateActions = new Set(['followUp', 'ship']);
+const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign']);
+const canRead = (user: SampleActor, sample: Sample) => sampleAccess(user) &&
+  (user.role === 'admin' || sampleEngineer(user) || sampleSales(user) || sample.creatorId === user.id);
+const engineeringView = (user: SampleActor) => user.role === 'admin' || sampleEngineer(user);
+
+function sharedRecipient({ name, phone, address }: SampleRecipient): SampleRecipient {
+  return { name, phone, address };
+}
+
+function sampleHistory(actor: SampleActor, history: SampleHistory[]) {
+  const sales = canReadSampleBusiness(actor);
+  return history.flatMap(entry => {
+    if (!sales && entry.action === 'followUp') return [];
+    if ((!sales && privateActions.has(entry.action)) || (!engineeringView(actor) && engineeringActions.has(entry.action))) {
+      const { action, actorId, actorName, at, version, round, signature } = entry;
+      return [{ action, actorId, actorName, at, version, round, signature }];
+    }
+    if (!sales && entry.changes) {
+      const redact = (values: Record<string, unknown>) => values.recipient
+        ? { ...values, recipient: sharedRecipient(values.recipient as SampleRecipient) } : values;
+      return [{ ...entry, changes: { before: redact(entry.changes.before), after: redact(entry.changes.after) } }];
+    }
+    return [entry];
+  });
+}
+
+function historyChanges(before: Sample, after: Sample) {
+  const old: Record<string, unknown> = {};
+  const next: Record<string, unknown> = {};
+  const ignored = new Set(['history', 'version', 'round', 'id', 'number', 'creatorId', 'createdAt']);
+  for (const key of Object.keys(after) as (keyof Sample)[]) {
+    if (!ignored.has(key) && JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
+      old[key] = before[key] ?? null;
+      next[key] = after[key] ?? null;
+    }
+  }
+  return { before: old, after: next };
+}
+
+export function createSampleStore(db: Database.Database, lookup: SampleLookup, now = () => new Date(),
+  productLookup: SampleProductLookup = () => undefined) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS samples (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS samples_creator ON samples(json_extract(body,'$.creatorId'));
+    CREATE INDEX IF NOT EXISTS samples_status ON samples(json_extract(body,'$.status'));
+    CREATE TABLE IF NOT EXISTS sample_config (id INTEGER PRIMARY KEY CHECK (id=1), body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sample_config_events (actor TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
+  `);
+  const tasks = createSampleTasks(db);
+  const attachments = createSampleAttachments(db);
+  const read = db.prepare('SELECT body FROM samples WHERE id=?');
+  const write = db.prepare('UPDATE samples SET body=? WHERE id=?');
+
+  function load(user: SampleActor, id: string) {
+    const record = read.get(id) as { body: string } | undefined;
+    const sample = record && JSON.parse(record.body) as Sample;
+    if (!sample || !canRead(user, sample)) fail(404, '样品单不存在');
+    return sample;
+  }
+
+  function configuration(): SampleConfig | null {
+    const value = db.prepare('SELECT body FROM sample_config WHERE id=1').get() as { body: string } | undefined;
+    return value ? JSON.parse(value.body) as SampleConfig : null;
+  }
+
+  const configure = db.transaction((actor: SampleActor, input: unknown) => {
+    if (!sampleAccess(actor) || actor.role !== 'admin') fail(403, '仅管理员可配置样品流程');
+    const body = obj(input);
+    const intakeId = eligibleEngineer(lookup, body.intakeId, '默认接单人');
+    const reviewerId = eligibleEngineer(lookup, body.reviewerId, '主审核人');
+    if (!Array.isArray(body.backupIds) || body.backupIds.length > 20) fail(400, '请选择有效的备用审核人');
+    const backupIds = [...new Set(body.backupIds.map(id => eligibleEngineer(lookup, id, '备用审核人')))];
+    if (backupIds.includes(reviewerId)) fail(400, '主审核人不能同时列为备用审核人');
+    const config = { intakeId, reviewerId, backupIds };
+    db.prepare('INSERT OR REPLACE INTO sample_config VALUES (1, ?)').run(JSON.stringify(config));
+    db.prepare('INSERT INTO sample_config_events VALUES (?, ?, ?)').run(actor.id, now().toISOString(), JSON.stringify(config));
+    return config;
+  }).immediate;
+
+  const create = db.transaction((actor: SampleActor, input: unknown) => {
+    if (!sampleAccess(actor)) fail(403, '无权发起样品');
+    const config = configuration();
+    if (!config) fail(409, '请管理员先选择默认接单人并保存样品流程设置');
+    if (!sampleEngineer(lookup(config.intakeId)) || !sampleEngineer(lookup(config.reviewerId))) {
+      fail(409, '样品接单人或主审核人暂不可用，请联系管理员');
+    }
+    const body = obj(input);
+    const salesId = optional(body.salesId, '跟单负责人', 120) ?? (sampleSales(actor) ? actor.id : '');
+    if (!sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
+    const sourceId = optional(body.sourceId, '来源样品单', 120);
+    if (sourceId) {
+      const source = load(actor, sourceId);
+      if (source.status !== 'shipped' && source.status !== 'completed') fail(400, '请关联已出货的样品单');
+    }
+    const sample: Sample = {
+      id: randomUUID(), number: '', version: 1, round: 1, status: 'pending_intake',
+      createdAt: now().toISOString(), creatorId: actor.id, intakeId: config.intakeId, salesId, sourceId,
+      customer: optional(body.customer, '客户名称') ?? fail(400, '请填写客户名称'), project: optional(body.project, '项目单号', 120),
+      reason: optional(body.reason, '送样原因', 500) ?? '客户送样', ...sampleSchedule(body, formatShanghaiDate(now())),
+      recipient: sampleRecipient(body.recipient, true), items: resolveSampleItems(sampleItems(body.items, false), productLookup),
+      history: [], attachments: [], business: {},
+    };
+    const seq = db.prepare("INSERT INTO samples (id, body) VALUES (?, '{}')").run(sample.id).lastInsertRowid;
+    sample.number = 'YP-' + formatShanghaiDate(new Date(sample.createdAt)).replaceAll('-', '') + '-' + String(seq).padStart(4, '0');
+    sample.history.push({ action: 'create', actorId: actor.id, actorName: personName(actor) ?? actor.id,
+      version: 1, round: 1, at: sample.createdAt });
+    write.run(JSON.stringify(sample), sample.id);
+    tasks.sync(sample, sample.createdAt);
+    return detail(actor, sample.id);
+  }).immediate;
+
+  const act = db.transaction((actor: SampleActor, id: string, input: unknown) => {
+    const sample = load(actor, id);
+    const body = obj(input);
+    if (sample.version !== body.version) fail(409, '样品单已更新，请刷新后再操作');
+    const action = body.action as SampleAction;
+    if (!actionsFor(sample, actor).includes(action)) fail(403, '当前人员或环节无权执行此操作');
+    const config = configuration();
+    if (!config) fail(409, '样品流程尚未配置');
+    const before = structuredClone(sample);
+    const at = now().toISOString();
+    const outcome = applySampleAction(sample, actor, action, body, config, lookup, productLookup, formatShanghaiDate(new Date(at)));
+    if (action === 'finishProduction') sample.attachments.push(...attachments.add(id, sample.round, body.uploads));
+    const changes = historyChanges(before, sample);
+    if (outcome.inspected) {
+      changes.before.items = before.items;
+      changes.after.items = outcome.inspected;
+    }
+    const version = ++sample.version;
+    sample.history.push({ action, actorId: actor.id, actorName: personName(actor) ?? actor.id, at, version,
+      round: outcome.round, note: outcome.note, signature: outcome.signature, fields: Object.keys(changes.after), changes });
+    write.run(JSON.stringify(sample), id);
+    tasks.sync(sample, at);
+    return detail(actor, id);
+  }).immediate;
+
+  function detail(actor: SampleActor, id: string): SampleDetail {
+    const sample = load(actor, id);
+    const engineering = engineeringView(actor);
+    const task = sampleTask(sample);
+    const { business, recipient, history, attachments: files, ...common } = sample;
+    const reviewIds = configuration();
+    const reviewCandidates = actor.role === 'admin' && reviewIds
+      ? [reviewIds.reviewerId, ...reviewIds.backupIds].flatMap(userId => {
+        const user = lookup(userId);
+        return (sampleEngineer(user) || sampleAdmin(user)) && userId !== sample.reviewerId && userId !== sample.makerId && userId !== sample.inspectorId
+          ? [{ id: userId, name: personName(user) ?? userId }] : [];
+      }) : [];
+    const people = [...new Set([sample.creatorId, sample.intakeId, sample.salesId, sample.makerId, sample.inspectorId, sample.reviewerId])]
+      .flatMap(userId => userId ? [{ id: userId, name: personName(lookup(userId)) ?? userId }] : []);
+    return {
+      ...common, items: engineering ? sample.items : sampleItems(sample.items, false),
+      recipient: canReadSampleBusiness(actor) ? recipient : sharedRecipient(recipient),
+      ...(canReadSampleBusiness(actor) ? { business } : {}),
+      owner: task ? personName(lookup(task.userId)) ?? task.userId : undefined,
+      overdue: Boolean(task?.dueOn && task.dueOn < formatShanghaiDate(now())),
+      history: sampleHistory(actor, history), attachments: engineering ? files : [],
+      actions: actionsFor(sample, actor), people, reviewCandidates,
+      ...(sampleAdmin(actor) ? { reassignTargets: reassignableSampleRoles(sample.status) } : {}),
+    };
+  }
+
+  function list(actor: SampleActor, query: SampleQuery) {
+    if (!sampleAccess(actor) || query.view === 'sales' && !canReadSampleBusiness(actor) ||
+      query.view === 'engineering' && !engineeringView(actor)) fail(403, '无权查看该样品清单');
+    const where = ['1=1'];
+    const params: Record<string, string | number> = {};
+    const filter = (sql: string, name: string, value?: string) => {
+      if (value) { where.push(sql); params[name] = value; }
+    };
+    if (query.view === 'mine') filter("json_extract(s.body,'$.creatorId')=@actor", 'actor', actor.id);
+    if (query.pending) {
+      filter('t.userId=@pending', 'pending', actor.id);
+      filter('t.key IN (SELECT value FROM json_each(@taskKeys))', 'taskKeys',
+        JSON.stringify(Object.keys(SAMPLE_STATUS).filter(key => taskAllowed(key as SampleStatus, actor))));
+    }
+    const owner = query.view === 'sales' ? "json_extract(s.body,'$.salesId')" : 't.userId';
+    filter(owner + '=@owner', 'owner', query.owner);
+    filter("instr(lower(json_extract(s.body,'$.customer')),lower(@customer))>0", 'customer', query.customer);
+    filter(`EXISTS (SELECT 1 FROM json_each(s.body,'$.items') i
+      WHERE instr(lower(json_extract(i.value,'$.model')),lower(@model))>0
+        OR instr(lower(json_extract(i.value,'$.productNumber')),lower(@model))>0
+        ${query.view === 'engineering' ? "OR instr(lower(json_extract(i.value,'$.actualModel')),lower(@model))>0" : ''})`, 'model', query.model);
+    if (query.status) {
+      if (Object.hasOwn(SAMPLE_STAGE_LABELS, query.status)) {
+        filter("json_extract(s.body,'$.status') IN (SELECT value FROM json_each(@stages))", 'stages',
+          JSON.stringify(Object.keys(SAMPLE_STAGES).filter(key => SAMPLE_STAGES[key as SampleStatus] === query.status)));
+      } else {
+        if (!Object.hasOwn(SAMPLE_STATUS, query.status)) fail(400, '无效的样品状态');
+        filter("json_extract(s.body,'$.status')=@status", 'status', query.status);
+      }
+    }
+    const date = query.date === 'shipped' ? "json_extract(s.body,'$.shippedOn')" :
+      query.date === 'due' ? "json_extract(s.body,'$.dueOn')" : "date(json_extract(s.body,'$.createdAt'),'+8 hours')";
+    filter(date + '>=@from', 'from', sampleDate(query.from, '开始日期'));
+    filter(date + '<=@to', 'to', sampleDate(query.to, '结束日期'));
+    const from = ' FROM samples s LEFT JOIN sample_tasks t ON t.sampleId=s.id WHERE ' + where.join(' AND ');
+    const { total } = db.prepare('SELECT count(*) AS total' + from).get(params) as { total: number };
+    const rows = db.prepare(`SELECT s.id, json_extract(s.body,'$.number') AS number,
+      json_extract(s.body,'$.customer') AS customer, json_extract(s.body,'$.project') AS project,
+      json_extract(s.body,'$.status') AS status, json_extract(s.body,'$.createdAt') AS createdAt,
+      json_extract(s.body,'$.dueOn') AS dueOn, json_extract(s.body,'$.shippedOn') AS shippedOn,
+      (SELECT json_group_array(json_extract(i.value,'$.model')) FROM json_each(s.body,'$.items') i) AS models,
+      ${owner} AS ownerId, t.dueOn AS taskDue
+      ${from} ORDER BY s.seq DESC LIMIT 30 OFFSET @offset`).all({ ...params, offset: (query.page - 1) * 30 }) as
+      (Omit<SampleListRow, 'models' | 'owner' | 'overdue' | 'status'> &
+        { models: string; ownerId: string | null; taskDue: string | null; status: SampleStatus })[];
+    const names = new Map<string, string>();
+    const today = formatShanghaiDate(now());
+    return { total, rows: rows.map(({ ownerId, taskDue, models, ...row }): SampleListRow => {
+      if (ownerId && !names.has(ownerId)) names.set(ownerId, personName(lookup(ownerId)) ?? ownerId);
+      return { ...row, customer: row.customer ?? undefined, project: row.project ?? undefined,
+        dueOn: row.dueOn ?? undefined, shippedOn: row.shippedOn ?? undefined,
+        models: JSON.parse(models) as string[], owner: ownerId ? names.get(ownerId) : undefined,
+        overdue: Boolean(taskDue && taskDue < today) };
+    }) };
+  }
+
+  function options(users: SampleActor[]): SampleOptions {
+    const people = (predicate: (user: SampleActor) => boolean) => users.filter(predicate)
+      .map(actor => ({ id: actor.id, name: personName(actor) ?? actor.id })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    return { sales: people(sampleSales), engineers: people(user => sampleEngineer(user) || sampleAdmin(user)) };
+  }
+
+  return {
+    create, act, detail, list, options, configuration, configure, tasks,
+    pending: (actor: SampleActor) => tasks.pending(actor, now()),
+    attachment(actor: SampleActor, id: string, fileId: string) {
+      const sample = load(actor, id);
+      const file = engineeringView(actor) && sample.attachments.find(item => item.id === fileId);
+      if (!file) fail(404, '附件不存在');
+      return { file, bytes: attachments.get(id, fileId) };
+    },
+  };
+}

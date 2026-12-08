@@ -7,9 +7,10 @@ import styles from './EngineeringChange.module.css';
 interface Props {
   changeId: string;
   files: ChangeAttachment[];
+  loadFile?: (id: string, fileId: string, signal: AbortSignal) => Promise<Blob>;
 }
 
-export function ChangeAttachmentList({ changeId, files }: Props) {
+export function ChangeAttachmentList({ changeId, files, loadFile = changeApi.attachment }: Props) {
   const { message } = App.useApp();
   const [loading, setLoading] = useState('');
   const [preview, setPreview] = useState<{ file: ChangeAttachment; url: string }>();
@@ -22,7 +23,7 @@ export function ChangeAttachmentList({ changeId, files }: Props) {
     request.current = controller;
     setLoading(file.id + (download ? ':download' : ':preview'));
     try {
-      const blob = await changeApi.attachment(changeId, file.id, controller.signal);
+      const blob = await loadFile(changeId, file.id, controller.signal);
       controller.signal.throwIfAborted();
       const url = URL.createObjectURL(blob);
       if (!download) { setPreview({ file, url }); return; }

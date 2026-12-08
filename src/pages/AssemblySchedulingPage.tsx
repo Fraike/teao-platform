@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { Alert, Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Typography, message } from "antd";
+import { Alert, Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, TimePicker, Typography, message } from "antd";
 import dayjs from "dayjs";
 import { api } from "../lib/api";
 import { Link } from "react-router-dom";
@@ -243,7 +243,11 @@ function SettingsModal({status,close,save}:{status:ScheduleStatus;close:()=>void
       <section className={styles.formSection}>
       <Typography.Title level={5}>同步与出库口径</Typography.Title>
       <div className={styles.twoCols}>
-        <Form.Item name="draftTime" label="生成草案时间（上海）" rules={[{required:true}]}><Input type="time" /></Form.Item>
+        <Form.Item name="draftTime" label="生成草案时间（上海）" rules={[{required:true}]}
+          getValueProps={(value?: string) => ({ value: value ? dayjs('2000-01-01T' + value) : null })}
+          normalize={(value: dayjs.Dayjs | null) => value?.format("HH:mm")}>
+          <TimePicker format="HH:mm" />
+        </Form.Item>
         <Form.Item name="prepDays" label="出货准备天数" rules={[{required:true}]}><InputNumber min={0} max={30} precision={0} /></Form.Item>
         <Form.Item name="shipmentField" label="经对账确认的出库口径">
           <Select options={[{value:"",label:"待对账"},{value:"out_qty",label:"订单出库数量"},{value:"real_out_qty",label:"实际出库数量"}]} />
@@ -316,7 +320,11 @@ function DemandModal({order,status,progress,close,save}:{order:ScheduleOrder;sta
             {key === "expected" && <Form.Item name={[f.name,"reportId"]} label="装配日报批次" rules={[{required:true}]}>
               <Select placeholder="选择来源" options={progress.filter(p=>p.productId===order.materialId && p.productionBatch).map(p=>({value:p.id,label:`${p.date} ${p.line} ${p.productionBatch}`}))} />
             </Form.Item>}
-            <Form.Item name={[f.name,"date"]} label={key === "batches" ? "出货日期" : "可交付日期"} rules={[{required:true}]}><Input type="date" /></Form.Item>
+            <Form.Item name={[f.name,"date"]} label={key === "batches" ? "出货日期" : "可交付日期"} rules={[{required:true}]}
+              getValueProps={(value?: string) => ({ value: value ? dayjs(value) : null })}
+              normalize={(value: dayjs.Dayjs | null) => value?.format("YYYY-MM-DD")}>
+              <DatePicker format="YYYY-MM-DD" />
+            </Form.Item>
             <Form.Item name={[f.name,"qty"]} label="数量" rules={[{required:true}]}><InputNumber min={1} precision={0} /></Form.Item>
             <Button onClick={()=>remove(f.name)}>移除</Button>
           </div>)}

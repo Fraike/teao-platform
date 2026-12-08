@@ -180,3 +180,42 @@ test('rope category directly lists materials and ignores old series URLs',async(
   assert(!document.body.textContent?.includes('共用系列'));assert(!document.querySelector('.ant-pagination'));
  }finally{await act(()=>root.unmount());api.get=original;}
 });
+
+test('finished model dialog spans the full catalog and picks up a new model after sync', async () => {
+ const { ProductArchivePage }=await import('../src/pages/ProductArchivePage.tsx');
+ const { buildProductCategoryTree, PRODUCT_CATEGORY_IDS: ids }=await import('../server/shared/product-classification.ts');
+ const archive=(id:string,name:string,categoryId:string,category:string):ProductArchive =>
+   ({...product,id,name,categoryId,category,kingdeeId:id,standards:[]});
+ const rows=[
+  archive('gear-15','RD-T001-15',ids.gear,'齿轮阻尼器'),
+  archive('gear-45','T001-15-45',ids.gear,'齿轮阻尼器'),
+  archive('barrel','RD-V112-25-CCW',ids.barrel,'圆筒阻尼器'),
+  {...archive('semi','半成品样例',ids.plastic,'塑胶配件'),group:'semi' as const},
+ ];
+ const get=api.get,post=api.post,user=useAuthStore.getState().user;
+ let synced=false;
+ api.get=(async()=>({data:synced?[...rows,archive('new','RD-T999-15',ids.gear,'齿轮阻尼器')]:rows,
+   categories:buildProductCategoryTree([]),sync:{lastSuccessAt:null}})) as typeof api.get;
+ api.post=(async()=>{synced=true; return {};}) as typeof api.post;
+ useAuthStore.setState({user:{id:'admin',username:'admin',name:'管理员',role:'admin',status:'active',permissions:[]}});
+ const root=createRoot(document.getElementById('root')!);
+ const click=(name:string)=>act(()=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent===name)!.click());
+ const listModels=()=>[...document.querySelectorAll('[role="dialog"] li')].map(item=>item.textContent);
+ try {
+  await act(()=>root.render(createElement(MemoryRouter,{initialEntries:[`/materials?category=${ids.plastic}&q=无关搜索`]},
+   createElement(ProductArchivePage))));
+  await wait();
+  await click('成品型号清单');await wait();
+  assert.deepEqual(listModels().sort(),['RD-T001','RD-V112-CCW']);
+  const input=document.querySelector<HTMLInputElement>('input[aria-label="搜索成品型号"]')!;
+  await act(()=>{
+   Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')!.set!.call(input,'ｒｄｖ１１２');
+   input.dispatchEvent(new window.Event('input',{bubbles:true}));
+  });
+  assert.deepEqual(listModels(),['RD-V112-CCW']);
+  await act(()=>document.querySelector<HTMLButtonElement>('[role="dialog"] .ant-modal-close')!.click());await wait();
+  await click('立即同步金蝶');await wait();
+  await click('成品型号清单');await wait();
+  assert.deepEqual(listModels().sort(),['RD-T001','RD-T999','RD-V112-CCW']);
+ } finally {await act(()=>root.unmount());api.get=get;api.post=post;useAuthStore.setState({user});}
+});

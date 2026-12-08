@@ -5,8 +5,14 @@ import { standardNotificationIdentity } from "./standard-notification-identity.j
 initDB();
 
 let listEngineeringPending = () => ({ total: 0, data: [] });
+let listInventoryCountPending = () => ({ total: 0, data: [] });
+export function registerInventoryCountPending(list) { listInventoryCountPending = list; }
+let listSamplePending = () => ({ total: 0, data: [] });
 export function registerEngineeringPending(list) {
   listEngineeringPending = list;
+}
+export function registerSamplePending(list) {
+  listSamplePending = list;
 }
 
 // 站内通知仅读取轻量 pending 索引，不加载标准详情或发送外部消息。
@@ -34,8 +40,10 @@ export function listNotificationsPage(user) {
     description: `${item.name} · ${item.username}`, time: item.createdAt, link: "/admin",
   })) : [];
   const changes = listEngineeringPending(user);
-  return { total: total + recoveries.length + registrations.length + changes.total,
-    data: [...registrations, ...recoveries, ...data, ...changes.data].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 20) };
+  const samples = listSamplePending(user);
+  const counts = listInventoryCountPending(user);
+  return { total: total + recoveries.length + registrations.length + changes.total + samples.total + counts.total,
+    data: [...registrations, ...recoveries, ...data, ...changes.data, ...samples.data, ...counts.data].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 20) };
 }
 
 // 保持旧调用方的数组返回值；同样限制为轻量首页。

@@ -1,7 +1,15 @@
 import { defineConfig, loadEnv } from 'vite'
+import { createReadStream, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import react from '@vitejs/plugin-react'
 import { sentryVitePlugin } from '@sentry/bundler-plugins/vite'
 import { isReleaseIdentifier } from './server/shared/frontend-diagnostics.ts'
+
+const resolveAsset = createRequire(import.meta.url).resolve
+const sampleOcrLanguages = new Map(['chi_sim', 'eng'].map(code => [
+  'assets/sample-ocr/' + code + '.traineddata.gz',
+  resolveAsset('@tesseract.js-data/' + code + '/4.0.0_best_int/' + code + '.traineddata.gz'),
+]))
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), ['VITE_', 'SENTRY_'])
@@ -14,6 +22,23 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [
       react(),
+      {
+        name: 'sample-ocr-languages',
+        configureServer(server) {
+          server.middlewares.use((request, response, next) => {
+            const asset = sampleOcrLanguages.get(request.url?.split('?')[0].slice(1) ?? '')
+            if (!asset || (request.method !== 'GET' && request.method !== 'HEAD')) return next()
+            response.setHeader('Content-Type', 'application/octet-stream')
+            if (request.method === 'HEAD') return response.end()
+            createReadStream(asset).on('error', next).pipe(response)
+          })
+        },
+        generateBundle() {
+          for (const [fileName, path] of sampleOcrLanguages) {
+            this.emitFile({ type: 'asset', fileName, source: readFileSync(path) })
+          }
+        },
+      },
       {
         name: 'teao-release-marker',
         transformIndexHtml: () => [{

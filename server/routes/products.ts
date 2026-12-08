@@ -12,6 +12,7 @@ import {createProductCatalog,productError} from '../services/product-catalog.ts'
 import {createProductSync} from '../services/product-sync.ts';
 import {publishedProductReferences} from '../services/product-reference.ts';
 import {createProductDrawings,canManageDrawings} from '../services/product-drawings.ts';
+import { sampleProduct, searchSampleProducts } from '../services/sample-products.ts';
 import type {ProductCatalog} from '../services/product-catalog.ts';
 import type {ProductActor,ProductDrawingInput,ProductMaterial} from '../../src/types/product.ts';
 
@@ -147,5 +148,16 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
     res.set({'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}).send(bytes);
   }));
   app.use('/api/products',(error:unknown,_req:Request,res:Response,next:NextFunction)=>{ if(res.headersSent) { next(error); return; } handleError(res,error); });
-  return {start:(cron:Parameters<ReturnType<typeof createProductSync>['start']>[0])=>get().sync.start(cron),stop:()=>services?.sync.stop()};
+  return {
+    start:(cron:Parameters<ReturnType<typeof createProductSync>['start']>[0])=>get().sync.start(cron),
+    stop:()=>services?.sync.stop(),
+    sampleProduct(id: string) {
+      const { svc, refs } = catalog();
+      return sampleProduct(svc.store.find(id, refs));
+    },
+    sampleOptions(search: string, page?: number) {
+      const { svc, refs } = catalog();
+      return searchSampleProducts(svc.store.list(refs), search, page);
+    },
+  };
 }

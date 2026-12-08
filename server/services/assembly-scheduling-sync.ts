@@ -105,20 +105,23 @@ export async function readScheduleSnapshot(progress: SyncProgress, previous: Sch
   return {at:new Date().toISOString(),startedAt,fullAt:full ? startedAt : previous?.fullAt,orders,schema:2};
 }
 
-export async function readStockSnapshot(): Promise<StockSnapshot> {
-  const materials = await referenceData("materials",fetchAllMaterials);
+export async function readStockSnapshot(options?: { forInventoryCount: boolean; activeMaterialsOnly?: boolean }): Promise<StockSnapshot> {
+  const materials = options?.activeMaterialsOnly ? await fetchAllMaterials({ activeOnly: true }) :
+    await referenceData("materials",fetchAllMaterials);
   const categories = await referenceData("categories",fetchCategories);
   const finishedIds = new Set<string>(splitProductionMaterials(materials,categories).finishedProducts.map((m: {id:string}) => String(m.id)));
-  if (!finishedIds.size) throw new Error("无法识别金蝶成品分类");
-  const byId = new Map(materials.map(m => [m.id,m]));
+  if (!finishedIds.size && !options?.forInventoryCount) throw new Error("无法识别金蝶成品分类");
+  const byId = new Map(materials.map(m => [String(m.id),m]));
   const balances = await fetchAllPages("/jdy/v2/scm/inventory");
   const stock: ScheduleStock[] = balances.map(row => {
-    const material = byId.get(row.material_id);
+    const material = byId.get(String(row.material_id));
     return {
-      materialId:row.material_id, warehouseId:row.stock_id, warehouse:row.stock_name,
+      materialId:options?.forInventoryCount ? String(row.material_id ?? "") : row.material_id,
+      warehouseId:options?.forInventoryCount ? String(row.stock_id ?? "") : row.stock_id, warehouse:row.stock_name,
+      ...(options?.forInventoryCount ? { specification: material?.model } : {}),
       variant:row.aux_prop_id || "0", batch:row.batch_no || "", locationId:row.sp_id || "0", location:row.sp_name, unit:material?.base_unit_name ?? "",
       categoryId:String(material?.parent_id || ""), code:row.material_number, product:row.material_name, qty:quantity(row.valid_qty),
-      onHand:quantity(row.qty), finished:finishedIds.has(String(row.material_id)),
+      onHand:quantity(row.qty, options?.forInventoryCount), finished:finishedIds.has(String(row.material_id)),
       restricted:!!row.valid_date || !!row.kf_date || !!row.sp_name,
     };
   });
