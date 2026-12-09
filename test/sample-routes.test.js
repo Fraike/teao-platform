@@ -26,10 +26,11 @@ const { closeDB } = await import('../server/services/standard-store.js');
 
 test('sample routes honor live permissions and project private fields through the real notification entry point', async t => {
   const db = new Database(':memory:');
+  let wakes = 0;
   const app = express();
   app.use(express.json());
   registerSampleRoutes(app, createSampleStore(db, getUserById), () => ({
-    wake: () => {}, drain: async () => {},
+    wake: () => { wakes++; }, drain: async () => {},
   }));
   registerNotificationRoutes(app);
   const server = app.listen(0, '127.0.0.1');
@@ -53,6 +54,24 @@ test('sample routes honor live permissions and project private fields through th
   for (const view of ['sales', 'engineering']) assert.equal((await call('admin', base + '?view=' + view)).status, 200);
   const config = { intakeId: 'engineer', reviewerId: 'reviewer', backupIds: [] };
   assert.equal((await call('other', base)).status, 403);
+  const registration = base + '/engineering-registration';
+  const record = { shippedOn: '2026-12-01', items: [{ model: 'RD-T015' }], note: '工程记录' };
+  assert.equal((await call('sales', registration, 'POST', record)).status, 403);
+  assert.equal((await call('engineer', registration, 'POST', { ...record, shippedOn: undefined })).status, 400);
+  const registered = await call('engineer', registration, 'POST', record);
+  assert.equal(registered.status, 200);
+  const stored = registered.data.data;
+  assert.equal(stored.status, 'completed');
+  assert.equal(stored.engineeringRegistration, true);
+  assert.deepEqual(stored.recipient, {});
+  assert.deepEqual(stored.actions, []);
+  assert.equal(stored.history[0].actorId, 'engineer');
+  assert.equal(stored.history[0].note, '工程记录');
+  assert.equal(stored.history[0].signature, undefined);
+  assert.equal((await call('admin', base + '?view=engineering')).data.data.rows[0].engineeringRegistration, true);
+  assert.equal((await call('admin', registration, 'POST', record)).status, 200);
+  assert.equal(wakes, 0);
+  assert.equal((await call('engineer', '/api/notifications')).data.data.some(item => item.type === 'sample'), false);
   const draft = await call('sales', base + '/draft', 'PUT', { request: { recipient: {}, items: [{ model: '' }] } });
   assert.equal(draft.status, 200);
   assert.equal(draft.cache, 'private, no-store');

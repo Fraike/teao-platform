@@ -10,7 +10,8 @@ export interface SampleActor {
 export type SampleLookup = (id: string) => SampleActor | null | undefined;
 export interface Sample extends Omit<SampleRequest, 'salesId'> {
   id: string; number: string; version: number; round: number; status: SampleStatus;
-  creatorId: string; intakeId: string; makerId?: string; inspectorId?: string; reviewerId?: string; salesId: string;
+  creatorId: string; intakeId?: string; makerId?: string; inspectorId?: string; reviewerId?: string; salesId?: string;
+  engineeringRegistration?: boolean;
   createdAt: string; shippedOn?: string; business: SampleBusiness; attachments: SampleAttachment[]; history: SampleHistory[];
 }
 
@@ -86,7 +87,7 @@ function requestFields(sample: Sample, body: Record<string, unknown>, actor: Sam
   productLookup: SampleProductLookup) {
   const salesId = optional(body.salesId, '跟单负责人', 120) ?? sample.salesId;
   if (salesId !== sample.salesId && !sampleAdmin(actor) && actor.id !== sample.creatorId && actor.id !== sample.salesId) fail(403, '无权修改跟单负责人');
-  if (!sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
+  if (!salesId || !sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
   const recipient = sampleRecipient(body.recipient, true);
   if (!canReadSampleBusiness(actor)) recipient.email = sample.recipient.email;
   Object.assign(sample, {

@@ -32,7 +32,14 @@ test('server filters preserve IME/focus, cancel old requests and skip fresh back
   const errors: unknown[] = [];
   message.error = ((error: unknown) => { errors.push(error); }) as typeof message.error;
   const pending: { url: string; signal?: AbortSignal | null; resolve: (data: unknown) => void }[] = [];
-  api.get = withOverview((<T>(url: string, options?: RequestInit) => new Promise<T>(resolve => pending.push({ url, signal: options?.signal, resolve: resolve as (data: unknown) => void }))) as typeof api.get);
+  const drawingRequests: string[] = [];
+  api.get = withOverview((<T>(url: string, options?: RequestInit) => {
+    if (url.startsWith('/api/products/missing-standard-drawings?')) {
+      drawingRequests.push(url);
+      return Promise.resolve({ data: { total: 2, rows: [] } } as T);
+    }
+    return new Promise<T>(resolve => pending.push({ url, signal: options?.signal, resolve: resolve as (data: unknown) => void }));
+  }) as typeof api.get);
   const resolveList = async (offset: number, data: StandardListItem[]) => act(async () => {
     pending[offset].resolve({ ok: true, data, total: data.length, page: 1, pageSize: 50, version: "v1", updatedAt: '2026-10-13T00:00:00Z' });
   });
@@ -40,11 +47,14 @@ test('server filters preserve IME/focus, cancel old requests and skip fresh back
   try {
     await act(async () => root.render(createElement(MemoryRouter, null, createElement(ProductStandardPage))));
     await wait(10);
+    assert.deepEqual(drawingRequests, [], 'the missing-drawing count waits for the first standard list');
     assert.equal(pending[0].url, '/api/standards/categories');
     const query = new URL(pending[1].url, 'http://local').searchParams;
     assert.equal(query.get('all'), 'true'); assert.equal(query.has('pageSize'), false); assert.equal(query.get('category'), 'gear_damper');
     await act(async () => pending[0].resolve({ ok: true, data: categories }));
     await resolveList(1, [item('1', 'Alpha'), item('2', 'Beta')]);
+    assert.equal(drawingRequests.length, 1);
+    assert.match(document.body.textContent ?? '', /缺图纸 2 份/);
     await click([...document.querySelectorAll('th')].find(th=>th.textContent?.includes('客户名'))!.querySelector('.ant-table-filter-trigger')!); await wait(30);
     const input = document.querySelector<HTMLInputElement>('input[placeholder="筛选客户名"]')!;
     assert.equal(document.activeElement === input, true, 'opening the column filter must focus its input'); await setInput(input, 'no match');
@@ -56,8 +66,10 @@ test('server filters preserve IME/focus, cancel old requests and skip fresh back
     await setInput(input, 'Alpha'); await wait(220); assert.equal(pending.length, 3);
     await act(() => input.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true, data: 'Alpha' })));
     await wait(220); await wait(10); await resolveList(3, [item('alpha', 'Alpha')]); assert.equal(document.activeElement, input);
+    assert.equal(drawingRequests.length, 1, 'list filters do not reload the global count');
     const refresh = Array.from(document.querySelectorAll('button')).find(button => button.textContent?.includes('刷新'))!;
     await click(refresh); await setInput(input, "Alpha latest"); await wait(220); await wait(10);
+    assert.equal(drawingRequests.length, 2, 'explicit refresh also reloads the global count');
     assert.equal(pending.length, 7, 'concurrent category reloads must coalesce');
     assert.equal(pending[5].signal?.aborted, true, 'superseded list request must cancel');
     await act(async () => pending[4].resolve({ ok: true, data: [...categories] }));

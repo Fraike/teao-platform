@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';import {mkdtempSync,writeFileSync} from 'node:fs';import os from 'node:os';import path from 'node:path';import {createRequire} from 'node:module';
+import type { ProductStandardReference } from '../src/types/product.ts';
 process.env.DATA_DIR=mkdtempSync(path.join(os.tmpdir(),'product-routes-'));
 process.env.JWT_SECRET='product-route-test-secret-with-over-32-characters';
 const require=createRequire(new URL('../server/package.json',import.meta.url));
@@ -8,7 +9,8 @@ const save=()=>writeFileSync(path.join(process.env.DATA_DIR!,'users.json'),JSON.
 const {createProductCatalog}=await import('../server/services/product-catalog.ts');
 const {registerProductRoutes}=await import('../server/routes/products.ts');
 const store=createProductCatalog(process.env.DATA_DIR!);store.applySnapshot([{id:'k1',number:'P1',name:'商品',base_unit_name:'个'}],[]);
-const app=express();app.use(express.json());registerProductRoutes(app,{store,references:()=>[],fetchDetail:async()=>({id:'k1',number:'P1',name:'商品',min_package_qty:100})});
+let references: ProductStandardReference[] = [];
+const app=express();app.use(express.json());registerProductRoutes(app,{store,references:()=>references,fetchDetail:async()=>({id:'k1',number:'P1',name:'商品',min_package_qty:100})});
 const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
 const url=`http://127.0.0.1:${server.address().port}/api/products`;
 const tokens=Object.fromEntries(users.map(u=>[u.id,jwt.sign({id:u.id,username:u.username,passwordVersion:u.passwordVersion},process.env.JWT_SECRET)]));
@@ -33,6 +35,13 @@ try{
  assert.equal((await call('line','/sync',{method:'POST'})).status,403);
  assert.equal((await (await call('line',`/${id}/kingdee`)).json()).data.min_package_qty,100);
  const pdf=await PDFDocument.create();pdf.addPage([842,595]).drawText('Drawing');const bytes=await pdf.save();
+ const standard={id:'s1',serialNo:'P1',model:'T1',categoryName:'齿轮',categoryKey:'gear',customer:'',customerPartNo:'',versionNo:1,fields:{}};
+ const another={...standard,id:'s2',serialNo:'PX',categoryKey:'barrel',categoryName:'圆筒'};
+ references=[standard, another];
+ const missing=async(page=1)=>(await (await call('line','/missing-standard-drawings?page='+page)).json()).data;
+ assert.equal((await fetch(url+'/missing-standard-drawings')).status,401);
+ assert.equal((await missing()).total,2);
+ assert.deepEqual(await missing(2),{total:2,rows:[]});
  const meta=encodeURIComponent(JSON.stringify({drawingNo:'D1',version:'A1',filename:'drawing.pdf',kind:'pdf',standardIds:[]}));
  const upload={method:'POST',headers:{'content-type':'application/octet-stream'},body:Buffer.from(bytes)};
  assert.equal((await call('line',`/${id}/files?metadata=${meta}`,upload)).status,403);
@@ -42,6 +51,18 @@ try{
  assert.equal((await call('line',`/${id}/files/${file.id}/content`)).headers.get('content-type'),'application/pdf');
  assert.equal((await call('line',`/${id}/files/${file.id}/print`,{method:'POST'})).status,200);
  const statusAfter=await (await call('line','/drawing-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({items:[{number:'P1',standardId:'s1'}]})})).json();assert.equal(statusAfter.data[0].hasDrawing,true);
+ assert.deepEqual((await missing()).rows.map(({id}:{id:string})=>id),['s2']);
+ const setStatus=store.db.prepare('UPDATE product_files SET status=? WHERE id=?');
+ for(const status of ['draft','retired']){
+  setStatus.run(status,file.id);
+  assert.equal((await missing()).total,2);
+ }
+ setStatus.run('published',file.id);
+ const setScope=store.db.prepare('UPDATE product_files SET standard_ids=? WHERE id=?');
+ setScope.run('["unrelated"]',file.id);
+ assert.equal((await missing()).total,2);
+ setScope.run('[]',file.id);
+ references=[];
  store.applySnapshot([{id:'k1',number:'P1',name:'商品',base_unit_name:'个'},{id:'k2',number:'P2',name:'RD-T001-80',parent_id:'2342097486262423552'}],[]);
  const target=store.list([]).find(p=>p.internalNumber==='P2')!;
  const scanned=await call('engineer',`/imports/${batch.id}/scan?path=${encodeURIComponent('RD-T001/成品图/RD-T001.pdf')}`,upload);assert.equal(scanned.status,200);

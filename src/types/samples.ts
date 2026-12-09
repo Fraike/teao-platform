@@ -49,6 +49,15 @@ export interface SampleDraftInput {
 export interface SampleDraft extends SampleDraftInput {
   id: string;
 }
+export interface SampleShipmentRegistration {
+  items: SampleItem[];
+  shippedOn: string;
+  note?: string;
+  customer?: string;
+  recipient?: SampleRecipient;
+  salesId?: string;
+  trackingNo?: string;
+}
 export interface SampleBusiness {
   trackingNo?: string;
   followedOn?: string;
@@ -59,7 +68,7 @@ export interface SampleBusiness {
 }
 export interface SampleAttachment { id: string; name: string; mime: string; size: number; round: number }
 export interface SampleHistory {
-  action: SampleAction | 'create';
+  action: SampleAction | 'create' | 'engineeringRegister';
   actorId: string;
   actorName: string;
   at: string;
@@ -85,6 +94,7 @@ export interface SampleOptions {
 }
 export interface SampleListRow {
   id: string;
+  engineeringRegistration?: boolean;
   historical?: boolean;
   number: string;
   customer?: string;
@@ -101,7 +111,7 @@ export interface SampleDetail extends Omit<SampleListRow, 'models'>, SampleReque
   version: number;
   round: number;
   creatorId: string;
-  intakeId: string;
+  intakeId?: string;
   makerId?: string;
   inspectorId?: string;
   reviewerId?: string;

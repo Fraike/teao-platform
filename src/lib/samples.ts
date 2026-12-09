@@ -1,6 +1,7 @@
 import { api } from './api';
 import type { SampleAction, SampleConfig, SampleDetail, SampleDraft, SampleDraftInput, SampleListRow, SampleOptions, SampleProduct, SampleRequest, SampleSettings, SampleSettingsInput } from '../types/samples';
 import type { SampleHistoryDetail } from '../types/sampleHistory';
+import type { SampleShipmentRegistration } from '../types/samples';
 import type { ProductArchive, ProductListResponse } from '../types/product';
 import { finishedProductModelNames, groupFinishedProductModels, productModelSearchKey } from './productSeries';
 
@@ -10,6 +11,8 @@ export const samplesApi = {
   list: (query: string, signal: AbortSignal) => api.get<{ data: { rows: SampleListRow[]; total: number } }>(base + '?' + query, { signal }),
   get: (id: string, signal: AbortSignal) => api.get<{ data: SampleDetail | SampleHistoryDetail }>(itemUrl(id), { signal }),
   create: (body: SampleRequest & { draftId?: string }) => api.post<{ data: SampleDetail }>(base, body),
+  registerShipment: (body: SampleShipmentRegistration) =>
+    api.post<{ data: SampleDetail }>(base + '/engineering-registration', body),
   draft: (signal?: AbortSignal) => api.get<{ data: SampleDraft | null }>(base + '/draft', { signal }),
   saveDraft: (body: SampleDraftInput & { expectedId?: string }) => api.put<{ data: SampleDraft }>(base + '/draft', body),
   act: (id: string, version: number, action: SampleAction, values: Record<string, unknown>) =>

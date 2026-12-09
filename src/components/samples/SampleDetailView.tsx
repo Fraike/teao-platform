@@ -83,6 +83,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onNewRel
   return <div className={styles.stack}>
     <Space wrap>
       <Tag color={afterShipping ? 'green' : 'blue'}>{sampleStatusLabel(detail.status)}</Tag>
+      {detail.engineeringRegistration && <Tag>工程补登</Tag>}
       {detail.overdue && <Tag color="red">已逾期</Tag>}
       <Typography.Text type="secondary">第 {detail.round} 轮</Typography.Text>
       {detail.owner && <Typography.Text type="secondary">当前处理人 {detail.owner}</Typography.Text>}

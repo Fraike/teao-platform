@@ -17,7 +17,7 @@ interface SampleQuery {
 }
 
 const privateActions = new Set(['followUp', 'ship']);
-const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign']);
+const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign', 'engineeringRegister']);
 const canRead = (user: SampleActor, sample: Sample) => sampleAccess(user) &&
   (user.role === 'admin' || sampleEngineer(user) || sampleSales(user) || sample.creatorId === user.id);
 const engineeringView = (user: SampleActor) => user.role === 'admin' || sampleEngineer(user);
@@ -126,6 +126,33 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     return config;
   }).immediate;
 
+  function insertSample(sample: Sample, actor: SampleActor, action: 'create' | 'engineeringRegister', note?: string) {
+    const seq = db.prepare("INSERT INTO samples (id, body) VALUES (?, '{}')").run(sample.id).lastInsertRowid;
+    sample.number = 'YP-' + formatShanghaiDate(new Date(sample.createdAt)).replaceAll('-', '') + '-' + String(seq).padStart(4, '0');
+    sample.history.push({ action, actorId: actor.id, actorName: personName(actor) ?? actor.id,
+      version: 1, round: 1, at: sample.createdAt, note });
+    write.run(JSON.stringify(sample), sample.id);
+  }
+
+  const registerShipment = db.transaction((actor: SampleActor, input: unknown) => {
+    if (!sampleEngineer(actor) && !sampleAdmin(actor)) fail(403, '仅样品工程人员和管理员可以补登寄出记录');
+    const body = obj(input);
+    const createdAt = now();
+    const shippedOn = sampleDate(body.shippedOn, '实际寄出日期') ?? fail(400, '请填写实际寄出日期');
+    if (shippedOn > formatShanghaiDate(createdAt)) fail(400, '实际寄出日期不能晚于今天');
+    const salesId = optional(body.salesId, '跟单负责人', 120);
+    if (salesId && !sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
+    const sample: Sample = {
+      id: randomUUID(), number: '', version: 1, round: 1, status: 'completed', engineeringRegistration: true,
+      createdAt: createdAt.toISOString(), creatorId: actor.id, shippedOn, salesId,
+      customer: optional(body.customer, '客户名称'), recipient: sampleRecipient(body.recipient),
+      items: resolveSampleItems(sampleItems(body.items, false), productLookup),
+      history: [], attachments: [], business: { trackingNo: optional(body.trackingNo, '顺丰单号', 120) },
+    };
+    insertSample(sample, actor, 'engineeringRegister', optional(body.note, '工程备注', 2000));
+    return detail(actor, sample.id);
+  }).immediate;
+
   const create = db.transaction((actor: SampleActor, input: unknown) => {
     if (!sampleAccess(actor)) fail(403, '无权发起样品');
     const config = configuration();
@@ -139,7 +166,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const sourceId = optional(body.sourceId, '来源样品单', 120);
     const source = sourceId ? load(actor, sourceId) : undefined;
     if (source && source.status !== 'shipped' && source.status !== 'completed') fail(400, '请关联已出货的样品单');
-    const originalOwner = source && sampleSales(lookup(source.salesId)) ? source.salesId : undefined;
+    const originalOwner = source?.salesId && sampleSales(lookup(source.salesId)) ? source.salesId : undefined;
     const salesId = optional(body.salesId, '跟单负责人', 120) ?? originalOwner ?? (sampleSales(actor) ? actor.id : '');
     if (!sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
     const sample: Sample = {
@@ -152,11 +179,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       items: resolveSampleItems(sampleItems(body.items ?? source?.items, false), productLookup),
       history: [], attachments: [], business: {},
     };
-    const seq = db.prepare("INSERT INTO samples (id, body) VALUES (?, '{}')").run(sample.id).lastInsertRowid;
-    sample.number = 'YP-' + formatShanghaiDate(new Date(sample.createdAt)).replaceAll('-', '') + '-' + String(seq).padStart(4, '0');
-    sample.history.push({ action: 'create', actorId: actor.id, actorName: personName(actor) ?? actor.id,
-      version: 1, round: 1, at: sample.createdAt });
-    write.run(JSON.stringify(sample), sample.id);
+    insertSample(sample, actor, 'create');
     tasks.sync(sample, sample.createdAt);
     if (draftId) db.prepare('DELETE FROM sample_request_drafts WHERE owner=? AND id=?').run(actor.id, draftId);
     return detail(actor, sample.id);
@@ -250,6 +273,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const from = ' FROM samples s LEFT JOIN sample_tasks t ON t.sampleId=s.id WHERE ' + where.join(' AND ');
     const { total } = db.prepare('SELECT count(*) AS total' + from).get(params) as { total: number };
     const rows = db.prepare(`SELECT s.id, json_extract(s.body,'$.number') AS number,
+      json_extract(s.body,'$.engineeringRegistration') = 1 AS engineeringRegistration,
       json_extract(s.body,'$.customer') AS customer, json_extract(s.body,'$.project') AS project,
       json_extract(s.body,'$.status') AS status, json_extract(s.body,'$.createdAt') AS createdAt,
       json_extract(s.body,'$.dueOn') AS dueOn, json_extract(s.body,'$.shippedOn') AS shippedOn,
@@ -262,7 +286,8 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const today = formatShanghaiDate(now());
     return { total, rows: rows.map(({ ownerId, taskDue, models, ...row }): SampleListRow => {
       if (ownerId && !names.has(ownerId)) names.set(ownerId, personName(lookup(ownerId)) ?? ownerId);
-      return { ...row, customer: row.customer ?? undefined, project: row.project ?? undefined,
+      return { ...row, engineeringRegistration: row.engineeringRegistration ? true : undefined,
+        customer: row.customer ?? undefined, project: row.project ?? undefined,
         dueOn: row.dueOn ?? undefined, shippedOn: row.shippedOn ?? undefined,
         models: JSON.parse(models) as string[], owner: ownerId ? names.get(ownerId) : undefined,
         overdue: Boolean(taskDue && taskDue < today) };
@@ -276,7 +301,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
   }
 
   return {
-    create, act, detail, list, options, configuration, configure, tasks, getDraft, saveDraft,
+    create, registerShipment, act, detail, list, options, configuration, configure, tasks, getDraft, saveDraft,
     pending: (actor: SampleActor) => tasks.pending(actor, now()),
     attachment(actor: SampleActor, id: string, fileId: string) {
       const sample = load(actor, id);

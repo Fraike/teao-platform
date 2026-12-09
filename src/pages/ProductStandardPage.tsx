@@ -3,6 +3,7 @@ import {openStandardPageSession,initialStandardPageView,standardPageRequestQuery
 import {useStandardPageMemory} from '../lib/useStandardPageMemory';
 import { scrollToStandardRow } from '../lib/standardPageScroll';
 import {StandardDrawingBadge} from "../components/standard/StandardDrawingBadge";
+import { StandardMissingDrawings } from "../components/standard/StandardMissingDrawings";
 import {useStandardDrawingStatus} from '../lib/useStandardDrawingStatus';
 import { groupStandardFields, activeStandardFields } from "../lib/standardFieldGroups";
 import { SeasonalTestStandard } from "../components/standard/SeasonalTestStandard";
@@ -153,6 +154,7 @@ function ProductStandardPageContent() {
   const [preparing,setPreparing]=useTabState("standard:preparing",false);
   const [loading, setLoading] = useTabState("standard:loading",false);
   const [refreshedAt, setRefreshedAt] = useTabState("standard:refreshedAt",initial.cache?.refreshedAt||"");
+  const [drawingRefresh, setDrawingRefresh] = useTabState("standard:drawingRefresh", 0);
   useStandardDrawingStatus(standards.map(s=>({number:s.serialNo,standardId:s.id})),refreshedAt);
 
   const [activeCategory, setActiveCategory] = useTabState<string>("standard:activeCategory",initial.view.category);
@@ -731,7 +733,10 @@ function ProductStandardPageContent() {
       <div className={styles.toolbar}>
         <div className={styles.headerActions}>
           {canEdit && <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增标准</Button>}
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => fetchData()}>刷新</Button>
+          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => {
+            setDrawingRefresh(value => value + 1);
+            void fetchData();
+          }}>刷新</Button>
           <Tooltip title={globalSearch ? "请回到分类浏览后导出或打印" : visibleStatus === "deleted" ? "删除归档仅供追溯，请通过变更历史查看完整参数" : undefined}>
             <span><Button size="small" icon={<PrinterOutlined />} disabled={globalSearch || loading || !categories.length || visibleStatus === "deleted"} onClick={() => setPrintOpen(true)}>导出 / 打印</Button></span>
           </Tooltip>
@@ -764,7 +769,10 @@ function ProductStandardPageContent() {
         <Button className={styles.resetFilterButton} size="small" onClick={resetFilters} icon={<ClearOutlined />}>
           重置筛选
         </Button>
-        <div className={styles.standardCount}>{globalSearch && <Tag color="blue">全部分类</Tag>}标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>
+        <div className={styles.standardStats}>
+          <StandardMissingDrawings key={authScope} refreshKey={drawingRefresh} ready={standardsScope === authScope && Boolean(refreshedAt)} />
+          <div className={styles.standardCount}>{globalSearch && <Tag color="blue">全部分类</Tag>}标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>
+        </div>
       </div>
 
       <div className={styles.tableWrap} data-table-height-boundary>

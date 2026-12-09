@@ -64,6 +64,10 @@ export interface ProductSeriesIdentity { key: string; name: string; pending: boo
 export interface ProductSeriesGroup extends ProductSeriesIdentity { products: ProductArchive[]; models: string[]; }
 export interface ProductDrawingStatusRequest {number:string;standardId:string;}
 export interface ProductDrawingStatus extends ProductDrawingStatusRequest {hasDrawing:boolean;}
+export interface MissingDrawingPage {
+  total: number;
+  rows: Pick<ProductStandardReference, 'id' | 'serialNo' | 'model' | 'categoryName'>[];
+}
 
 export interface ProductBusinessFields {packageQuantity:number|null;warehouseName:string|null;weight:number|null;weightUnit:'g';}
 

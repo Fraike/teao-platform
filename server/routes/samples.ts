@@ -102,6 +102,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
   app.get(base + '/options', respond(() => samples.options(listUsers())));
   app.get(base + '/draft', respond(req => samples.getDraft(req.user)));
   app.put(base + '/draft', respond(req => samples.saveDraft(req.user, req.body)));
+  app.post(base + '/engineering-registration', respond(req => samples.registerShipment(req.user, req.body)));
   app.get(base + '/products', respond(req => {
     const search = req.query.q;
     if (typeof search !== 'string' || search.length > 120) fail(400, '商品搜索条件无效');

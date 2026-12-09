@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Drawer, Input, Modal, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeftOutlined, FilterOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import type { TableProps } from 'antd';
+import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
+import { ArrowLeftOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import type { MenuProps, TableProps } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 import { SampleActionDialog } from '../components/samples/SampleActionDialog';
@@ -10,6 +10,7 @@ import { SampleRequestForm } from '../components/samples/SampleRequestForm';
 import { SampleArchives } from '../components/samples/SampleArchives';
 import { SampleHistoryDetailView } from '../components/samples/SampleHistoryDetailView';
 import { SampleTutorial } from '../components/samples/SampleTutorial';
+import { SampleShipmentRegistrationDialog } from '../components/samples/SampleShipmentRegistrationDialog';
 import { SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleStatusLabel } from '../../server/shared/sample-access.ts';
 import { displaySampleTime, sampleError, samplesApi } from '../lib/samples';
 import { useAuthStore } from '../lib/authStore';
@@ -41,6 +42,7 @@ function columns(view: SampleView, open: (id: string) => void): NonNullable<Tabl
       </Tag>
       {row.status === 'pending_inspection' && <Typography.Text type="secondary">等检验</Typography.Text>}
       {row.status === 'pending_review' && <Typography.Text type="secondary">等审核</Typography.Text>}
+      {row.engineeringRegistration && <Tag>工程补登</Tag>}
       {row.overdue && <Tag color="red">逾期</Tag>}
     </Space> },
     { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 110, ellipsis: true,
@@ -94,6 +96,7 @@ export function SampleManagementPage() {
   const [detail, setDetail] = useState<SampleDetail | SampleHistoryDetail>();
   const [detailError, setDetailError] = useState('');
   const [request, setRequest] = useState<RequestDraft>();
+  const [registrationOpen, setRegistrationOpen] = useState(false);
   const [draft, setDraft] = useState<{ ownerId: string; value: SampleDraft | null }>();
   const [loadingDraft, setLoadingDraft] = useState(false);
   const [loadingSource, setLoadingSource] = useState<string>();
@@ -269,7 +272,7 @@ export function SampleManagementPage() {
       const { data } = await samplesApi.saveDraft({ ...value, expectedId: request?.draftId ?? savedDraft?.id });
       setDraft({ ownerId, value: data });
       setRequest(undefined);
-      void message.success('样品草稿已暂存，可从「继续草稿」打开');
+      void message.success('样品草稿已暂存，可从「更多操作」继续填写');
     } catch (error) { setFormError(sampleError(error)); }
     finally { setBusy(false); }
   }
@@ -298,24 +301,39 @@ export function SampleManagementPage() {
   const result = list?.query === listQuery ? list : undefined;
   const owners = view === 'sales' ? options?.sales ?? [] :
     [...new Map([...(options?.engineers ?? []), ...(options?.sales ?? [])].map(person => [person.id, person])).values()];
+  const moreActions: MenuProps['items'] = [
+    { key: 'draft', label: '继续草稿', disabled: loadingDraft, onClick: () => void continueDraft() },
+    ...(engineeringAccess && !archive
+      ? [{ key: 'register', label: '工程补登寄出', onClick: () => setRegistrationOpen(true) }] : []),
+    ...(archiveAccess && !archive
+      ? [{ key: 'archive', label: '原表档案', onClick: () => setShowArchives(true) }] : []),
+  ];
+  if (!archive) moreActions.push(
+    { type: 'divider' },
+    { key: 'refresh', label: '刷新清单', icon: <ReloadOutlined />, onClick: bump },
+  );
   return <section className={styles.page}>
     <header className={styles.pageHeader}>
-      {archive && <Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => setShowArchives(false)}>
-        返回样品寄送清单
-      </Button>}
-      <Space size={8} wrap>
+      <div className={styles.pageHeading}>
+        {archive && <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => setShowArchives(false)}>
+          返回样品寄送清单
+        </Button>}
         <Typography.Title level={3} className={styles.pageTitle}>{archive ? '样品原表档案' : '样品寄送清单'}</Typography.Title>
-        <SampleTutorial archiveAccess={archiveAccess} />
-      </Space>
+        <Button type="primary" icon={<PlusOutlined />} loading={!options && !optionsError} onClick={() => openDraft()}>新建样品单</Button>
+      </div>
       <Space className={styles.pageActions} size={8} wrap>
-        <Button type={archive ? 'default' : 'primary'} icon={<PlusOutlined />} loading={!options && !optionsError} onClick={() => openDraft()}>新建样品单</Button>
-        <Button loading={loadingDraft} onClick={() => void continueDraft()}>继续草稿</Button>
-        <Button onClick={togglePending} type={pending && !archive ? 'primary' : 'default'}>我的待办</Button>
-        {archiveAccess && !archive && <Button onClick={() => setShowArchives(true)}>原表档案</Button>}
+        <SampleTutorial archiveAccess={archiveAccess} />
+        <Dropdown trigger={['click']} menu={{ items: moreActions }}>
+          <Button loading={loadingDraft}>更多操作 <DownOutlined /></Button>
+        </Dropdown>
       </Space>
-      {!archive && <Button className={styles.refreshButton} icon={<ReloadOutlined />} onClick={bump}>刷新</Button>}
     </header>
     {!archive && <Card size="small" className={styles.controls}>
+        <div className={styles.listViews}>
+          <Segmented aria-label="样品清单视图" value={pending ? 'pending' : 'all'}
+            options={[{ label: '全部样品', value: 'all' }, { label: '我的待办', value: 'pending' }]}
+            onChange={value => { if ((value === 'pending') !== pending) togglePending(); }} />
+        </div>
         <div className={styles.filterBar}>
           <div className={styles.primaryFilters}>
             <label className={styles.filter}><span className={styles.filterLabel}>客户</span>
@@ -370,6 +388,14 @@ export function SampleManagementPage() {
         onNewRelated={() => openDraft(current)} onSource={pick} /> :
         opened && 'sources' in opened ? <SampleHistoryDetailView detail={opened} /> : !detailError && <Spin />}
     </Drawer>
+    {registrationOpen && <SampleShipmentRegistrationDialog people={options?.sales ?? []}
+      onClose={() => setRegistrationOpen(false)} onSaved={sample => {
+        setRegistrationOpen(false);
+        setDetail(sample);
+        pick(sample.id);
+        bump();
+        void message.success('已补登寄出记录');
+      }} />}
     <Modal open={Boolean(request)} width={1080} centered title={request?.sourceId ? '复寄样品' : '新建样品单'} footer={null}
       destroyOnHidden onCancel={() => { if (!busy) setRequest(undefined); }} closable={!busy} mask={{ closable: !busy }}>
       {request && <SampleRequestForm key={request.draftId ?? request.sourceId ?? 'new'} initial={request} sourceNumber={request.sourceNumber}

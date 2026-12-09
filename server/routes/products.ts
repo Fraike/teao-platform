@@ -1,4 +1,4 @@
-import {productDrawingStatuses} from '../services/product-drawing-status.ts';
+import {missingStandardDrawings, productDrawingStatuses} from '../services/product-drawing-status.ts';
 import {createProductImports} from '../services/product-imports.ts';
 import express from 'express';
 import type {Express,Request,Response,NextFunction} from 'express';
@@ -95,6 +95,12 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
     res.set({'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(filename)}`}).send(bytes);
   }));
   app.post('/api/products/drawing-status',jwtAuth,route((req,res)=>{const {svc,refs}=catalog();res.json({ok:true,data:productDrawingStatuses(svc.store,svc.store.list(refs),req.body?.items)});}));
+  app.get('/api/products/missing-standard-drawings', jwtAuth, route((req, res) => {
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) throw productError('页码无效');
+    const { svc, refs } = catalog();
+    res.set('Cache-Control', 'private, no-store').json({ ok: true, data: missingStandardDrawings(svc.store, svc.store.list(refs), refs, page) });
+  }));
   app.get('/api/products/:id',jwtAuth,route((req,res)=>{
     const {svc,data}=product(String(req.params.id));
     res.json({ok:true,data,drawings:data.productionAvailable||canManageDrawings(userOf(req))?svc.drawings.list(data.id,userOf(req)):[],canManage:canManageDrawings(userOf(req)),sync:svc.store.syncState()});

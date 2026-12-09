@@ -33,7 +33,7 @@ export function sampleStatusLabel(status: keyof typeof SAMPLE_STAGES) {
   return SAMPLE_STAGE_LABELS[SAMPLE_STAGES[status]];
 }
 export const SAMPLE_ACTION = {
-  create: '发起需求', assign: '接单／分派', editRequest: '修改需求', editTechnical: '更新制作要求',
+  create: '发起需求', engineeringRegister: '工程补登寄出', assign: '接单／分派', editRequest: '修改需求', editTechnical: '更新制作要求',
   setSchedule: '更新预计出货日', start: '确认开工', finishProduction: '制作完成并签字',
   inspect: '检验并签字', approve: '审核通过并签字', returnReview: '审核退回',
   reassignReview: '改派审核人', reassign: '改派处理人', ship: '登记寄出', followUp: '记录跟进', complete: '确认结案',

@@ -43,8 +43,17 @@
   overflow-wrap: anywhere;
 }
 
-.standardCount {
+.standardStats {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   margin-inline-start: auto;
+  max-width: 100%;
+}
+
+.standardCount {
   flex-shrink: 0;
   color: rgba(0, 0, 0, 0.55);
   font-size: 12px;
