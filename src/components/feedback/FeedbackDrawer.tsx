@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Drawer, Form, Input, Select, Tabs, Upload, message } from "antd";
+import { Alert, Button, Drawer, Form, Input, Select, Tabs, Upload, message } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { api } from "../../lib/api";
@@ -45,7 +45,9 @@ export function FeedbackDrawer({ open, onClose, pagePath, pageTitle }: FeedbackD
     } catch (error) { message.error(error instanceof Error ? error.message : "提交失败"); }
     finally { setSaving(false); }
   };
-  return <Drawer title="问题与建议" open={open} onClose={onClose} size={860}>
+  return <Drawer title="帮助和支持" open={open} onClose={onClose} size={860}>
+    <Alert type="info" showIcon title="联系王文涛"
+      description="遇到系统问题，可以在企业微信通讯录搜索「王文涛」联系，也可以在这里提交反馈并附上截图。" />
     <Tabs activeKey={active} onChange={setActive} items={[
       { key: "new", label: "提交反馈", children: <Form form={form} layout="vertical" initialValues={{ category: "data" }} onFinish={submit}>
         <div className={styles.context}>当前页面：{pageTitle} <span>{pagePath}</span></div>

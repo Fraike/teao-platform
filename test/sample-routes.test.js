@@ -53,6 +53,11 @@ test('sample routes honor live permissions and project private fields through th
   for (const view of ['sales', 'engineering']) assert.equal((await call('admin', base + '?view=' + view)).status, 200);
   const config = { intakeId: 'engineer', reviewerId: 'reviewer', backupIds: [] };
   assert.equal((await call('other', base)).status, 403);
+  const draft = await call('sales', base + '/draft', 'PUT', { request: { recipient: {}, items: [{ model: '' }] } });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.cache, 'private, no-store');
+  assert.equal((await call('sales', base + '/draft')).data.data.id, draft.data.data.id);
+  assert.equal((await call('admin', base + '/draft')).data.data, null);
   assert.equal((await call('sales', base + '/settings', 'PUT', config)).status, 403);
   const settings = (await call('admin', base + '/settings')).data.data;
   assert.deepEqual(settings.intakeCandidates.map(row => row.name), ['符立超', '张佑铖']);
@@ -71,8 +76,9 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal((await call('sales', base, 'POST', { ...body, customer: '' })).status, 400);
   assert.equal((await call('sales', base, 'POST', { ...body, recipient: { ...body.recipient, phone: 'ABC' } })).status, 400);
   assert.equal((await call('sales', base, 'POST', { ...body, recipient: { ...body.recipient, email: 'invalid' } })).status, 400);
-  const requested = await call('sales', base, 'POST', body);
+  const requested = await call('sales', base, 'POST', { ...body, draftId: draft.data.data.id });
   assert.equal(requested.status, 200);
+  assert.equal((await call('sales', base + '/draft')).data.data, null);
   const id = requested.data.data.id;
   assert.equal(requested.data.data.salesId, 'sales');
   assert.equal(requested.data.data.dueOn, '2027-01-01');

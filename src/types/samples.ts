@@ -41,6 +41,14 @@ export interface SampleRequest {
   recipient: SampleRecipient;
   items: SampleItem[];
 }
+export interface SampleDraftInput {
+  request: SampleRequest;
+  sourceNumber?: string;
+  text?: string;
+}
+export interface SampleDraft extends SampleDraftInput {
+  id: string;
+}
 export interface SampleBusiness {
   trackingNo?: string;
   followedOn?: string;

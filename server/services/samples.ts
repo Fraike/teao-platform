@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { formatShanghaiDate } from '../config.js';
 import { SAMPLE_STAGE_LABELS, SAMPLE_STAGES, SAMPLE_STATUS } from '../shared/sample-access.ts';
-import type { SampleAction, SampleConfig, SampleDetail, SampleHistory, SampleListRow, SampleOptions, SampleRecipient, SampleStatus, SampleView } from '../../src/types/samples.ts';
+import type { SampleAction, SampleConfig, SampleDetail, SampleDraft, SampleHistory, SampleListRow, SampleOptions, SampleRecipient, SampleRequest, SampleStatus, SampleView } from '../../src/types/samples.ts';
 import { fail, obj } from './engineering-change-rules.ts';
 import { optional, resolveSampleItems, sampleDate, sampleItems, sampleRecipient, sampleSchedule } from './sample-fields.ts';
 import type { SampleProductLookup } from './sample-fields.ts';
@@ -64,11 +64,41 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     CREATE INDEX IF NOT EXISTS samples_status ON samples(json_extract(body,'$.status'));
     CREATE TABLE IF NOT EXISTS sample_config (id INTEGER PRIMARY KEY CHECK (id=1), body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sample_config_events (actor TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sample_request_drafts (owner TEXT PRIMARY KEY, id TEXT NOT NULL, body TEXT NOT NULL);
   `);
   const tasks = createSampleTasks(db);
   const attachments = createSampleAttachments(db);
   const read = db.prepare('SELECT body FROM samples WHERE id=?');
   const write = db.prepare('UPDATE samples SET body=? WHERE id=?');
+
+  function getDraft(actor: SampleActor): SampleDraft | null {
+    if (!sampleAccess(actor)) fail(403, '无权查看样品草稿');
+    const row = db.prepare('SELECT body FROM sample_request_drafts WHERE owner=?').get(actor.id) as { body: string } | undefined;
+    return row ? JSON.parse(row.body) as SampleDraft : null;
+  }
+
+  const saveDraft = db.transaction((actor: SampleActor, input: unknown) => {
+    const body = obj(input);
+    const current = getDraft(actor);
+    const expectedId = optional(body.expectedId, '草稿版本', 120);
+    if (current?.id !== expectedId) fail(409, '草稿已在其他页面更新，请重新打开草稿后再保存');
+    const request = obj(body.request);
+    const { recipient, items, ...fields } = request;
+    if (!Array.isArray(items) || items.length > 40) fail(400, '草稿最多可保存 40 项样品');
+    const validTextFields = (values: Record<string, unknown>) => Object.values(values).every(value => value == null || typeof value === 'string');
+    if (!validTextFields(fields) || !validTextFields(obj(recipient)) || items.some(item => {
+      const { quantity, ...values } = obj(item);
+      return (quantity != null && typeof quantity !== 'number') || !validTextFields(values);
+    })) fail(400, '草稿字段格式无效');
+    const draft: SampleDraft = {
+      id: randomUUID(), request: request as unknown as SampleRequest,
+      sourceNumber: optional(body.sourceNumber, '来源单号', 120), text: optional(body.text, '需求原文', 6000),
+    };
+    const stored = JSON.stringify(draft);
+    if (Buffer.byteLength(stored) > 128 * 1024) fail(400, '草稿内容过长');
+    db.prepare('INSERT OR REPLACE INTO sample_request_drafts VALUES (?, ?, ?)').run(actor.id, draft.id, stored);
+    return draft;
+  }).immediate;
 
   function load(user: SampleActor, id: string) {
     const record = read.get(id) as { body: string } | undefined;
@@ -104,19 +134,22 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       fail(409, '样品接单人或主审核人暂不可用，请联系管理员');
     }
     const body = obj(input);
-    const salesId = optional(body.salesId, '跟单负责人', 120) ?? (sampleSales(actor) ? actor.id : '');
-    if (!sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
+    const draftId = optional(body.draftId, '草稿版本', 120);
+    if (draftId && getDraft(actor)?.id !== draftId) fail(409, '草稿已更新或已提交，请重新打开草稿');
     const sourceId = optional(body.sourceId, '来源样品单', 120);
-    if (sourceId) {
-      const source = load(actor, sourceId);
-      if (source.status !== 'shipped' && source.status !== 'completed') fail(400, '请关联已出货的样品单');
-    }
+    const source = sourceId ? load(actor, sourceId) : undefined;
+    if (source && source.status !== 'shipped' && source.status !== 'completed') fail(400, '请关联已出货的样品单');
+    const originalOwner = source && sampleSales(lookup(source.salesId)) ? source.salesId : undefined;
+    const salesId = optional(body.salesId, '跟单负责人', 120) ?? originalOwner ?? (sampleSales(actor) ? actor.id : '');
+    if (!sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
     const sample: Sample = {
       id: randomUUID(), number: '', version: 1, round: 1, status: 'pending_intake',
       createdAt: now().toISOString(), creatorId: actor.id, intakeId: config.intakeId, salesId, sourceId,
-      customer: optional(body.customer, '客户名称') ?? fail(400, '请填写客户名称'), project: optional(body.project, '项目单号', 120),
-      reason: optional(body.reason, '送样原因', 500) ?? '客户送样', ...sampleSchedule(body, formatShanghaiDate(now())),
-      recipient: sampleRecipient(body.recipient, true), items: resolveSampleItems(sampleItems(body.items, false), productLookup),
+      customer: optional(body.customer ?? source?.customer, '客户名称') ?? fail(400, '请填写客户名称'),
+      project: optional(body.project ?? source?.project, '客户项目号', 120),
+      reason: optional(body.reason ?? source?.reason, '送样原因', 500) ?? '客户送样', ...sampleSchedule(body, formatShanghaiDate(now())),
+      recipient: sampleRecipient(source ? { ...source.recipient, ...obj(body.recipient ?? {}) } : body.recipient, true),
+      items: resolveSampleItems(sampleItems(body.items ?? source?.items, false), productLookup),
       history: [], attachments: [], business: {},
     };
     const seq = db.prepare("INSERT INTO samples (id, body) VALUES (?, '{}')").run(sample.id).lastInsertRowid;
@@ -125,6 +158,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       version: 1, round: 1, at: sample.createdAt });
     write.run(JSON.stringify(sample), sample.id);
     tasks.sync(sample, sample.createdAt);
+    if (draftId) db.prepare('DELETE FROM sample_request_drafts WHERE owner=? AND id=?').run(actor.id, draftId);
     return detail(actor, sample.id);
   }).immediate;
 
@@ -242,7 +276,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
   }
 
   return {
-    create, act, detail, list, options, configuration, configure, tasks,
+    create, act, detail, list, options, configuration, configure, tasks, getDraft, saveDraft,
     pending: (actor: SampleActor) => tasks.pending(actor, now()),
     attachment(actor: SampleActor, id: string, fileId: string) {
       const sample = load(actor, id);

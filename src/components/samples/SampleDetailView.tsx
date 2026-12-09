@@ -92,7 +92,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onNewRel
       {detail.actions.filter(action => action !== 'start' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
         .map(action => <Button key={action} onClick={() => onAction(action)}
           type={['assign', 'finishProduction', 'ship'].includes(action) ? 'primary' : 'default'}>{SAMPLE_ACTION[action]}</Button>)}
-      {afterShipping && <Button onClick={onNewRelated}>新建关联需求</Button>}
+      {afterShipping && <Button onClick={onNewRelated}>按此单复寄</Button>}
     </Space>
     {(SAMPLE_STAGES[detail.status] === 'confirming' || produced || inspected || reviewed) && <Card size="small" title="制作、检验与审核">
       <div className={styles.stack}>

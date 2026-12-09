@@ -65,6 +65,31 @@ const definition = { model: 'RD-T015', actualModel: 'RD-T015-1', quantity: 2, re
 const products = (id: string) => id === 'P15' || id === 'P18' ? { id, name: '产品 ' + id, model: id, number: id } : undefined;
 const expectStatus = (fn: () => unknown, status: number) => assert.throws(fn, { status });
 
+test('incomplete sample drafts are private and only a successful submission clears the matching draft', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    const draft = store.saveDraft(sales, { request: { recipient: {}, items: [{ model: '' }] }, text: '700克' });
+    assert.deepEqual(store.getDraft(sales), { id: draft.id, request: draft.request, text: '700克' });
+    assert.equal(store.getDraft(admin), null);
+    assert.equal(store.getDraft(otherSales), null);
+    assert.equal(store.list(sales, { view: 'sales', page: 1 }).total, 0);
+    assert.equal(store.pending(intake).total, 0);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    expectStatus(() => store.create(sales, { draftId: draft.id }), 400);
+    assert.equal(store.getDraft(sales)?.id, draft.id);
+    const request = { customer: '测试客户', recipient: { name: '测试收件人', phone: '13800138000' }, items: [{ model: 'RD-T015' }] };
+    const newer = store.saveDraft(sales, { expectedId: draft.id, request });
+    expectStatus(() => store.saveDraft(sales, { expectedId: draft.id, request }), 409);
+    expectStatus(() => store.create(otherSales, { ...request, draftId: newer.id }), 409);
+    expectStatus(() => store.create(sales, { ...request, draftId: draft.id }), 409);
+    assert.equal(store.getDraft(sales)?.id, newer.id);
+    store.create(sales, { ...request, draftId: newer.id });
+    assert.equal(store.getDraft(sales), null);
+    expectStatus(() => store.create(sales, { ...request, draftId: newer.id }), 409);
+  } finally { db.close(); }
+});
+
 test('versioned whole-order signatures gate shipping and protect business fields', () => {
   const db = new Database(':memory:');
   const store = createSampleStore(db, lookup, () => new Date('2026-12-07T04:00:00Z'), products);
@@ -72,7 +97,7 @@ test('versioned whole-order signatures gate shipping and protect business fields
     store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [backup.id] });
     const created = store.create(sales, {
       customer: '测试客户',
-      recipient: { name: '收件人', phone: '13800138000', address: '测试地址' },
+      recipient: { name: '收件人', phone: '13800138000', address: '测试地址', email: 'sample@example.test' },
       items: [{ model: 'RD-T015' }, { model: 'RD-T018' }],
     });
     const id = created.id;
@@ -135,6 +160,21 @@ test('versioned whole-order signatures gate shipping and protect business fields
     assert.equal(store.detail(otherSales, id).business?.feedback, 'PRIVATE-FEEDBACK');
     assert.equal(store.list(intake, { view: 'engineering', model: 'rd-t018', status: 'shipped', page: 1 }).total, 1);
     assert.equal(act(sales, 'complete').status, 'completed');
+    expectStatus(() => store.create(stranger, { sourceId: id }), 404);
+    const resend = store.create(intake, { sourceId: id, items: [{ ...definition, requestedTorque: '750 gf·cm' }, item2] });
+    assert.equal(resend.sourceId, id);
+    assert.equal(resend.salesId, sales.id);
+    assert.equal(resend.customer, '测试客户');
+    assert.equal(resend.recipient.address, '测试地址');
+    assert.equal(resend.recipient.email, undefined);
+    assert.equal(store.detail(admin, resend.id).recipient.email, 'sample@example.test');
+    assert.equal(resend.status, 'pending_intake');
+    assert.equal(resend.items[0].requestedTorque, '750 gf·cm');
+    assert.equal(resend.items[0].actualModel, undefined);
+    assert.equal(resend.history.length, 1);
+    assert.deepEqual(resend.attachments, []);
+    assert.equal(store.detail(admin, resend.id).business?.trackingNo, undefined);
+    assert.equal(store.detail(admin, id).items[0].requestedTorque, '700 gf·cm');
   } finally {
     db.close();
   }

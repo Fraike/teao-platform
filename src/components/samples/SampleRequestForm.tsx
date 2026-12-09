@@ -4,7 +4,7 @@ import { FileImageOutlined, ScanOutlined } from '@ant-design/icons';
 import { nextSampleDate, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_EMAIL_PATTERN, SAMPLE_REASON_OPTIONS, validSamplePhone } from '../../../server/shared/sample-access.ts';
 import { parseSampleText } from '../../lib/sampleText';
 import { sampleError } from '../../lib/samples';
-import type { SamplePerson, SampleRequest, SampleStatus } from '../../types/samples';
+import type { SampleDraftInput, SamplePerson, SampleRequest, SampleStatus } from '../../types/samples';
 import { SampleFlow } from './SampleFlow';
 import { SampleDatePicker } from './SampleDatePicker';
 import { SampleItemFields } from './SampleItemFields';
@@ -12,7 +12,8 @@ import styles from './Samples.module.css';
 
 interface Props {
   initial: SampleRequest; people: SamplePerson[]; busy: boolean; error: string;
-  allowSalesOwner?: boolean; isEditing?: boolean; status?: SampleStatus;
+  allowSalesOwner?: boolean; isEditing?: boolean; status?: SampleStatus; sourceNumber?: string;
+  draftId?: string; draftText?: string; onSaveDraft?: (value: SampleDraftInput) => void;
   onCancel: () => void; onSave: (value: SampleRequest) => void;
 }
 
@@ -24,12 +25,16 @@ function initialReason(value?: string) {
   return { reason: '其他', reasonNote: value.replace(/^其他[：:]\s*/, '') };
 }
 
-export function SampleRequestForm({ initial, people, busy, error, allowSalesOwner = true, isEditing, status, onCancel, onSave }: Props) {
+export function SampleRequestForm({ initial, people, busy, error, allowSalesOwner = true, isEditing, status, sourceNumber,
+  draftId, draftText, onCancel, onSave, onSaveDraft }: Props) {
   const [form] = Form.useForm<RequestValues>();
   const reason = Form.useWatch('reason', form);
+  const resending = !isEditing && Boolean(initial.sourceId);
+  const [showCustomer, setShowCustomer] = useState(() => !initial.customer || !initial.recipient.name ||
+    !validSamplePhone(initial.recipient.phone ?? ''));
   const sampleOn = initial.sampleOn ?? (!isEditing ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()) : undefined);
   const defaultOwner = people.find(person => person.name === SAMPLE_DEFAULT_SALES_NAME)?.id;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(draftText ?? '');
   const [recognition, setRecognition] = useState<{
     count: number; ambiguous?: string; ownerNotice?: string; quantityNeedsReview?: boolean; fromImage: boolean;
   }>();
@@ -45,6 +50,7 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
     const ownerNotice = parsed.leadNames.length > 1 ? '检测到两位跟单负责人，请选择一位。' :
       parsed.leadNames.length === 1 && found.length !== 1 ? '识别到的跟单负责人暂不可选，请核对账号权限或手选。' : undefined;
     form.setFieldsValue({
+      ...(parsed.customer ? { customer: parsed.customer } : {}),
       ...(parsed.sampleOn ? { sampleOn: parsed.sampleOn } : {}),
       ...(parsed.dueOn ? { dueOn: parsed.dueOn } : {}),
       ...(parsed.items.length ? { items: parsed.items } : {}),
@@ -82,25 +88,54 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
     }
   }
 
-  function submit(values: RequestValues) {
+  function requestValues(values: RequestValues) {
     const { reasonNote, ...value } = values;
-    onSave({ ...value, reason: value.reason === '其他' && reasonNote?.trim() ? '其他：' + reasonNote.trim() : value.reason,
-      sourceId: initial.sourceId, unassignedTorque: undefined });
+    const items = resending ? value.items.map(item => item.torqueSource && !initial.items.some(original =>
+      item.torqueSource === original.torqueSource && item.requestedTorque === original.requestedTorque)
+      ? { ...item, torqueSource: undefined } : item) : value.items;
+    return { ...value, reason: value.reason === '其他' && reasonNote?.trim() ? '其他：' + reasonNote.trim() : value.reason,
+      items, recipient: value.recipient ?? {}, sourceId: initial.sourceId, unassignedTorque: undefined };
   }
+
+  const customerFields = <>
+    <div className={styles.customerGrid}>
+      <Form.Item name="customer" label="客户名称"
+        rules={[{ required: true, whitespace: true }]}><Input maxLength={240} /></Form.Item>
+      <Form.Item name="project" label="客户项目号"
+        tooltip="有车型项目代号时填写，例如 KX11。"><Input maxLength={120} placeholder="如 KX11（选填）" /></Form.Item>
+      <Form.Item name="sampleOn" label="送样日期"><SampleDatePicker /></Form.Item>
+      <Form.Item name="dueOn" label="预计出货日"><SampleDatePicker /></Form.Item>
+    </div>
+    <div className={styles.recipientGrid}>
+      <Form.Item name={['recipient', 'name']} label="收件人" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} /></Form.Item>
+      <Form.Item name={['recipient', 'phone']} label="电话" rules={[{ required: true, whitespace: true },
+        { validator: (_, value: string) => !value?.trim() || validSamplePhone(value.trim()) ? Promise.resolve() : Promise.reject(new Error('电话格式无效')) }]}>
+        <Input type="tel" maxLength={60} />
+      </Form.Item>
+      <Form.Item name={['recipient', 'address']} label="收件地址" className={styles.address}><Input maxLength={500} /></Form.Item>
+      <Form.Item name={['recipient', 'email']} label="邮箱"
+        rules={[{ pattern: SAMPLE_EMAIL_PATTERN, message: '邮箱格式无效' }]}><Input maxLength={160} /></Form.Item>
+    </div>
+  </>;
 
   return <ConfigProvider theme={requestTheme}><div className={styles.formLayout}>
     <Form<RequestValues> form={form} layout="vertical" initialValues={{ ...initial,
       ...initialReason(initial.reason ?? (!isEditing ? '客户送样' : undefined)), sampleOn,
       dueOn: initial.dueOn ?? (sampleOn ? nextSampleDate(sampleOn) : undefined),
-      salesId: isEditing ? initial.salesId : defaultOwner ?? initial.salesId }}
+      salesId: isEditing || draftId ? initial.salesId : resending ? initial.salesId ?? defaultOwner : defaultOwner ?? initial.salesId }}
       onValuesChange={(changed: Partial<RequestValues>) => {
         if (changed.sampleOn) form.setFieldValue('dueOn', nextSampleDate(changed.sampleOn));
       }}
-      onFinish={submit} disabled={busy} className={styles.requestForm}>
+      onFinish={values => onSave(requestValues(values))} onFinishFailed={({ errorFields }) => {
+        if (resending && errorFields.some(({ name }) => name[0] === 'recipient' || name[0] === 'customer')) setShowCustomer(true);
+      }} disabled={busy} className={styles.requestForm}>
       {error && <Alert className={styles.submitError} type="error" showIcon title={error} />}
+      {resending && <Alert className={styles.submitError} type="info" showIcon
+        title={sourceNumber ? '复寄原单 · ' + sourceNumber : '按原单复寄'}
+        description="已带入原单信息。修改本次有变化的字段后即可提交。" />}
       <section className={styles.formSection} aria-label="商品">
       <Typography.Title level={5}>商品</Typography.Title>
-      {!isEditing && <div className={styles.paste}>
+      {!isEditing && !resending && <div className={styles.paste}>
         <Form.Item label="粘贴需求文字或截图" htmlFor="sample-paste" className={styles.pasteInput}>
           <Input.TextArea id="sample-paste" value={text} autoSize={{ minRows: 1, maxRows: 3 }} maxLength={6000}
             placeholder="例如：RD-T013B，650g，10个"
@@ -160,35 +195,24 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
             ]} />
         </Form.Item>
         <Form.Item name="reason" label="送样原因">
-          <Select allowClear placeholder="选择送样原因" options={SAMPLE_REASON_OPTIONS.map(value => ({ value, label: value }))} />
+          <Select allowClear={!resending} placeholder="选择送样原因" options={SAMPLE_REASON_OPTIONS.map(value => ({ value, label: value }))} />
         </Form.Item>
         {reason === '其他' && <Form.Item name="reasonNote" label="原因说明" className={styles.wide}><Input maxLength={497} /></Form.Item>}
       </div>
       </section>
-      <section className={styles.formSection} aria-label="客户信息">
+      {resending ? <details className={styles.formSection} open={showCustomer} onToggle={event => setShowCustomer(event.currentTarget.open)}>
+        <summary className={styles.resendSummary}>客户与收件信息{initial.customer ? ' · ' + initial.customer : ''}</summary>
+        <section aria-label="客户信息">{customerFields}</section>
+      </details> : <section className={styles.formSection} aria-label="客户信息">
         <Typography.Title level={5}>客户信息</Typography.Title>
-        <div className={styles.customerGrid}>
-          <Form.Item name="customer" label="客户名称"
-            rules={[{ required: true, whitespace: true }]}><Input maxLength={240} /></Form.Item>
-          <Form.Item name="project" label="客户项目号"
-            tooltip="有车型项目代号时填写，例如 KX11。"><Input maxLength={120} placeholder="如 KX11（选填）" /></Form.Item>
-          <Form.Item name="sampleOn" label="送样日期"><SampleDatePicker /></Form.Item>
-          <Form.Item name="dueOn" label="预计出货日"><SampleDatePicker /></Form.Item>
-        </div>
-        <div className={styles.recipientGrid}>
-          <Form.Item name={['recipient', 'name']} label="收件人" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} /></Form.Item>
-          <Form.Item name={['recipient', 'phone']} label="电话" rules={[{ required: true, whitespace: true },
-            { validator: (_, value: string) => !value?.trim() || validSamplePhone(value.trim()) ? Promise.resolve() : Promise.reject(new Error('电话格式无效')) }]}>
-            <Input type="tel" maxLength={60} />
-          </Form.Item>
-          <Form.Item name={['recipient', 'address']} label="收件地址" className={styles.address}><Input maxLength={500} /></Form.Item>
-          <Form.Item name={['recipient', 'email']} label="邮箱"
-            rules={[{ pattern: SAMPLE_EMAIL_PATTERN, message: '邮箱格式无效' }]}><Input maxLength={160} /></Form.Item>
-        </div>
-      </section>
+        {customerFields}
+      </section>}
       <div className={styles.requestActions}>
         <Button onClick={onCancel}>取消</Button>
-        <Button htmlType="submit" type="primary" loading={busy}>{isEditing ? '保存需求' : '提交需求'}</Button>
+        {onSaveDraft && <Button disabled={ocr?.progress !== undefined} onClick={() => onSaveDraft({
+          request: requestValues(form.getFieldsValue()), sourceNumber, text,
+        })}>暂存草稿</Button>}
+        <Button htmlType="submit" type="primary" loading={busy}>{isEditing ? '保存需求' : resending ? '提交复寄需求' : '提交需求'}</Button>
       </div>
     </Form>
     <SampleFlow status={status} />

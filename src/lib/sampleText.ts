@@ -7,6 +7,9 @@ const addressPattern = /(?:收件地址|寄送地址|地址\s*[:：]|寄往|寄�
 const phonePattern = /(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)/;
 const labeledPhone = /(?:电话|手机|联系方式)\s*[:：]?\s*(\+?\d[\d ()-]{5,24}\d)/;
 const addressLinePattern = /^[\p{Script=Han}]{2,18}(?:省|市|自治区|县|区).{2,160}(?:路|街|巷|道|村|号|园|栋|楼|镇|室)/u;
+const numberedAddressPrefix = /^(.+?(?:[路街巷道]\s*\d{1,8}(?:号院?)?|\d+(?:号院?|栋|楼|室))(?:\s*\d+(?:栋|楼|室))*)\s*/u;
+const companyAndNamePattern = /^([\p{Script=Han}A-Z][\p{Script=Han}A-Z0-9()（）&· .-]{1,118}公司)\s*([\p{Script=Han}·]{2,8})$/iu;
+const compactModelTorque = /(?<![A-Z0-9-])((?:RD-)?(?:TR|T|V|R)\d+[A-Z]{1,4})(?=\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|gf\s*[.·]\s*cm|kg|g|克)(?:\s|[，,:：×*])*(?:数量\s*[:：]?\s*)?\d+\s*(?:个|件|只|套|pcs))/gi;
 const quantityPattern = /(?:数量\s*[:：]?\s*(\d+)\s*(?:个|件|只|套|pcs)?|(\d+)\s*(?:个|件|只|套|pcs)(?![A-Z]))/i;
 const pairPattern = /(?<![\d.])(?:(?:需求)?扭矩\s*[:：]?\s*)?(\d+(?:\.\d+)?)\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克(?:力[·.]?厘米)?|g(?![a-z]))\s*(?:[，,:：×x*]\s*)?(?:数量\s*[:：]?\s*)?(\d+)\s*(?:个|件|只|套|pcs)/gi;
 const eachPattern = /(?<![\d.])(\d+(?:\.\d+)?(?:(?:\s*[,，、/和]\s*|\s+)\d+(?:\.\d+)?)+)\s*各\s*(\d+)\s*(?:个|件|只|套|pcs)/gi;
@@ -54,19 +57,34 @@ function sampleBatches(text: string, model: RegExpMatchArray) {
     quantityNeedsReview: Boolean(pending || perVariantQuantity.test(rest)) } : undefined;
 }
 
-export function parseSampleText(raw: string): Pick<SampleRequest, 'recipient' | 'items' | 'sampleOn' | 'dueOn' | 'unassignedTorque'> &
+function splitCompanyContact(contact?: string) {
+  if (!contact) return;
+  const content = contact.replace(/^(?:收件地址|寄送地址|收货地址|地址\s*[:：]|寄往|寄到)\s*[:：]?\s*/, '');
+  const prefix = content.match(numberedAddressPrefix);
+  const address = prefix?.[1].trim();
+  if (!address && addressLinePattern.test(content)) return;
+  const match = (prefix ? content.slice(prefix[0].length) : content).match(companyAndNamePattern);
+  return match && { address, customer: match[1].trim(), name: match[2] };
+}
+
+export function parseSampleText(raw: string): Pick<SampleRequest, 'customer' | 'recipient' | 'items' | 'sampleOn' | 'dueOn' | 'unassignedTorque'> &
   { leadNames: LeadName[]; quantityNeedsReview?: boolean } {
   const text = raw.trim().replace(/(?<=\p{Script=Han})[ \t]+(?=\p{Script=Han})/gu, '');
   const phone = text.match(labeledPhone)?.[1] ?? text.match(phonePattern)?.[0];
   const lines = text.split(/[，,；;\n]/).map(line => line.trim());
   const contactLine = phone && lines.find(line => line.endsWith(phone));
   const contactName = contactLine && contactLine.slice(0, -phone.length).trim();
+  const companyContact = splitCompanyContact(contactName || undefined);
+  const customer = text.match(/(?:客户名称|客户公司|公司名称|收件公司|客户|公司)[ \t]*[:：][ \t]*([^，,；;\n]+)/)?.[1]?.trim()
+    ?? companyContact?.customer;
   const name = text.match(/(?:收件人|联系人)\s*[:：]?\s*([\p{L}·]{2,24})(?=\s|\d|[，,；;]|$)/u)?.[1] ??
-    (contactName && /^[\p{Script=Han}·]{2,8}$/u.test(contactName) ? contactName : undefined);
-  const address = text.match(addressPattern)?.[1]?.trim() ?? lines.find(line => addressLinePattern.test(line));
+    companyContact?.name ?? (contactName && /^[\p{Script=Han}·]{2,8}$/u.test(contactName) ? contactName : undefined);
+  const address = companyContact?.address ?? text.match(addressPattern)?.[1]?.trim() ?? lines.find(line => addressLinePattern.test(line));
   const email = text.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i)?.[0];
   const recipient = { ...(name && { name }), ...(phone && { phone }), ...(address && { address }), ...(email && { email }) };
-  const modelText = [address, email, phone].reduce<string>((value, part) => part ? value.replace(part, ' '.repeat(part.length)) : value, text);
+  const modelText = [companyContact && contactLine, address, customer, email, phone]
+    .reduce<string>((value, part) => part ? value.replace(part, ' '.repeat(part.length)) : value, text)
+    .replace(compactModelTorque, '$1 ');
   const leadText = modelText.replace(/(?:收件人|联系人)\s*[:：]?\s*[\p{L}·]{2,24}/gu, '');
   const leadNames = leadCandidates.filter(person => leadText.includes(person) && (person !== name ||
     new RegExp('(?:跟单负责人|跟单人|跟单|业务员)\\s*[:：]?\\s*' + person + '|' + person + '\\s*跟单').test(leadText)));
@@ -74,7 +92,7 @@ export function parseSampleText(raw: string): Pick<SampleRequest, 'recipient' | 
   const sampleOn = makeDate(text, '送样日期|寄样日期');
   const dueOn = makeDate(text, '预计出货日(?:期)?|出货日期|预计寄出|要求寄出') ?? (sampleOn ? nextSampleDate(sampleOn) : undefined);
   const batches = models.length === 1 ? sampleBatches(modelText, models[0]) : undefined;
-  if (batches) return { recipient, leadNames, sampleOn, dueOn, ...batches };
+  if (batches) return { customer, recipient, leadNames, sampleOn, dueOn, ...batches };
   const items: SampleItem[] = models.map(match => ({ model: match[0].toUpperCase() }));
   const unassigned: string[] = [];
   let quantityNeedsReview = false;
@@ -83,6 +101,8 @@ export function parseSampleText(raw: string): Pick<SampleRequest, 'recipient' | 
     const tokens = models.map((model, offset) => ({ model, offset }))
       .filter(({ model }) => model.index >= start && model.index < start + clause[0].length);
     for (const torque of clause[0].matchAll(torquePattern)) {
+      const torqueStart = start + torque.index;
+      if (tokens.some(({ model }) => torqueStart >= model.index && torqueStart < model.index + model[0].length)) continue;
       const separated = tokens.length > 1 && tokens.every(({ model }, token) =>
         [...modelText.slice(model.index + model[0].length, tokens[token + 1]?.model.index ?? start + clause[0].length)
           .matchAll(torquePattern)].length === 1);
@@ -113,6 +133,6 @@ export function parseSampleText(raw: string): Pick<SampleRequest, 'recipient' | 
       }
     }
   }
-  return { recipient, items, leadNames, sampleOn, dueOn, quantityNeedsReview,
+  return { customer, recipient, items, leadNames, sampleOn, dueOn, quantityNeedsReview,
     unassignedTorque: [...new Set(unassigned)].join('；') || undefined };
 }

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { Button, Tooltip } from "antd";
-import { CommentOutlined } from "@ant-design/icons";
+import { QuestionCircleOutlined } from "@ant-design/icons";
 import { useLocation } from "react-router-dom";
 import { useAuthStore } from "../../lib/authStore";
 import { getNavigationItem } from "../../lib/navigation";
@@ -15,9 +15,9 @@ export function FeedbackEntry({ collapsed }: { collapsed: boolean }) {
   const location = useLocation();
   if (!user) return null;
   return <div className={styles.entry}>
-    <Tooltip title={collapsed ? "问题与建议" : undefined} placement="right">
-      <Button className={`${styles.entryButton} ${collapsed ? styles.collapsed : ""}`} type="text" icon={<CommentOutlined />} aria-label="问题与建议" onClick={() => { setMounted(true); setOpen(true); }}>
-        {!collapsed && "问题与建议"}
+    <Tooltip title={collapsed ? "帮助和支持" : undefined} placement="right">
+      <Button className={`${styles.entryButton} ${collapsed ? styles.collapsed : ""}`} type="text" icon={<QuestionCircleOutlined />} aria-label="帮助和支持" onClick={() => { setMounted(true); setOpen(true); }}>
+        {!collapsed && "帮助和支持"}
       </Button>
     </Tooltip>
     {mounted && <Suspense fallback={null}><FeedbackDrawer key={user.id} open={open} onClose={() => setOpen(false)}

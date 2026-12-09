@@ -39,6 +39,8 @@
 .datePicker :global(input) { font-variant-numeric: tabular-nums; }
 .formSection { border: 1px solid var(--ant-color-border-secondary, #e7ebf0); border-radius: 8px; padding: 8px 12px; margin-block-end: 8px; }
 .formSection > :global(.ant-typography) { margin: 0 0 4px; }
+.resendSummary { cursor: pointer; font-weight: 500; }
+details[open] > .resendSummary { margin-bottom: 8px; }
 .paste { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: end;
   margin-block: 6px 8px; padding: 8px 10px; border: 1px solid var(--ant-color-primary-border, #d7e7fa);
   border-radius: 8px; background: var(--ant-color-primary-bg, #f2f7fe); }

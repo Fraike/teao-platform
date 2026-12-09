@@ -100,6 +100,8 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     return { rows: [...live.rows, ...history.rows], total: live.total + history.total };
   }));
   app.get(base + '/options', respond(() => samples.options(listUsers())));
+  app.get(base + '/draft', respond(req => samples.getDraft(req.user)));
+  app.put(base + '/draft', respond(req => samples.saveDraft(req.user, req.body)));
   app.get(base + '/products', respond(req => {
     const search = req.query.q;
     if (typeof search !== 'string' || search.length > 120) fail(400, '商品搜索条件无效');
@@ -122,7 +124,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
   }));
   app.post(base, respond(req => {
     const body = obj(req.body);
-    const owners = body.salesId ? [] : samples.options(listUsers()).sales.filter(person => person.name === SAMPLE_DEFAULT_SALES_NAME);
+    const owners = body.salesId || body.sourceId ? [] : samples.options(listUsers()).sales.filter(person => person.name === SAMPLE_DEFAULT_SALES_NAME);
     const result = samples.create(req.user, { ...body, salesId: body.salesId || (owners.length === 1 ? owners[0].id : undefined) });
     worker.wake();
     return result;

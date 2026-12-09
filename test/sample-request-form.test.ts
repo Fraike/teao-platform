@@ -10,7 +10,7 @@ import { SampleDetailView } from '../src/components/samples/SampleDetailView.tsx
 import { samplesApi } from '../src/lib/samples.ts';
 import { nextSampleDate } from '../server/shared/sample-access.ts';
 import { PRODUCT_CATEGORY_IDS } from '../server/shared/product-classification.ts';
-import type { SampleDetail, SampleRequest } from '../src/types/samples.ts';
+import type { SampleDetail, SampleDraftInput, SampleRequest } from '../src/types/samples.ts';
 import type { ProductListResponse } from '../src/types/product.ts';
 
 test('pasting the sample brief fills editable fields and defaults reason and shipment date', async () => {
@@ -24,11 +24,13 @@ test('pasting the sample brief fills editable fields and defaults reason and shi
     })));
     const paste = new window.Event('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(paste, 'clipboardData', { value: {
-      getData: () => '寄到东莞市测试路 1 号，型号 RD-T015，700克扭矩，送样日期 2026-12-30',
+      getData: () => '东莞市测试路1号测试部件有限公司张小雨13800138000，型号 RD-T015，700克扭矩，送样日期 2026-12-30',
     } });
     await act(async () => document.getElementById('sample-paste')!.dispatchEvent(paste));
     const input = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
-    assert.equal(input('recipient_address'), '东莞市测试路 1 号');
+    assert.equal(input('customer'), '测试部件有限公司');
+    assert.equal(input('recipient_name'), '张小雨');
+    assert.equal(input('recipient_address'), '东莞市测试路1号');
     assert.equal(input('items_0_model'), 'RD-T015');
     assert.equal(input('items_0_requestedTorque'), '700');
     assert.equal(input('items_0_torqueSource'), '700克扭矩');
@@ -49,6 +51,62 @@ test('pasting the sample brief fills editable fields and defaults reason and shi
     assert.equal(saved[0].dueOn, nextSampleDate(saved[0].sampleOn!));
     assert.equal(saved[0].reason, '客户送样');
     assert.equal(saved[0].salesId, 'sales');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('a draft can be saved before any required fields are complete and restored for editing', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  let saved: SampleDraftInput | undefined;
+  try {
+    const render = (initial: SampleRequest, draftId?: string, draftText?: string) => createElement(SampleRequestForm, {
+      key: draftId ?? 'new', initial, draftId, draftText, people: [{ id: 'default', name: '罗文雪' }],
+      busy: false, error: '', onCancel: () => {}, onSave: () => assert.fail('Draft must not submit the order'),
+      onSaveDraft: draft => { saved = draft; },
+    });
+    await act(async () => root.render(render({ recipient: { address: '测试地址' }, items: [{ model: '' }] })));
+    const draftButton = [...document.querySelectorAll('button')].find(button => button.textContent === '暂存草稿');
+    await act(async () => draftButton!.click());
+    assert.equal(saved?.request.recipient.address, '测试地址');
+    assert.equal(saved?.request.items[0]?.model, '');
+    assert.equal(saved?.request.customer, undefined);
+    await act(async () => root.render(render(saved!.request, 'draft', '原需求')));
+    assert.equal(document.querySelector<HTMLInputElement>('#recipient_address')?.value, '测试地址');
+    assert.equal(document.querySelector<HTMLTextAreaElement>('#sample-paste')?.value, '原需求');
+  } finally { await act(async () => root.unmount()); }
+});
+
+test('resending keeps the original customer, recipient and owner when only torque changes', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  const saved: SampleRequest[] = [];
+  const recipient = { name: '李工', phone: '13800138000', address: '东莞市测试路' };
+  try {
+    await act(async () => root.render(createElement(SampleRequestForm, {
+      initial: { sourceId: 'old', salesId: 'original', reason: '新项目验证', customer: '测试客户', project: 'KX11', recipient,
+        items: [{ model: 'RD-T015', requestedTorque: '650 gf·cm', torqueSource: '650克', quantity: 10 }] },
+      people: [{ id: 'default', name: '罗文雪' }, { id: 'original', name: '原跟单员' }],
+      busy: false, error: '', onCancel: () => {}, onSave: value => saved.push(value),
+    })));
+    assert.equal(Boolean(document.querySelector('#sample-paste')), false);
+    const customer = document.querySelector('[aria-label="客户信息"]');
+    assert.equal(customer?.closest('details')?.open, false);
+    const torque = document.querySelector<HTMLInputElement>('#items_0_requestedTorque')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(torque, '700');
+      torque.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await act(async () => document.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].sourceId, 'old');
+    assert.equal(saved[0].salesId, 'original');
+    assert.equal(saved[0].customer, '测试客户');
+    assert.equal(saved[0].project, 'KX11');
+    assert.equal(saved[0].reason, '新项目验证');
+    assert.deepEqual(saved[0].recipient, { ...recipient, email: undefined });
+    assert.equal(saved[0].items[0].quantity, 10);
+    assert.equal(saved[0].items[0].requestedTorque, '700 gf·cm');
+    assert.equal(saved[0].items[0].torqueSource, undefined);
   } finally {
     await act(async () => root.unmount());
   }

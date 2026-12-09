@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Drawer, Input, Modal, Select, Space, Spin, Tag, Typography } from 'antd';
 import { ArrowLeftOutlined, FilterOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { TableProps } from 'antd';
@@ -9,23 +9,26 @@ import { SampleDetailView } from '../components/samples/SampleDetailView';
 import { SampleRequestForm } from '../components/samples/SampleRequestForm';
 import { SampleArchives } from '../components/samples/SampleArchives';
 import { SampleHistoryDetailView } from '../components/samples/SampleHistoryDetailView';
+import { SampleTutorial } from '../components/samples/SampleTutorial';
 import { SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleStatusLabel } from '../../server/shared/sample-access.ts';
 import { displaySampleTime, sampleError, samplesApi } from '../lib/samples';
 import { useAuthStore } from '../lib/authStore';
 import { useTabPage } from '../lib/tabPageContext';
 import { isApiError } from '../lib/api';
-import type { SampleAction, SampleDetail, SampleListRow, SampleOptions, SampleRequest, SampleView } from '../types/samples';
+import type { SampleAction, SampleDetail, SampleDraft, SampleDraftInput, SampleListRow, SampleOptions, SampleRequest, SampleView } from '../types/samples';
 import type { SampleHistoryDetail } from '../types/sampleHistory';
 import styles from '../components/samples/Samples.module.css';
 
 interface Filters { customer?: string; model?: string; owner?: string; status?: string; origin?: string; date?: string; from?: string; to?: string }
-const initialRequest = (salesId?: string, source?: SampleDetail): SampleRequest => ({
-  salesId: salesId || source?.salesId, sourceId: source?.id, customer: source?.customer, project: source?.project,
+type RequestDraft = SampleRequest & { sourceNumber?: string; draftId?: string; draftText?: string };
+const initialRequest = (salesId?: string, source?: SampleDetail): RequestDraft => ({
+  salesId, sourceId: source?.id, sourceNumber: source?.number, customer: source?.customer,
+  project: source?.project, reason: source?.reason,
   recipient: source?.recipient ?? {}, items: source?.items.map(({ model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber }) =>
     ({ model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber })) ?? [{ model: '' }],
 });
 
-function columns(view: SampleView, open: (id: string) => void): TableProps<SampleListRow>['columns'] {
+function columns(view: SampleView, open: (id: string) => void): NonNullable<TableProps<SampleListRow>['columns']> {
   return [
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
       <Button type="link" size="small" onClick={() => open(row.id)}>{row.number}</Button> },
@@ -76,7 +79,7 @@ function useSamplePolling(active: boolean, revision: number, refresh: (signal: A
 }
 
 export function SampleManagementPage() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const user = useAuthStore(state => state.user);
   const { active } = useTabPage();
   const [search, setSearch] = useSearchParams();
@@ -90,7 +93,11 @@ export function SampleManagementPage() {
   const [listError, setListError] = useState('');
   const [detail, setDetail] = useState<SampleDetail | SampleHistoryDetail>();
   const [detailError, setDetailError] = useState('');
-  const [request, setRequest] = useState<SampleRequest>();
+  const [request, setRequest] = useState<RequestDraft>();
+  const [draft, setDraft] = useState<{ ownerId: string; value: SampleDraft | null }>();
+  const [loadingDraft, setLoadingDraft] = useState(false);
+  const [loadingSource, setLoadingSource] = useState<string>();
+  const resendLoad = useRef<AbortController>(null);
   const [action, setAction] = useState<SampleAction>();
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
@@ -104,6 +111,7 @@ export function SampleManagementPage() {
   const view: SampleView = salesAccess ? 'sales' : engineeringAccess ? 'engineering' : 'mine';
   const selected = search.get('sampleId');
   const pending = search.get('pending') === '1';
+  const savedDraft = draft?.ownerId === user?.id ? draft?.value : undefined;
   const [debounced, setDebounced] = useState({ customer: '', model: '' });
 
   useEffect(() => {
@@ -116,6 +124,21 @@ export function SampleManagementPage() {
     void samplesApi.options(controller.signal).then(({ data }) => {
       if (!controller.signal.aborted) { setOptions(data); setOptionsError(''); }
     }).catch(error => { if (!controller.signal.aborted) setOptionsError(sampleError(error)); });
+    return () => controller.abort();
+  }, [user?.id]);
+
+  useEffect(() => () => {
+    resendLoad.current?.abort();
+    resendLoad.current = null;
+  }, []);
+
+  useEffect(() => {
+    const ownerId = user?.id;
+    if (!ownerId) return;
+    const controller = new AbortController();
+    void samplesApi.draft(controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setDraft({ ownerId, value: data });
+    }).catch(() => { /* 暂存与继续草稿时会显示具体错误。 */ });
     return () => controller.abort();
   }, [user?.id]);
 
@@ -176,20 +199,77 @@ export function SampleManagementPage() {
     setPage(1);
   };
   const openDraft = (source?: SampleDetail) => {
-    setRequest(initialRequest(businessOwner ? user?.id : undefined, source));
+    const originalOwner = source && (!options || options.sales.some(person => person.id === source.salesId)) ? source.salesId : undefined;
+    setRequest(initialRequest(originalOwner ?? (businessOwner ? user?.id : undefined), source));
     setFormError('');
   };
+  async function resendFrom(id: string) {
+    if (resendLoad.current) return;
+    const controller = new AbortController();
+    resendLoad.current = controller;
+    setLoadingSource(id);
+    try {
+      const { data } = await samplesApi.get(id, controller.signal);
+      if (controller.signal.aborted) return;
+      if ('version' in data && (data.status === 'shipped' || data.status === 'completed')) openDraft(data);
+      else void message.warning('请选择已寄出的样品单');
+    } catch (error) {
+      if (!controller.signal.aborted) void message.error(sampleError(error));
+    } finally {
+      if (resendLoad.current === controller) {
+        resendLoad.current = null;
+        setLoadingSource(undefined);
+      }
+    }
+  }
   async function create(values: SampleRequest) {
     setBusy(true);
     setFormError('');
     try {
-      const { data } = await samplesApi.create(values);
+      const draftId = request?.draftId;
+      const { data } = await samplesApi.create({ ...values, draftId });
+      if (draftId && user?.id) {
+        const ownerId = user.id;
+        setDraft(previous => previous?.ownerId === ownerId && previous.value?.id === draftId
+          ? { ownerId, value: null } : previous);
+      }
       setDetail(data);
       setRequest(undefined);
       setShowArchives(false);
       pick(data.id);
       bump();
       void message.success('样品需求已提交');
+    } catch (error) { setFormError(sampleError(error)); }
+    finally { setBusy(false); }
+  }
+  async function continueDraft() {
+    if (!user?.id) return;
+    const ownerId = user.id;
+    setLoadingDraft(true);
+    try {
+      const { data } = await samplesApi.draft();
+      if (useAuthStore.getState().user?.id !== ownerId) return;
+      setDraft({ ownerId, value: data });
+      if (!data) { void message.info('暂无样品草稿'); return; }
+      setFormError('');
+      setRequest({ ...data.request, items: data.request.items.length ? data.request.items : [{ model: '' }],
+        sourceNumber: data.sourceNumber, draftId: data.id, draftText: data.text });
+    } catch (error) { void message.error(sampleError(error)); }
+    finally { setLoadingDraft(false); }
+  }
+  async function saveDraft(value: SampleDraftInput) {
+    if (!user?.id) return;
+    const ownerId = user.id;
+    if (savedDraft && !request?.draftId && !await modal.confirm({
+      title: '替换已有样品草稿？', content: '每个账号可以暂存一份样品草稿。', okText: '替换草稿', cancelText: '取消',
+    })) return;
+    setBusy(true);
+    setFormError('');
+    try {
+      const { data } = await samplesApi.saveDraft({ ...value, expectedId: request?.draftId ?? savedDraft?.id });
+      setDraft({ ownerId, value: data });
+      setRequest(undefined);
+      void message.success('样品草稿已暂存，可从「继续草稿」打开');
     } catch (error) { setFormError(sampleError(error)); }
     finally { setBusy(false); }
   }
@@ -223,9 +303,13 @@ export function SampleManagementPage() {
       {archive && <Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => setShowArchives(false)}>
         返回样品寄送清单
       </Button>}
-      <Typography.Title level={3} className={styles.pageTitle}>{archive ? '样品原表档案' : '样品寄送清单'}</Typography.Title>
+      <Space size={8} wrap>
+        <Typography.Title level={3} className={styles.pageTitle}>{archive ? '样品原表档案' : '样品寄送清单'}</Typography.Title>
+        <SampleTutorial archiveAccess={archiveAccess} />
+      </Space>
       <Space className={styles.pageActions} size={8} wrap>
         <Button type={archive ? 'default' : 'primary'} icon={<PlusOutlined />} loading={!options && !optionsError} onClick={() => openDraft()}>新建样品单</Button>
+        <Button loading={loadingDraft} onClick={() => void continueDraft()}>继续草稿</Button>
         <Button onClick={togglePending} type={pending && !archive ? 'primary' : 'default'}>我的待办</Button>
         {archiveAccess && !archive && <Button onClick={() => setShowArchives(true)}>原表档案</Button>}
       </Space>
@@ -269,7 +353,12 @@ export function SampleManagementPage() {
       {(listError || optionsError) && <Alert type="error" showIcon title={listError || optionsError} />}
       {(!listError || result) && <div className={styles.listPanel}>
         <ResponsiveTable cacheKey="sample-list" minWidth={800} size="small" rowKey="id"
-          loading={!result && !listError} columns={columns(view, pick)} dataSource={result?.rows ?? []}
+          loading={!result && !listError} dataSource={result?.rows ?? []}
+          columns={[...columns(view, pick), { title: '操作', width: 72,
+            render: (_, row) => !row.historical && (row.status === 'shipped' || row.status === 'completed')
+              ? <Button type="link" size="small" aria-label={'复寄 ' + row.number} loading={loadingSource === row.id}
+                disabled={Boolean(loadingSource) && loadingSource !== row.id} onClick={() => void resendFrom(row.id)}>复寄</Button>
+              : null }]}
           pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />
       </div>}
     </>}
@@ -281,9 +370,11 @@ export function SampleManagementPage() {
         onNewRelated={() => openDraft(current)} onSource={pick} /> :
         opened && 'sources' in opened ? <SampleHistoryDetailView detail={opened} /> : !detailError && <Spin />}
     </Drawer>
-    <Modal open={Boolean(request)} width={1080} centered title={request?.sourceId ? '新建关联样品单' : '新建样品单'} footer={null}
+    <Modal open={Boolean(request)} width={1080} centered title={request?.sourceId ? '复寄样品' : '新建样品单'} footer={null}
       destroyOnHidden onCancel={() => { if (!busy) setRequest(undefined); }} closable={!busy} mask={{ closable: !busy }}>
-      {request && <SampleRequestForm initial={request} busy={busy} error={formError} people={options?.sales ?? []}
+      {request && <SampleRequestForm key={request.draftId ?? request.sourceId ?? 'new'} initial={request} sourceNumber={request.sourceNumber}
+        draftId={request.draftId} draftText={request.draftText} onSaveDraft={value => void saveDraft(value)}
+        busy={busy} error={formError} people={options?.sales ?? []}
         onCancel={() => setRequest(undefined)} onSave={values => void create(values)} />}
     </Modal>
     {current && action && <SampleActionDialog key={current.id + action} detail={current} action={action} options={options}
