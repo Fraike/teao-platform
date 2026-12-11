@@ -8,10 +8,10 @@ import { listUsers, getUserById } from '../services/users.js';
 import { registerSamplePending } from '../services/notifications.js';
 import { createSampleStore } from '../services/samples.ts';
 import { createSampleReminderWorker } from '../services/sample-reminders.ts';
-import { sampleEngineer } from '../services/sample-workflow.ts';
+import { personName, sampleEngineer } from '../services/sample-workflow.ts';
 import type { SampleActor } from '../services/sample-workflow.ts';
 import { fail, obj } from '../services/engineering-change-rules.ts';
-import { SAMPLE_ACCESS, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_INTAKE_NAMES, SAMPLE_PRIMARY_REVIEWER_NAME } from '../shared/sample-access.ts';
+import { SAMPLE_ACCESS, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_PRIMARY_REVIEWER_NAME } from '../shared/sample-access.ts';
 import type { SampleSettings } from '../../src/types/samples.ts';
 import type { SampleProductLookup } from '../services/sample-fields.ts';
 import type { searchSampleProducts } from '../services/sample-products.ts';
@@ -23,19 +23,17 @@ const base = '/api/samples';
 
 function sampleSettings(store: Store): SampleSettings {
   const users: SampleActor[] = listUsers();
-  const findEngineer = (name: string) => {
-    const matches = users.filter(user => user.status === 'active' && user.name?.trim() === name);
-    const [user] = matches;
-    return matches.length === 1 && sampleEngineer(user) ? { id: user.id, name } : null;
-  };
-  const primaryReviewer = findEngineer(SAMPLE_PRIMARY_REVIEWER_NAME);
-  const intakeCandidates = SAMPLE_INTAKE_NAMES.flatMap(name => {
-    const person = findEngineer(name);
-    return person ? [person] : [];
-  });
+  const config = store.configuration();
+  const reviewerCandidates = store.options(users).engineers;
+  const named = users.filter(user => user.status === 'active' && user.name?.trim() === SAMPLE_PRIMARY_REVIEWER_NAME);
+  const primaryReviewer = config
+    ? reviewerCandidates.find(user => user.id === config.reviewerId)
+    : named.length === 1 ? reviewerCandidates.find(user => user.id === named[0].id) : undefined;
+  const intakeCandidates = users.filter(user => user.permissions?.includes(SAMPLE_ACCESS) && sampleEngineer(user))
+    .map(user => ({ id: user.id, name: personName(user) ?? user.id }))
+    .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
   return {
-    config: store.configuration(), primaryReviewer, intakeCandidates,
-    backupCandidates: store.options(users).engineers.filter(person => person.id !== primaryReviewer?.id),
+    config, primaryReviewer: primaryReviewer ?? null, intakeCandidates, reviewerCandidates,
   };
 }
 
@@ -65,7 +63,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     const db = new Database(file);
     db.pragma('journal_mode=WAL');
-    store = createSampleStore(db, getUserById, undefined, products?.sampleProduct);
+    store = createSampleStore(db, getUserById, undefined, products?.sampleProduct, listUsers);
   }
   const samples = store;
   const worker = notify(samples, getUserById);
@@ -113,15 +111,15 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
   app.get(base + '/settings', adminAuth, respond(() => sampleSettings(samples)));
   app.put(base + '/settings', adminAuth, respond(req => {
     const body = obj(req.body);
-    const { intakeCandidates, primaryReviewer } = sampleSettings(samples);
+    const { intakeCandidates, primaryReviewer, reviewerCandidates } = sampleSettings(samples);
     if (!intakeCandidates.some(person => person.id === body.intakeId)) {
-      fail(400, '默认接单人请选择已开通样品工程权限的' + SAMPLE_INTAKE_NAMES.join('或'));
+      fail(400, '默认接单人须为已启用且拥有样品管理和样品工程清单权限的账号');
     }
-    if (!primaryReviewer) fail(409, '请核对' + SAMPLE_PRIMARY_REVIEWER_NAME + '的账号并开通样品工程权限');
-    if (body.reviewerId !== undefined && body.reviewerId !== primaryReviewer.id) {
-      fail(400, '主审核人为' + SAMPLE_PRIMARY_REVIEWER_NAME);
+    const reviewerId = body.reviewerId ?? primaryReviewer?.id;
+    if (!reviewerCandidates.some(person => person.id === reviewerId)) {
+      fail(400, '请选择已启用且拥有样品工程权限的主审核人');
     }
-    return samples.configure(req.user, { ...body, reviewerId: primaryReviewer.id });
+    return samples.configure(req.user, { ...body, reviewerId });
   }));
   app.post(base, respond(req => {
     const body = obj(req.body);

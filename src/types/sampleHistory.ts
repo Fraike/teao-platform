@@ -26,7 +26,7 @@ export interface HistoryPreview {
   pairs: HistoryPair[];
 }
 export type HistorySummary = SampleListRow & { historical: true };
-export interface SampleHistoryDetail extends HistorySummary {
+export interface SampleHistoryDetail extends Omit<HistorySummary, 'itemSummaries'> {
   quantity?: string;
   engineeringDate?: string;
   sources: HistorySource[];

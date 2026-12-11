@@ -1,10 +1,12 @@
+import type { SAMPLE_CLOSURE_RESULTS } from '../../server/shared/sample-access.ts';
+
 export type SampleStatus = 'pending_intake' | 'pending_production' | 'in_production' | 'pending_inspection'
   | 'pending_review' | 'pending_shipment' | 'shipped' | 'completed';
 export type SampleView = 'sales' | 'engineering' | 'mine';
 export type SampleSignature = 'production' | 'inspection' | 'review';
 export type SampleAction = 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
-  | 'inspect' | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'ship' | 'followUp' | 'complete';
-export type SampleAssignment = 'intake' | 'maker' | 'inspector' | 'sales';
+  | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'ship' | 'correctShipment' | 'followUp' | 'complete';
+export type SampleAssignment = 'intake' | 'maker' | 'sales';
 export interface SampleProduct { id: string; name: string; model: string; number: string; catalogModel?: string; category?: string }
 export interface SampleRecipient { name?: string; phone?: string; address?: string; email?: string }
 export interface SampleItem {
@@ -58,17 +60,26 @@ export interface SampleShipmentRegistration {
   salesId?: string;
   trackingNo?: string;
 }
-export interface SampleBusiness {
-  trackingNo?: string;
+export interface SampleFollowUp {
   followedOn?: string;
   nextFollowUpOn?: string;
   result?: string;
   feedback?: string;
   remark?: string;
 }
+export interface SampleFollowUpRecord extends SampleFollowUp {
+  actorName: string;
+  at: string;
+  version: number;
+}
+export interface SampleBusiness extends SampleFollowUp {
+  trackingNo?: string;
+  closureResult?: typeof SAMPLE_CLOSURE_RESULTS[number];
+  closureNote?: string;
+}
 export interface SampleAttachment { id: string; name: string; mime: string; size: number; round: number }
 export interface SampleHistory {
-  action: SampleAction | 'create' | 'engineeringRegister';
+  action: SampleAction | 'create' | 'engineeringRegister' | 'inspect';
   actorId: string;
   actorName: string;
   at: string;
@@ -76,30 +87,40 @@ export interface SampleHistory {
   round: number;
   signature?: SampleSignature;
   note?: string;
+  followUp?: SampleFollowUp;
   fields?: string[];
   changes?: { before: Record<string, unknown>; after: Record<string, unknown> };
 }
 export interface SamplePerson { id: string; name: string }
 export interface SampleConfig { intakeId: string; reviewerId: string; backupIds: string[] }
-export type SampleSettingsInput = Pick<SampleConfig, 'intakeId' | 'backupIds'>;
+export type SampleSettingsInput = SampleConfig;
 export interface SampleSettings {
   config: SampleConfig | null;
   intakeCandidates: SamplePerson[];
   primaryReviewer: SamplePerson | null;
-  backupCandidates: SamplePerson[];
+  reviewerCandidates: SamplePerson[];
 }
 export interface SampleOptions {
   sales: SamplePerson[];
   engineers: SamplePerson[];
 }
+export interface SampleListItemSummary {
+  model?: string;
+  requestedTorque?: string;
+  spec?: string;
+  quantity?: number | string;
+}
 export interface SampleListRow {
   id: string;
+  myTask?: boolean;
+  actions?: SampleAction[];
   engineeringRegistration?: boolean;
   historical?: boolean;
   number: string;
   customer?: string;
   project?: string;
   models: string[];
+  itemSummaries: SampleListItemSummary[];
   status: SampleStatus;
   createdAt: string;
   dueOn?: string;
@@ -107,7 +128,7 @@ export interface SampleListRow {
   owner?: string;
   overdue: boolean;
 }
-export interface SampleDetail extends Omit<SampleListRow, 'models'>, SampleRequest {
+export interface SampleDetail extends Omit<SampleListRow, 'models' | 'itemSummaries'>, SampleRequest {
   version: number;
   round: number;
   creatorId: string;
@@ -116,6 +137,7 @@ export interface SampleDetail extends Omit<SampleListRow, 'models'>, SampleReque
   inspectorId?: string;
   reviewerId?: string;
   business?: SampleBusiness;
+  followUps?: SampleFollowUpRecord[];
   attachments: SampleAttachment[];
   history: SampleHistory[];
   actions: SampleAction[];

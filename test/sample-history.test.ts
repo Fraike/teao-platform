@@ -47,6 +47,7 @@ test('historical import requires confirmation, is idempotent and projects each s
   assert.equal(history.preview(admin, input).alreadyImported, 5);
   const listing = history.list(engineer, { view: 'engineering', limit: 1, offset: 0, model: 'T-013' });
   assert.equal(listing.total, 1);
+  assert.deepEqual(listing.rows[0].itemSummaries, [{ requestedTorque: '650', quantity: '10' }]);
   const id = listing.rows[0].id;
   assert.match(id, /^history-/);
   assert.equal(history.detail(admin, id).sources.length, 2);
@@ -54,6 +55,7 @@ test('historical import requires confirmation, is idempotent and projects each s
   assert.doesNotMatch(JSON.stringify(history.detail(sales, id)), /扭矩/);
   const otherDepartment = history.list(sales, { view: 'sales', limit: 1, offset: 0, model: 'T-018' }).rows[0];
   assert.equal(otherDepartment.customer, '乙');
+  assert.deepEqual(otherDepartment.itemSummaries, []);
   assert.deepEqual(history.detail(sales, otherDepartment.id).sources, []);
   assert.equal(history.list(sales, { view: 'sales', limit: 0, offset: 0, pending: true }).total, 0);
   assert.equal(history.list(admin, { view: 'engineering', limit: 0, offset: 0 }).total, 3);

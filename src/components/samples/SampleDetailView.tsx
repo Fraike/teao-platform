@@ -3,6 +3,7 @@ import { SAMPLE_ACTION, SAMPLE_STATUS, SAMPLE_STAGES, sampleStatusLabel } from '
 import { displaySampleTime, samplesApi } from '../../lib/samples';
 import type { SampleAction, SampleDetail, SampleItem } from '../../types/samples';
 import { ChangeAttachmentList } from '../engineeringChange/ChangeAttachmentList';
+import { SampleReviewConfirm } from './SampleReviewConfirm';
 import styles from './Samples.module.css';
 
 const labels: Record<string, string> = {
@@ -16,6 +17,7 @@ const labels: Record<string, string> = {
   name: '收件人', phone: '电话', address: '地址', email: '邮箱', business: '寄送跟进',
   trackingNo: '顺丰单号', followedOn: '跟进日期', nextFollowUpOn: '下次跟进日', result: '跟进结果',
   feedback: '客户反馈', remark: '业务备注', attachments: '制作附件',
+  closureResult: '结案结果', closureNote: '结案说明',
   makerId: '制作人', inspectorId: '检验人', reviewerId: '审核人', salesId: '跟单负责人',
 };
 const valuesFor = (record: object) => Object.entries(record).filter(([key, value]) => labels[key] && value != null && value !== '');
@@ -42,9 +44,9 @@ function describeChanges(record: Record<string, unknown>, names: Map<string, str
   }).join('\n');
 }
 
-const requestKeys = ['model', 'productName', 'productNumber', 'quantity', 'requestedTorque', 'torqueSource', 'spec'] as const;
+const requestKeys = ['model', 'requestedTorque', 'quantity'] as const;
 const engineeringKeys = ['actualModel', 'partNo', 'actualTorque', 'oilType', 'oilAmount',
-  'material', 'weldDelay', 'weldTime', 'pressure', 'weldHeight', 'inspection', 'inspectionNote'] as const;
+  'material', 'weldDelay', 'weldTime', 'pressure', 'weldHeight'] as const;
 function itemFields(item: SampleItem, keys: readonly (keyof SampleItem)[]) {
   return keys.map(key => {
     const value = item[key];
@@ -55,13 +57,15 @@ function itemFields(item: SampleItem, keys: readonly (keyof SampleItem)[]) {
 }
 
 interface Props {
-  detail: SampleDetail; onAction: (action: SampleAction) => void;
+  detail: SampleDetail; onAction: (action: SampleAction) => void | Promise<void>; busy?: boolean;
+  onApprove: (snapshot: SampleDetail) => Promise<void>;
   onNewRelated: () => void; onSource: (id: string) => void;
   engineeringAccess: boolean;
 }
 
-export function SampleDetailView({ detail, engineeringAccess, onAction, onNewRelated, onSource }: Props) {
+export function SampleDetailView({ detail, engineeringAccess, onAction, onApprove, onNewRelated, onSource, busy }: Props) {
   const names = new Map(detail.people.map(person => [person.id, person.name]));
+  const name = (id?: string) => id ? names.get(id) || id : '—';
   const afterShipping = detail.status === 'shipped' || detail.status === 'completed';
   const operationLabels = { production: '制作签字', inspection: '检验签字', review: '审核签字' };
   const request = fieldItems({ customer: detail.customer, project: detail.project, reason: detail.reason,
@@ -70,45 +74,63 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onNewRel
     ...request,
     ...fieldItems({ unassignedTorque: detail.unassignedTorque }),
     { key: 'created', label: '发起时间', children: displaySampleTime(detail.createdAt) },
-    ...[['creatorId', '发起人'], ['salesId', '跟单负责人'], ['intakeId', '接单人'], ['makerId', '制作人'],
-      ['inspectorId', '检验人'], ['reviewerId', '审核人']].flatMap(([key, label]) => {
-      const id = detail[key as 'creatorId' | 'salesId' | 'intakeId' | 'makerId' | 'inspectorId' | 'reviewerId'];
-      return { key, label, children: id ? names.get(id) || id : '—' };
-    }),
+    { key: 'creatorId', label: '发起人', children: name(detail.creatorId) },
+    { key: 'salesId', label: '跟单负责人', children: name(detail.salesId) },
+    { key: 'makerId', label: '接单／制作人', children: detail.intakeId && detail.makerId && detail.intakeId !== detail.makerId
+      ? name(detail.intakeId) + ' ／ ' + name(detail.makerId) : name(detail.makerId ?? detail.intakeId) },
+    { key: 'reviewerId', label: '审核人', children: name(detail.reviewerId) },
   ];
-  const confirmation = detail.actions.filter(action => ['inspect', 'approve', 'returnReview', 'reassignReview'].includes(action));
+  const confirmation = detail.actions.filter(action => ['approve', 'returnReview', 'reassignReview'].includes(action));
   const produced = detail.history.find(row => row.round === detail.round && row.signature === 'production');
   const inspected = detail.history.find(row => row.round === detail.round && row.signature === 'inspection');
   const reviewed = detail.history.find(row => row.round === detail.round && row.signature === 'review');
+  const canVerifyLegacyTorque = Boolean(detail.unassignedTorque) && detail.actions.includes('editTechnical');
+  const business = detail.business;
+  const followUps = detail.followUps?.slice().sort((left, right) => (right.followedOn || right.at.slice(0, 10))
+    .localeCompare(left.followedOn || left.at.slice(0, 10)) || right.version - left.version) ?? [];
+  const businessSummary = business && fieldItems({
+    trackingNo: business.trackingNo,
+    nextFollowUpOn: detail.status === 'shipped' ? business.nextFollowUpOn : undefined,
+    closureResult: business.closureResult ?? (detail.status === 'completed' && !detail.engineeringRegistration ? '未记录结案结果' : undefined),
+    closureNote: business.closureNote,
+  });
+  const legacyFollowUp = business && !followUps.length ? fieldItems({
+    followedOn: business.followedOn, result: business.result, feedback: business.feedback, remark: business.remark,
+  }) : [];
   return <div className={styles.stack}>
     <Space wrap>
-      <Tag color={afterShipping ? 'green' : 'blue'}>{sampleStatusLabel(detail.status)}</Tag>
-      {detail.engineeringRegistration && <Tag>工程补登</Tag>}
+      <Tag color={afterShipping ? 'green' : 'blue'}>{sampleStatusLabel(detail.status, detail.engineeringRegistration)}</Tag>
+      {detail.engineeringRegistration && <Tag>工程寄样</Tag>}
       {detail.overdue && <Tag color="red">已逾期</Tag>}
       <Typography.Text type="secondary">第 {detail.round} 轮</Typography.Text>
       {detail.owner && <Typography.Text type="secondary">当前处理人 {detail.owner}</Typography.Text>}
       {detail.sourceId && <Button type="link" onClick={() => onSource(detail.sourceId!)}>查看来源样品单</Button>}
     </Space>
     <Space wrap>
-      {detail.actions.filter(action => action !== 'start' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
-        .map(action => <Button key={action} onClick={() => onAction(action)}
-          type={['assign', 'finishProduction', 'ship'].includes(action) ? 'primary' : 'default'}>{SAMPLE_ACTION[action]}</Button>)}
+      {detail.actions.filter(action => action !== 'start' && action !== 'editTechnical' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
+        .map(action => <Button key={action} onClick={() => onAction(action)} disabled={busy}
+          type={['assign', 'finishProduction', 'ship'].includes(action) ? 'primary' : 'default'}>
+          {action === 'assign' ? '接单制作' : SAMPLE_ACTION[action]}</Button>)}
       {afterShipping && <Button onClick={onNewRelated}>按此单复寄</Button>}
     </Space>
-    {(SAMPLE_STAGES[detail.status] === 'confirming' || produced || inspected || reviewed) && <Card size="small" title="制作、检验与审核">
+    {(SAMPLE_STAGES[detail.status] === 'confirming' || produced || inspected || reviewed) && <Card size="small" title="制作与审核">
       <div className={styles.stack}>
         <Space wrap><Typography.Text strong>制作</Typography.Text><Typography.Text>
           {produced ? produced.actorName + ' · ' + displaySampleTime(produced.at) : '等制作签字'}
         </Typography.Text></Space>
-        <Space wrap><Typography.Text strong>检验</Typography.Text><Typography.Text>
-          {inspected ? inspected.actorName + ' · ' + displaySampleTime(inspected.at) : '等检验'}
-        </Typography.Text></Space>
+        {inspected && <Space wrap><Typography.Text strong>历史检验</Typography.Text><Typography.Text>
+          {inspected.actorName + ' · ' + displaySampleTime(inspected.at)}
+        </Typography.Text></Space>}
         <Space wrap><Typography.Text strong>审核</Typography.Text><Typography.Text>
-          {reviewed ? reviewed.actorName + ' · ' + displaySampleTime(reviewed.at) : inspected ? '等审核' : '检验合格后审核'}
+          {reviewed ? reviewed.actorName + ' · ' + displaySampleTime(reviewed.at) : produced ? detail.reviewerId ? '待审核' : '待管理员安排审核人' : '制作签字后审核'}
         </Typography.Text></Space>
-        {confirmation.length > 0 && <Space wrap>{confirmation.map(action => <Button key={action} onClick={() => onAction(action)}
-          type={action === 'inspect' || action === 'approve' ? 'primary' : 'default'} danger={action === 'returnReview'}>
-          {SAMPLE_ACTION[action]}</Button>)}</Space>}
+        {confirmation.length > 0 && <Space wrap>{confirmation.map(action => action === 'approve'
+          ? <SampleReviewConfirm key={detail.id} id={detail.id} detail={detail} busy={Boolean(busy)}
+            onConfirm={onApprove}>
+            <Button type="primary" disabled={busy}>{SAMPLE_ACTION[action]}</Button>
+          </SampleReviewConfirm>
+          : <Button key={action} onClick={() => onAction(action)} danger={action === 'returnReview'} disabled={busy}>
+            {SAMPLE_ACTION[action]}</Button>)}</Space>}
       </div>
     </Card>}
     <Card size="small" title="样品需求">
@@ -117,8 +139,8 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onNewRel
     {detail.items.map((item, index) => <Card key={index} size="small" title={'样品 ' + (index + 1) + ' · ' + item.model}>
       <div className={styles.stack}>
         <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={itemFields(item, requestKeys)} />
-        {engineeringAccess && <Descriptions title="制作与检验参数" size="small"
-          column={{ xs: 1, sm: 2 }} items={itemFields(item, engineeringKeys)} />}
+        {engineeringAccess && <Descriptions title="制作参数" size="small"
+          column={{ xs: 1, sm: 2 }} items={itemFields(item, item.inspection ? [...engineeringKeys, 'inspection', 'inspectionNote'] : engineeringKeys)} />}
       </div>
     </Card>)}
     <Card size="small" title="收件信息">
@@ -134,12 +156,26 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onNewRel
           loadFile={samplesApi.attachment} />
       </div>)}
     </Card>}
-    {detail.business && <Card size="small" title="寄送与业务跟进">
-      {fieldItems(detail.business).length ? <Descriptions size="small" column={{ xs: 1, sm: 2 }}
-        items={fieldItems(detail.business)} /> : <Typography.Text type="secondary">暂无寄送与跟进记录</Typography.Text>}
-      <Space wrap>{detail.actions.filter(action => action === 'followUp' || action === 'complete').map(action =>
-        <Button key={action} onClick={() => onAction(action)}>{SAMPLE_ACTION[action]}</Button>)}</Space>
+    {business && <Card size="small" title="寄送与业务跟进">
+      <div className={styles.stack}>
+        {Boolean(businessSummary?.length) && <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={businessSummary} />}
+        {followUps.length ? <div className={styles.stack}>
+          {followUps.map(({ version, followedOn, actorName, at, result, nextFollowUpOn, feedback, remark }) =>
+            <Card key={version} size="small" title={<Space wrap>
+              <span>{followedOn || '未记录跟进日期'}</span>
+              <Typography.Text type="secondary">{actorName} · {displaySampleTime(at)} 录入</Typography.Text>
+            </Space>}>
+              <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={fieldItems({ result, nextFollowUpOn, feedback, remark })} />
+            </Card>)}
+        </div> : legacyFollowUp.length
+          ? <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={legacyFollowUp} />
+          : <Typography.Text type="secondary">暂无跟进记录</Typography.Text>}
+        <Space wrap>{detail.actions.filter(action => action === 'followUp' || action === 'complete').map(action =>
+          <Button key={action} onClick={() => onAction(action)}>{SAMPLE_ACTION[action]}</Button>)}</Space>
+      </div>
     </Card>}
+    {canVerifyLegacyTorque && <Collapse items={[{ key: 'legacyTorque', label: '核对旧单扭矩',
+      children: <Button onClick={() => onAction('editTechnical')}>核对扭矩</Button> }]} />}
     <Collapse items={[{ key: 'history', label: '签字与操作记录（' + detail.history.length + '）',
       children: <div className={styles.stack}>{detail.history.slice().reverse().map(entry => <div key={entry.version}>
         <Typography.Text strong className={styles.historyTitle}>

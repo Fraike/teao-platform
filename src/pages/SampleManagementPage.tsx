@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeftOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
 import type { MenuProps, TableProps } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 import { SampleActionDialog } from '../components/samples/SampleActionDialog';
 import { SampleDetailView } from '../components/samples/SampleDetailView';
 import { SampleRequestForm } from '../components/samples/SampleRequestForm';
+import { SampleRowActions } from '../components/samples/SampleRowActions';
 import { SampleArchives } from '../components/samples/SampleArchives';
 import { SampleHistoryDetailView } from '../components/samples/SampleHistoryDetailView';
 import { SampleTutorial } from '../components/samples/SampleTutorial';
 import { SampleShipmentRegistrationDialog } from '../components/samples/SampleShipmentRegistrationDialog';
 import { SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleStatusLabel } from '../../server/shared/sample-access.ts';
-import { displaySampleTime, sampleError, samplesApi } from '../lib/samples';
+import { sampleError, samplesApi } from '../lib/samples';
 import { useAuthStore } from '../lib/authStore';
 import { useTabPage } from '../lib/tabPageContext';
 import { isApiError } from '../lib/api';
@@ -33,25 +34,32 @@ function columns(view: SampleView, open: (id: string) => void): NonNullable<Tabl
   return [
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
       <Button type="link" size="small" onClick={() => open(row.id)}>{row.number}</Button> },
-    { title: '客户', dataIndex: 'customer', width: 132, ellipsis: true, render: value => value || '—' },
+    { title: '客户', dataIndex: 'customer', width: 260,
+      render: value => <span className={styles.customerName}>{value || '—'}</span> },
     { title: '型号', dataIndex: 'models', width: 145, render: (models: string[]) =>
       <span className={styles.modelSummary} title={models.join('、')}>{models.join('、')}</span> },
     { title: '状态', key: 'status', width: 124, render: (_, row) => <Space size={3} wrap>
       <Tag color={row.historical ? undefined : row.status === 'shipped' || row.status === 'completed' ? 'green' : 'blue'}>
-        {row.historical ? '历史已结束' : sampleStatusLabel(row.status)}
+        {row.historical ? '历史已结束' : sampleStatusLabel(row.status, row.engineeringRegistration)}
       </Tag>
-      {row.status === 'pending_inspection' && <Typography.Text type="secondary">等检验</Typography.Text>}
-      {row.status === 'pending_review' && <Typography.Text type="secondary">等审核</Typography.Text>}
-      {row.engineeringRegistration && <Tag>工程补登</Tag>}
+      {row.engineeringRegistration && <Tag>工程寄样</Tag>}
       {row.overdue && <Tag color="red">逾期</Tag>}
     </Space> },
     { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 110, ellipsis: true,
       render: value => value || '—' },
-    { title: '寄送日期', width: 130,
-      render: (_, row) => row.shippedOn ? '已寄 ' + row.shippedOn : row.dueOn ? '预计 ' + row.dueOn : '—' },
+    { title: '实际送样日期', dataIndex: 'shippedOn', width: 132, render: value => value || '—' },
     ...(view === 'sales' ? [{ title: '客户项目号', dataIndex: 'project', width: 112, ellipsis: true, responsive: ['xl' as const] }] : []),
-    { title: '记录时间', dataIndex: 'createdAt', width: 154, responsive: ['lg'],
-      render: (value: string, row) => row.historical ? value || '—' : displaySampleTime(value) },
+    { title: <div className={styles.specQuantity}><span>需求扭矩</span><span>数量</span></div>,
+      key: 'specQuantity', width: 230, render: (_, row) => row.itemSummaries?.length
+        ? <ul className={styles.shipmentItems}>{row.itemSummaries.map((item, index) =>
+          <li className={styles.specQuantity} key={index}>
+            <span>
+              {row.itemSummaries.length > 1 && item.model && <Typography.Text type="secondary" className={styles.shipmentModel}>{item.model}</Typography.Text>}
+              {item.requestedTorque || (row.historical ? item.spec : undefined) || '—'}
+            </span>
+            <span>{item.quantity ?? '—'}</span>
+          </li>)}</ul>
+        : '—' },
   ];
 }
 
@@ -101,7 +109,10 @@ export function SampleManagementPage() {
   const [loadingDraft, setLoadingDraft] = useState(false);
   const [loadingSource, setLoadingSource] = useState<string>();
   const resendLoad = useRef<AbortController>(null);
-  const [action, setAction] = useState<SampleAction>();
+  const [actionDialog, setActionDialog] = useState<{ detail: SampleDetail; action: SampleAction }>();
+  const [loadingRowAction, setLoadingRowAction] = useState<string>();
+  const rowActionLoad = useRef<AbortController>(null);
+  const actionSubmitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -133,6 +144,8 @@ export function SampleManagementPage() {
   useEffect(() => () => {
     resendLoad.current?.abort();
     resendLoad.current = null;
+    rowActionLoad.current?.abort();
+    rowActionLoad.current = null;
   }, []);
 
   useEffect(() => {
@@ -145,7 +158,8 @@ export function SampleManagementPage() {
     return () => controller.abort();
   }, [user?.id]);
 
-  const query = new URLSearchParams({ view, page: String(page), ...(pending ? { pending: 'true' } : {}) });
+  const dateFilter = filters.date ?? 'shipped';
+  const query = new URLSearchParams({ view, page: String(page), date: dateFilter, ...(pending ? { pending: 'true' } : {}) });
   for (const [key, value] of Object.entries({ ...filters, ...debounced })) if (value) query.set(key, value);
   const listQuery = query.toString();
   const bump = () => setRefresh(value => value + 1);
@@ -177,14 +191,14 @@ export function SampleManagementPage() {
     }
   }, [selected]);
   useSamplePolling(active && !archive, refresh, listRefresh);
-  useSamplePolling(active && Boolean(selected) && !action, refresh, detailRefresh);
+  useSamplePolling(active && Boolean(selected) && !actionDialog, refresh, detailRefresh);
 
   const pick = (id?: string) => {
     const next = new URLSearchParams(search);
     if (id) next.set('sampleId', id);
     else next.delete('sampleId');
     setDetailError('');
-    setAction(undefined);
+    setActionDialog(undefined);
     setSearch(next);
   };
   const togglePending = () => {
@@ -279,23 +293,62 @@ export function SampleManagementPage() {
 
   const opened = detail?.id === selected ? detail : undefined;
   const current = opened && 'version' in opened ? opened : undefined;
-  async function run(values: Record<string, unknown>) {
-    if (!current || !action) return;
+  async function run(target: SampleDetail, operation: SampleAction, values: Record<string, unknown>, inline = false) {
+    if (busy || actionSubmitting.current) return;
+    actionSubmitting.current = true;
     setBusy(true);
     setFormError('');
     try {
-      const { data } = await samplesApi.act(current.id, current.version, action, values);
-      setDetail(data);
-      setAction(undefined);
+      const { data } = await samplesApi.act(target.id, target.version, operation, values);
+      setDetail(previous => previous?.id === data.id ? data : previous);
+      setActionDialog(undefined);
       bump();
       void message.success('样品单已更新');
     } catch (error) {
-      if (isApiError(error) && error.status === 409) {
-        setAction(undefined);
+      if (isApiError(error) && [401, 403, 404, 409].includes(error.status)) {
+        setActionDialog(undefined);
         bump();
         void message.warning(error.message);
-      } else setFormError(sampleError(error));
-    } finally { setBusy(false); }
+      } else if (inline) void message.error(sampleError(error));
+      else setFormError(sampleError(error));
+    } finally {
+      actionSubmitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  function startAction(target: SampleDetail, action: SampleAction) {
+    if (action === 'assign') return run(target, action, { confirm: true }, true);
+    setFormError('');
+    setActionDialog({ detail: target, action });
+  }
+  const approveSample = (snapshot: SampleDetail) => run(snapshot, 'approve', { confirm: true }, true);
+
+  async function openRowAction(row: SampleListRow, action: SampleAction) {
+    if (busy || actionSubmitting.current || rowActionLoad.current || actionDialog) return;
+    const controller = new AbortController();
+    rowActionLoad.current = controller;
+    setLoadingRowAction(row.id);
+    try {
+      const { data } = await samplesApi.get(row.id, controller.signal);
+      if (controller.signal.aborted || useAuthStore.getState().user?.id !== user?.id) return;
+      if (!('version' in data) || !data.actions.includes(action)) {
+        bump();
+        void message.warning('单据当前为「' + (data.historical ? '历史已结束' : sampleStatusLabel(data.status, data.engineeringRegistration)) + '」，该操作已不可用');
+        return;
+      }
+      await startAction(data, action);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        bump();
+        void message.error(sampleError(error));
+      }
+    } finally {
+      if (rowActionLoad.current === controller) {
+        rowActionLoad.current = null;
+        setLoadingRowAction(undefined);
+      }
+    }
   }
 
   const result = list?.query === listQuery ? list : undefined;
@@ -303,8 +356,6 @@ export function SampleManagementPage() {
     [...new Map([...(options?.engineers ?? []), ...(options?.sales ?? [])].map(person => [person.id, person])).values()];
   const moreActions: MenuProps['items'] = [
     { key: 'draft', label: '继续草稿', disabled: loadingDraft, onClick: () => void continueDraft() },
-    ...(engineeringAccess && !archive
-      ? [{ key: 'register', label: '工程补登寄出', onClick: () => setRegistrationOpen(true) }] : []),
     ...(archiveAccess && !archive
       ? [{ key: 'archive', label: '原表档案', onClick: () => setShowArchives(true) }] : []),
   ];
@@ -312,7 +363,7 @@ export function SampleManagementPage() {
     { type: 'divider' },
     { key: 'refresh', label: '刷新清单', icon: <ReloadOutlined />, onClick: bump },
   );
-  return <section className={styles.page}>
+  return <section className={archive ? styles.page : styles.page + ' ' + styles.shipmentPage}>
     <header className={styles.pageHeader}>
       <div className={styles.pageHeading}>
         {archive && <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => setShowArchives(false)}>
@@ -320,6 +371,9 @@ export function SampleManagementPage() {
         </Button>}
         <Typography.Title level={3} className={styles.pageTitle}>{archive ? '样品原表档案' : '样品寄送清单'}</Typography.Title>
         <Button type="primary" icon={<PlusOutlined />} loading={!options && !optionsError} onClick={() => openDraft()}>新建样品单</Button>
+        {engineeringAccess && !archive && <Button icon={<SendOutlined />} onClick={() => setRegistrationOpen(true)}>
+          工程寄样登记
+        </Button>}
       </div>
       <Space className={styles.pageActions} size={8} wrap>
         <SampleTutorial archiveAccess={archiveAccess} />
@@ -345,7 +399,8 @@ export function SampleManagementPage() {
             <div className={styles.filter}><span className={styles.filterLabel} id="sample-status-label">状态</span>
               <Select aria-labelledby="sample-status-label" allowClear placeholder="全部状态" value={filters.status}
                 onChange={status => changeFilter({ status })}
-                options={[...Object.entries(SAMPLE_STAGE_LABELS).map(([value, label]) => ({ value, label })),
+                options={[...Object.entries(SAMPLE_STAGE_LABELS).map(([value, label]) => ({ value: value === 'sent' ? 'shipped' : value, label })),
+                  { value: 'completed', label: '已结案' },
                   { value: 'historical', label: '历史已结束' }]} /></div>
           </div>
           <Button icon={<FilterOutlined />} aria-expanded={showAdvancedFilters} aria-controls="sample-advanced-filters"
@@ -361,8 +416,8 @@ export function SampleManagementPage() {
               onChange={owner => changeFilter({ owner })} showSearch={{ optionFilterProp: 'label' }}
               options={owners.map(person => ({ value: person.id, label: person.name }))} /></div>
           <div className={styles.filter}><span className={styles.filterLabel} id="sample-date-label">日期类型</span>
-            <Select aria-labelledby="sample-date-label" value={filters.date ?? 'created'} onChange={date => changeFilter({ date })}
-              options={[{ value: 'created', label: '申请日期' }, { value: 'due', label: '预计出货日' }, { value: 'shipped', label: '实际出货日' }]} /></div>
+            <Select aria-labelledby="sample-date-label" value={dateFilter} onChange={date => changeFilter({ date })}
+              options={[{ value: 'shipped', label: '实际送样日期' }, { value: 'created', label: '申请日期' }, { value: 'due', label: '预计出货日' }]} /></div>
           <div className={styles.filter}><span className={styles.filterLabel}>日期区间</span>
             <DatePicker.RangePicker aria-label="日期区间" onChange={(_, dates) => changeFilter({ from: dates[0], to: dates[1] })} /></div>
         </div>
@@ -370,13 +425,13 @@ export function SampleManagementPage() {
     {archive ? <SampleArchives /> : <>
       {(listError || optionsError) && <Alert type="error" showIcon title={listError || optionsError} />}
       {(!listError || result) && <div className={styles.listPanel}>
-        <ResponsiveTable cacheKey="sample-list" minWidth={800} size="small" rowKey="id"
+        <ResponsiveTable cacheKey="sample-list" minWidth={1335} size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
-          columns={[...columns(view, pick), { title: '操作', width: 72,
-            render: (_, row) => !row.historical && (row.status === 'shipped' || row.status === 'completed')
-              ? <Button type="link" size="small" aria-label={'复寄 ' + row.number} loading={loadingSource === row.id}
-                disabled={Boolean(loadingSource) && loadingSource !== row.id} onClick={() => void resendFrom(row.id)}>复寄</Button>
-              : null }]}
+          columns={[...columns(view, pick), { title: '操作', width: 190,
+            render: (_, row) => <SampleRowActions row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
+              loading={loadingRowAction === row.id || loadingSource === row.id}
+              onOpen={() => pick(row.id)} onAction={action => openRowAction(row, action)}
+              onApprove={approveSample} onResend={() => void resendFrom(row.id)} /> }]}
           pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />
       </div>}
     </>}
@@ -384,7 +439,8 @@ export function SampleManagementPage() {
       extra={<Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => { setShowArchives(false); pick(); }}>返回清单</Button>}
       closable={false} onClose={() => pick()} destroyOnHidden>
       {detailError && <Alert type="error" showIcon title={detailError} />}
-      {current ? <SampleDetailView detail={current} engineeringAccess={engineeringAccess} onAction={value => { setFormError(''); setAction(value); }}
+      {current ? <SampleDetailView detail={current} engineeringAccess={engineeringAccess} busy={busy}
+        onAction={value => startAction(current, value)} onApprove={approveSample}
         onNewRelated={() => openDraft(current)} onSource={pick} /> :
         opened && 'sources' in opened ? <SampleHistoryDetailView detail={opened} /> : !detailError && <Spin />}
     </Drawer>
@@ -394,7 +450,7 @@ export function SampleManagementPage() {
         setDetail(sample);
         pick(sample.id);
         bump();
-        void message.success('已补登寄出记录');
+        void message.success('已登记工程寄样');
       }} />}
     <Modal open={Boolean(request)} width={1080} centered title={request?.sourceId ? '复寄样品' : '新建样品单'} footer={null}
       destroyOnHidden onCancel={() => { if (!busy) setRequest(undefined); }} closable={!busy} mask={{ closable: !busy }}>
@@ -403,7 +459,9 @@ export function SampleManagementPage() {
         busy={busy} error={formError} people={options?.sales ?? []}
         onCancel={() => setRequest(undefined)} onSave={values => void create(values)} />}
     </Modal>
-    {current && action && <SampleActionDialog key={current.id + action} detail={current} action={action} options={options}
-      userId={user?.id} admin={admin} busy={busy} error={formError} onClose={() => setAction(undefined)} onSubmit={run} />}
+    {actionDialog && <SampleActionDialog key={actionDialog.detail.id + actionDialog.action}
+      detail={actionDialog.detail} action={actionDialog.action} options={options}
+      userId={user?.id} admin={admin} busy={busy} error={formError} onClose={() => setActionDialog(undefined)}
+      onSubmit={values => run(actionDialog.detail, actionDialog.action, values)} />}
   </section>;
 }

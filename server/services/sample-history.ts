@@ -217,9 +217,13 @@ export function createSampleHistoryStore(directory: string, archives: () => Arch
     const rows = db.prepare('SELECT id' + suffix + " ORDER BY COALESCE(shippedOn,engineeringDate,'') DESC,id LIMIT @limit OFFSET @offset")
       .all({ ...args, limit: query.limit, offset: query.offset }) as { id: string }[];
     return { total, rows: rows.map(({id}) => {
-      const { sources: _sources, quantity: _quantity, engineeringDate: _engineeringDate, ...summary } = detail(actor, id);
-      void _sources; void _quantity; void _engineeringDate;
-      return summary;
+      const { sources, quantity, engineeringDate, ...summary } = detail(actor, id);
+      void engineeringDate;
+      const source = sources.find(row => row.department === department) ?? sources[0];
+      if (!source) return { ...summary, itemSummaries: [] };
+      const { spec } = important(source);
+      const fields = source.department === 'engineering' ? { requestedTorque: spec || undefined } : { spec: spec || undefined };
+      return { ...summary, itemSummaries: [{ ...fields, quantity }] };
     }) };
   }
   return { preview, commit, list, detail, close: () => db.close() };

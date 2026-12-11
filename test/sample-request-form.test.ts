@@ -3,15 +3,147 @@ import { test } from 'node:test';
 import './standard-frontend-dom.ts';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Form } from 'antd';
+import { App, Form } from 'antd';
+import { MemoryRouter } from 'react-router-dom';
 import { SampleItemFields } from '../src/components/samples/SampleItemFields.tsx';
+import { SampleActionDialog } from '../src/components/samples/SampleActionDialog.tsx';
 import { SampleRequestForm } from '../src/components/samples/SampleRequestForm.tsx';
 import { SampleDetailView } from '../src/components/samples/SampleDetailView.tsx';
+import { SampleManagementPage } from '../src/pages/SampleManagementPage.tsx';
+import { useAuthStore } from '../src/lib/authStore.ts';
 import { samplesApi } from '../src/lib/samples.ts';
-import { nextSampleDate } from '../server/shared/sample-access.ts';
+import { ApiError } from '../src/lib/api.ts';
+import { nextSampleDate, SAMPLE_ENGINEERING, SAMPLE_SALES } from '../server/shared/sample-access.ts';
 import { PRODUCT_CATEGORY_IDS } from '../server/shared/product-classification.ts';
 import type { SampleDetail, SampleDraftInput, SampleRequest } from '../src/types/samples.ts';
 import type { ProductListResponse } from '../src/types/product.ts';
+
+test('sample list shows each specification and offers direct shipment registration to engineering', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  const previousUser = useAuthStore.getState().user;
+  const { list, options, draft, get, act: originalAct } = samplesApi;
+  const engineer = { id: 'engineer', name: '工程员', username: 'engineer', role: 'user' as const, status: 'active' as const,
+    permissions: [SAMPLE_ENGINEERING] };
+  const customer = '广东省东莞市测试精密汽车零部件制造有限公司';
+  samplesApi.options = async () => ({ data: { sales: [], engineers: [] } });
+  samplesApi.draft = async () => ({ data: null });
+  samplesApi.list = async query => {
+    assert.equal(new URLSearchParams(query).get('date'), 'shipped');
+    return { data: { total: 4, rows: [{
+      id: 'sample-1', number: 'SAMPLE-1', models: ['T013B', 'T013B'], createdAt: '2026-12-01T00:00:00Z',
+      status: 'completed', customer, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
+        { model: 'T013B', requestedTorque: '650 gf·cm', quantity: 10 },
+        { model: 'T013B', requestedTorque: '750 gf·cm', spec: '反向', quantity: 20 },
+      ],
+    }, { id: 'sample-2', number: 'SAMPLE-2', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
+      status: 'pending_production', dueOn: '2026-12-09', myTask: true, overdue: false, itemSummaries: [],
+      actions: ['finishProduction'],
+    }, { id: 'sample-3', number: 'SAMPLE-3', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
+      status: review.status, shippedOn: review.shippedOn, actions: review.actions, overdue: false, itemSummaries: [],
+    }, { id: 'sample-4', number: 'SAMPLE-4', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
+      status: 'pending_shipment', actions: [], overdue: false, itemSummaries: [],
+    }] } };
+  };
+  const baseDetail: SampleDetail = {
+    id: 'sample-2', number: 'SAMPLE-2', status: 'pending_production', createdAt: '2026-12-01T00:00:00Z', overdue: false,
+    creatorId: 'sales', version: 1, round: 1, recipient: {},
+    items: [{ model: 'T013B', requestedTorque: '650 gf·cm', spec: '旧规格', torqueSource: '旧原词', productName: '旧商品', productNumber: '旧料号' }],
+    people: [], reviewCandidates: [], attachments: [], history: [], actions: ['finishProduction', 'editTechnical'],
+  };
+  let review: SampleDetail = { ...baseDetail, id: 'sample-3', number: 'SAMPLE-3', status: 'pending_review',
+    items: [{ ...baseDetail.items[0], actualTorque: '655 gf·cm' }],
+    actions: ['approve', 'returnReview', 'reassignReview'] };
+  const submitted: unknown[] = [];
+  samplesApi.get = async id => ({ data: id === review.id ? review : baseDetail });
+  samplesApi.act = async (id, version, action, values) => {
+    submitted.push({ id, version, action, values });
+    if (version !== review.version) throw new ApiError('样品单已更新', 409);
+    review = action === 'ship'
+      ? { ...review, version: version + 1, status: 'shipped', actions: [], shippedOn: '2026-12-04' }
+      : { ...review, version: version + 1, status: 'pending_shipment', actions: ['ship'] };
+    return { data: review };
+  };
+  const button = (label: string) => [...document.querySelectorAll('button')].find(node => node.textContent?.replace(/\s/g, '') === label);
+  try {
+    useAuthStore.setState({ user: engineer });
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(App, null, createElement(SampleManagementPage)))));
+    const title = document.querySelector('th')?.parentElement?.textContent ?? '';
+    assert.match(title, /需求扭矩数量/);
+    assert.match(title, /实际送样日期/);
+    assert.doesNotMatch(title, /记录时间/);
+    const customerCell = [...document.querySelectorAll('td')].find(cell => cell.textContent === customer);
+    assert.ok(customerCell && !customerCell.classList.contains('ant-table-cell-ellipsis'));
+    assert.match(document.body.textContent ?? '', /2026-12-03/);
+    assert.doesNotMatch(document.body.textContent ?? '', /2026-12-09/);
+    const rows = [...document.querySelectorAll('td li')].map(node => node.textContent);
+    assert.deepEqual(rows, ['T013B650 gf·cm10', 'T013B750 gf·cm20']);
+    assert.ok(button('复寄'));
+    await act(async () => button('制作完成并签字')!.click());
+    assert.equal(document.querySelector('.ant-drawer'), null);
+    assert.equal((document.querySelector('.ant-modal #items_0_model') as HTMLInputElement).value, 'T013B');
+    await act(async () => button('取消')!.click());
+    await act(async () => button('SAMPLE-2')!.click());
+    assert.ok(button('制作完成并签字'));
+    assert.equal(button('更新制作要求'), undefined);
+    assert.doesNotMatch(document.querySelector('.ant-drawer-body')?.textContent ?? '', /商品名称|商品料号|扭矩原词|需求规格/);
+    await act(async () => button('返回清单')!.click());
+    const row = (number: string) => button(number)?.closest('tr');
+    const more = row('SAMPLE-3')!.querySelector<HTMLButtonElement>('[aria-label="更多操作 SAMPLE-3"]')!;
+    await act(async () => more.click());
+    const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    assert.ok(menu.some(item => item.textContent === '审核退回'));
+    await act(async () => menu.find(item => item.textContent === '改派审核人')!.click());
+    assert.match(document.querySelector('.ant-modal-title')?.textContent ?? '', /改派审核人/);
+    await act(async () => button('取消')!.click());
+    await act(async () => button('审核并签字')!.click());
+    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /确认由本人审核签字/);
+    assert.equal(document.querySelector('.ant-modal'), null);
+    const popButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('.ant-popconfirm button')]
+      .find(node => node.textContent?.replace(/\s/g, '') === text);
+    await act(async () => popButton('取消')!.click());
+    assert.deepEqual(submitted, []);
+    await act(async () => button('审核并签字')!.click());
+    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实制扭矩 655 gf·cm/);
+    review = { ...review, version: 2, round: 2, items: [{ ...review.items[0], actualTorque: '750 gf·cm' }] };
+    await act(async () => popButton('确认签字')!.click());
+    assert.deepEqual(submitted, [{ id: 'sample-3', version: 1, action: 'approve', values: { confirm: true } }]);
+    assert.match(row('SAMPLE-3')?.textContent ?? '', /待审核/);
+    await act(async () => button('审核并签字')!.click());
+    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实制扭矩 750 gf·cm/);
+    await act(async () => popButton('确认签字')!.click());
+    assert.deepEqual(submitted[1], { id: 'sample-3', version: 2, action: 'approve', values: { confirm: true } });
+    assert.doesNotMatch(row('SAMPLE-4')?.textContent ?? '', /登记寄出/);
+    await act(async () => button('登记寄出')!.click());
+    assert.equal(document.querySelector('.ant-drawer'), null);
+    const shipment = document.querySelector('.ant-modal')!;
+    assert.match(shipment.querySelector('.ant-modal-title')?.textContent ?? '', /登记寄出.*SAMPLE-3/);
+    const submitShipment = shipment.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => submitShipment.click());
+    assert.equal(submitted.length, 2);
+    assert.match(shipment.textContent ?? '', /顺丰单号/);
+    await act(async () => setFieldValue('trackingNo', 'SF1234567890123'));
+    await act(async () => submitShipment.click());
+    assert.equal(submitted.length, 3);
+    assert.match(row('SAMPLE-3')?.textContent ?? '', /已寄出.*2026-12-04/);
+    assert.equal((submitted[2] as { id: string }).id, 'sample-3');
+    assert.equal((submitted[2] as { version: number }).version, 3);
+    const register = button('工程寄样登记');
+    assert.ok(register);
+    assert.equal(button('新建样品单')?.nextElementSibling, register);
+    await act(async () => register.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.match(dialog?.textContent ?? '', /工程寄样登记/);
+    assert.equal(dialog?.querySelector('details')?.open, true);
+    await act(async () => useAuthStore.setState({ user: { ...engineer, permissions: [SAMPLE_SALES] } }));
+    assert.equal(button('工程寄样登记'), undefined);
+    await act(async () => useAuthStore.setState({ user: { ...engineer, role: 'admin', permissions: [] } }));
+    assert.ok(button('工程寄样登记'));
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(samplesApi, { list, options, draft, get, act: originalAct });
+    useAuthStore.setState({ user: previousUser });
+  }
+});
 
 test('pasting the sample brief fills editable fields and defaults reason and shipment date', async () => {
   const root = createRoot(document.getElementById('root')!);
@@ -199,22 +331,120 @@ test('engineering can confirm separate catalog variants for two rows with the sa
   }
 });
 
+test('the maker can fill a missing quantity and sign with no catalog product or note', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  const detail: SampleDetail = {
+    id: 'sample', number: 'S001', createdAt: '2026-12-01T00:00:00Z', status: 'pending_production',
+    round: 1, version: 2, creatorId: 'sales', makerId: 'eng', overdue: false, recipient: {},
+    actions: ['finishProduction'], people: [], reviewCandidates: [], attachments: [], history: [],
+    items: [{ model: 'RD-T013B', requestedTorque: '750 gf·cm' }, { model: 'RD-T013B', quantity: 10 }],
+  };
+  const submissions: Record<string, unknown>[] = [];
+  try {
+    await act(async () => root.render(createElement(SampleActionDialog, {
+      detail, action: 'finishProduction', busy: false, error: '', onClose: () => {},
+      onSubmit: async values => { submissions.push(values); },
+    })));
+    await act(async () => {
+      setFieldValue('items_0_actualTorque', '700-800');
+      setFieldValue('items_0_oilAmount', '0.21g');
+      setFieldValue('items_0_quantity', '30');
+    });
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.doesNotMatch(dialog?.textContent ?? '', /确认制作商品|料号|物料信息|需求规格|制作型号/);
+    assert.equal(document.querySelector<HTMLInputElement>('#items_1_quantity')?.readOnly, true);
+    await act(async () => document.querySelector<HTMLInputElement>('#confirm')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+    assert.equal(submissions.length, 1);
+    const { items, note } = submissions[0] as unknown as Pick<SampleRequest, 'items'> & { note: string };
+    assert.equal(items[0].model, 'RD-T013B');
+    assert.equal(items[0].productId, undefined);
+    assert.equal(items[0].quantity, 30);
+    assert.equal(items[0].actualTorque, '700-800');
+    assert.equal(items[0].oilAmount, '0.21g');
+    assert.equal(note, undefined);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+function setFieldValue(id: string, value: string) {
+  const field = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, value);
+  field.dispatchEvent(new window.Event('input', { bubbles: true }));
+}
+
+test('follow-up starts with a blank result and closure requires its own selection', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  const detail: SampleDetail = {
+    id: 'sample', number: 'S001', createdAt: '2026-12-01T00:00:00Z', status: 'shipped', overdue: false,
+    version: 2, round: 1, creatorId: 'sales', items: [], recipient: {}, actions: ['followUp', 'complete'],
+    people: [], reviewCandidates: [], attachments: [], history: [],
+    business: { followedOn: '2022-01-01', nextFollowUpOn: '2022-01-03', result: '上次结果' },
+  };
+  const submissions: Record<string, unknown>[] = [];
+  const render = (action: 'followUp' | 'complete') => createElement(SampleActionDialog, {
+    key: action, detail, action, busy: false, error: '', onClose: () => {},
+    onSubmit: async values => { submissions.push(values); },
+  });
+  const submit = () => document.querySelector<HTMLButtonElement>('.ant-modal button[type=submit]')!.click();
+  try {
+    await act(async () => root.render(render('followUp')));
+    assert.notEqual((document.getElementById('followedOn') as HTMLInputElement).value, '2022-01-01');
+    assert.equal((document.getElementById('nextFollowUpOn') as HTMLInputElement).value, '');
+    assert.equal((document.getElementById('result') as HTMLInputElement).value, '');
+    await act(async () => submit());
+    assert.equal(submissions.length, 0);
+    await act(async () => setFieldValue('result', '本次结果'));
+    await act(async () => submit());
+    assert.equal(submissions[0]?.result, '本次结果');
+
+    await act(async () => root.render(render('complete')));
+    await act(async () => submit());
+    assert.equal(submissions.length, 1);
+    const select = document.getElementById('closureResult')!;
+    await act(async () => select.closest('.ant-select')!.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })));
+    const option = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(node => node.textContent === '其他');
+    await act(async () => option!.click());
+    await act(async () => submit());
+    assert.equal(submissions.length, 1);
+    await act(async () => setFieldValue('closureNote', '客户暂停项目'));
+    await act(async () => submit());
+    assert.deepEqual(submissions[1], { closureResult: '其他', closureNote: '客户暂停项目' });
+    await act(async () => root.render(createElement(SampleDetailView, {
+      detail: { ...detail, status: 'completed', actions: [], followUps: [
+        { version: 2, actorName: '跟单员', at: '2026-12-07T01:00:00Z', followedOn: '2026-12-07', result: '第一次跟进' },
+        { version: 3, actorName: '跟单员', at: '2026-12-07T02:00:00Z', followedOn: '2026-12-07', result: '第二次跟进' },
+      ] },
+      engineeringAccess: false, onAction: () => {}, onApprove: async () => {}, onNewRelated: () => {}, onSource: () => {},
+    })));
+    const text = document.getElementById('root')?.textContent ?? '';
+    assert.match(text, /未记录结案结果.*第二次跟进.*第一次跟进/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test('sample details present the engineering fields and production remarks to engineering viewers', async () => {
   const root = createRoot(document.getElementById('root')!);
   const detail: SampleDetail = {
-    id: 'sample', number: 'S001', customer: '测试客户', createdAt: '2026-12-01T00:00:00Z', status: 'pending_inspection',
-    round: 1, version: 2, creatorId: 'sales', intakeId: 'eng', makerId: 'eng', overdue: false,
-    recipient: {}, actions: [], people: [], reviewCandidates: [], attachments: [],
+    id: 'sample', number: 'S001', customer: '测试客户', createdAt: '2026-12-01T00:00:00Z', status: 'pending_review',
+    round: 1, version: 2, creatorId: 'sales', intakeId: 'eng', makerId: 'eng', reviewerId: 'reviewer', overdue: false,
+    recipient: {}, actions: ['editTechnical', 'returnReview'], people: [], reviewCandidates: [], attachments: [],
     items: [{ model: 'RD-T015', actualTorque: '700 gf·cm', oilType: '工程油型', weldHeight: '3 mm' }],
     history: [{ action: 'finishProduction', signature: 'production', note: '本轮工程制作备注', round: 1,
       actorId: 'eng', actorName: '制作人', at: '2026-12-01T00:01:00Z', version: 2 }],
   };
   const render = (engineeringAccess: boolean) => createElement(SampleDetailView, {
-    detail, engineeringAccess, onAction: () => {}, onNewRelated: () => {}, onSource: () => {},
+    detail, engineeringAccess, onAction: () => {}, onApprove: async () => {}, onNewRelated: () => {}, onSource: () => {},
   });
   try {
     await act(async () => root.render(render(true)));
     const engineeringText = document.body.textContent ?? '';
+    assert.match(engineeringText, /待审核/);
+    assert.doesNotMatch(engineeringText, /检验/);
+    assert.doesNotMatch(engineeringText, /技术变更|更新制作要求/);
+    assert.match(engineeringText, /审核退回/);
     for (const field of ['实制扭矩', '工程油型', '超声气压', '3 mm', '本轮工程制作备注']) assert.ok(engineeringText.includes(field));
     await act(async () => root.render(render(false)));
     assert.doesNotMatch(document.body.textContent ?? '', /超声气压|工程油型|本轮工程制作备注/);

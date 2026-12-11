@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Checkbox, Form, Input, Modal, Select, Typography, Upload } from 'antd';
+import { Alert, Button, Checkbox, Form, Input, Modal, Select, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd';
 import { encodeChangeAttachment } from '../../lib/engineeringChange';
-import { SAMPLE_ACTION } from '../../../server/shared/sample-access.ts';
+import { normalizeSampleTrackingNo, SAMPLE_ACTION, SAMPLE_CLOSURE_RESULTS, SAMPLE_TRACKING_PATTERN } from '../../../server/shared/sample-access.ts';
 import { sampleError } from '../../lib/samples';
 import type { SampleAction, SampleDetail, SampleOptions, SamplePerson, SampleRequest } from '../../types/samples';
 import { SampleDatePicker } from './SampleDatePicker';
@@ -10,13 +10,12 @@ import { SampleItemFields } from './SampleItemFields';
 import { SampleRequestForm } from './SampleRequestForm';
 import styles from './Samples.module.css';
 
-const requiresSignature = new Set<SampleAction>(['finishProduction', 'inspect', 'approve']);
-const statesWithSignatures = new Set(['pending_inspection', 'pending_review', 'pending_shipment']);
+const statesWithSignatures = new Set(['pending_review', 'pending_shipment']);
 const selectPeople = (people: SamplePerson[]) => <Select showSearch={{ optionFilterProp: 'label' }}
   options={people.map(person => ({ value: person.id, label: person.name }))} />;
 const required = [{ required: true }];
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
-const assignmentLabels = { intake: '接单人', maker: '制作人', inspector: '检验人', sales: '跟单负责人' };
+const assignmentLabels = { intake: '接单／制作人', maker: '接单／制作人', sales: '跟单负责人' };
 
 interface Props {
   detail: SampleDetail; action: SampleAction; options?: SampleOptions; userId?: string; busy: boolean; error: string;
@@ -27,14 +26,9 @@ interface Props {
 function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'action' | 'options'>) {
   const form = Form.useFormInstance();
   switch (action) {
-    case 'assign':
-      return <>
-        <Form.Item name="makerId" label="制作人" rules={required}>{selectPeople(options?.engineers ?? [])}</Form.Item>
-        <Form.Item name="inspectorId" label="检验人" rules={required}>{selectPeople(options?.engineers ?? [])}</Form.Item>
-      </>;
     case 'editTechnical':
       return <>
-        {statesWithSignatures.has(detail.status) && <Alert type="warning" showIcon title="技术内容变更后将退回待制作，重新完成三道签字。" />}
+        {statesWithSignatures.has(detail.status) && <Alert type="warning" showIcon title="保存核对结果后将回到待制作，重新完成制作签字和审核。" />}
         {detail.unassignedTorque && <>
           <Alert type="info" title={'旧单扭矩参考：' + detail.unassignedTorque} />
           <Form.Item name="resolveLegacyTorque" valuePropName="checked">
@@ -46,18 +40,7 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
     case 'setSchedule':
       return <Form.Item name="dueOn" label="预计出货日"><SampleDatePicker /></Form.Item>;
     case 'finishProduction':
-      return <SampleItemFields mode="production" />;
-    case 'inspect':
-      return <>{detail.items.map((item, index) => <Card className={styles.item} key={index} size="small"
-        title={(item.actualModel || item.model) + (item.partNo ? ' · ' + item.partNo : '')}>
-        <Typography.Paragraph>需求扭矩 {item.requestedTorque || '—'} · 实制扭矩 {item.actualTorque || '—'}</Typography.Paragraph>
-        <div className={styles.grid}>
-          <Form.Item name={['results', index]} label="检验结果" rules={required}>
-            <Select options={[{ value: 'pass', label: '合格' }, { value: 'fail', label: '不合格' }]} />
-          </Form.Item>
-          <Form.Item name={['inspectionNotes', index]} label="检验备注"><Input maxLength={500} /></Form.Item>
-        </div>
-      </Card>)}</>;
+      return <SampleItemFields mode="production" missingQuantities={detail.items.flatMap((item, index) => item.quantity ? [] : [index])} />;
     case 'reassignReview':
       return <Form.Item name="userId" label="接手审核人" rules={required}>{selectPeople(detail.reviewCandidates)}</Form.Item>;
     case 'reassign':
@@ -73,24 +56,35 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
         </Form.Item>
       </>;
     case 'ship':
+    case 'correctShipment':
       return <>
         {Object.values(detail.recipient).some(Boolean) && <Typography.Paragraph type="secondary">
           收件信息 {[detail.recipient.name, detail.recipient.phone, detail.recipient.address].filter(Boolean).join(' · ')}
         </Typography.Paragraph>}
         <div className={styles.grid}>
-          <Form.Item name="trackingNo" label="顺丰单号" rules={[{ required: true, whitespace: true }]}>
+          <Form.Item name="trackingNo" label="顺丰单号" rules={[
+            { required: action === 'ship', whitespace: true },
+            { validator: (_, value?: string) => (action === 'correctShipment' && (value?.trim() || undefined) === detail.business?.trackingNo) ||
+              SAMPLE_TRACKING_PATTERN.test(normalizeSampleTrackingNo(value ?? ''))
+              ? Promise.resolve() : Promise.reject(new Error('顺丰单号须为 SF 加 13 位数字，或 12 位纯数字')) },
+          ]}>
             <Input maxLength={160} autoFocus />
           </Form.Item>
-          <Form.Item name="shippedOn" label="实际寄出日"><SampleDatePicker /></Form.Item>
+          <Form.Item name="shippedOn" label="实际寄出日" rules={required}><SampleDatePicker maxDate={today()} /></Form.Item>
         </div>
       </>;
     case 'followUp':
       return <>
         <div className={styles.grid}>
           <Form.Item name="followedOn" label="跟进日期"><SampleDatePicker /></Form.Item>
-          <Form.Item name="nextFollowUpOn" label="下次跟进日"><SampleDatePicker /></Form.Item>
+          <Form.Item name="nextFollowUpOn" label="下次跟进日" dependencies={['followedOn']} rules={[({ getFieldValue }) => ({
+            validator: (_, value?: string) => !value || value >= (getFieldValue('followedOn') || today())
+              ? Promise.resolve() : Promise.reject(new Error('下次跟进日不能早于本次跟进日期')),
+          })]}><SampleDatePicker /></Form.Item>
         </div>
-        <Form.Item name="result" label="跟进结果"><Input maxLength={240} /></Form.Item>
+        <Form.Item name="result" label="跟进结果" rules={[{ required: true, whitespace: true, message: '请填写本次跟进结果' }]}>
+          <Input maxLength={240} />
+        </Form.Item>
         <Form.Item name="feedback" label="客户反馈"><Input.TextArea maxLength={1000} /></Form.Item>
         <Form.Item name="remark" label="业务备注"><Input.TextArea maxLength={1000} /></Form.Item>
       </>;
@@ -99,7 +93,17 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
     case 'approve':
       return <Typography.Paragraph>签字后，本轮样品进入待出货。</Typography.Paragraph>;
     case 'complete':
-      return <Typography.Paragraph>确认本单已出货，业务跟进可以结案。</Typography.Paragraph>;
+      return <>
+        <Form.Item name="closureResult" label="结案结果" rules={[{ required: true, message: '请选择结案结果' }]}>
+          <Select placeholder="选择最终结果" options={SAMPLE_CLOSURE_RESULTS.map(value => ({ value }))} />
+        </Form.Item>
+        <Form.Item noStyle dependencies={['closureResult']}>
+          {({ getFieldValue }) => getFieldValue('closureResult') === '其他' &&
+            <Form.Item name="closureNote" label="结案说明" rules={[{ required: true, whitespace: true, message: '请填写结案说明' }]}>
+              <Input.TextArea maxLength={1000} />
+            </Form.Item>}
+        </Form.Item>
+      </>;
     default:
       return null;
   }
@@ -110,16 +114,16 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   const [encoding, setEncoding] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const ownRequest = admin || detail.creatorId === userId || detail.salesId === userId;
-  const title = SAMPLE_ACTION[action];
-  const signing = requiresSignature.has(action);
-  const noteRequired = ['finishProduction', 'returnReview', 'reassignReview', 'reassign'].includes(action);
+  const title = action === 'editTechnical' ? '核对旧单扭矩' : SAMPLE_ACTION[action];
+  const signing = action === 'finishProduction';
+  const noteRequired = ['returnReview', 'reassignReview', 'reassign', 'correctShipment'].includes(action);
   const noteLabel = action === 'finishProduction' ? '制作备注' : action === 'reassignReview' || action === 'reassign' ? '改派原因' :
-    action === 'returnReview' ? '退回原因' : action === 'editTechnical' ? '技术变更原因' : '检验／审核备注';
-  const canAddNote = ['finishProduction', 'reassignReview', 'reassign', 'returnReview', 'editTechnical', 'inspect', 'approve'].includes(action);
-  const initial = {
+    action === 'returnReview' ? '退回原因' : action === 'correctShipment' ? '更正原因' : '核对说明';
+  const canAddNote = noteRequired || signing || action === 'editTechnical';
+  const initial = action === 'followUp' ? { followedOn: today() } : {
     items: detail.items, dueOn: detail.dueOn,
-    makerId: detail.makerId, inspectorId: detail.inspectorId, recipient: detail.recipient,
-    shippedOn: today(), ...detail.business, followedOn: detail.business?.followedOn ?? today(),
+    recipient: detail.recipient,
+    shippedOn: action === 'correctShipment' ? detail.shippedOn : today(), trackingNo: detail.business?.trackingNo,
   };
   async function submit(values: Record<string, unknown>) {
     if (action !== 'finishProduction') { await onSubmit(values); return; }
@@ -136,7 +140,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
     } finally { setEncoding(false); }
   }
 
-  return <Modal open title={title} width={action === 'editRequest' ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
+  return <Modal open title={title + ' · ' + detail.number} width={action === 'editRequest' ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
     footer={null} mask={{ closable: !busy && !encoding }} closable={!busy && !encoding} onCancel={onClose}>
     {action === 'editRequest' ? <SampleRequestForm initial={detail} people={options?.sales ?? []} busy={busy} error={error}
       allowSalesOwner={ownRequest} isEditing status={detail.status} onCancel={onClose}
@@ -146,7 +150,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
         <ActionFields detail={detail} action={action} options={options} />
         {canAddNote && <Form.Item name="note" label={noteLabel}
           rules={noteRequired ? [{ required: true, whitespace: true }] : undefined}>
-          <Input.TextArea rows={2} maxLength={1000} />
+          <Input.TextArea rows={2} maxLength={1000} placeholder={action === 'finishProduction' ? '选填' : undefined} />
         </Form.Item>}
         {action === 'finishProduction' && <Form.Item label="制作附件" extra="图片或 PDF，最多 6 份，合计 8 MB。">
           <Upload accept=".jpg,.jpeg,.png,.webp,.pdf" multiple maxCount={6} beforeUpload={() => false}

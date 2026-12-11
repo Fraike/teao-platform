@@ -1,7 +1,7 @@
-import { SAMPLE_ENGINEERING, SAMPLE_SALES, hasSampleAccess } from '../shared/sample-access.ts';
+import { SAMPLE_CLOSURE_RESULTS, SAMPLE_ENGINEERING, SAMPLE_SALES, hasSampleAccess } from '../shared/sample-access.ts';
 import type { SampleAction, SampleAssignment, SampleAttachment, SampleBusiness, SampleConfig, SampleHistory, SampleItem, SampleRequest, SampleStatus } from '../../src/types/samples.ts';
-import { fail, field } from './engineering-change-rules.ts';
-import { optional, resolveSampleItems, sampleBusiness, sampleDate, sampleItems, sampleRecipient, sampleSchedule } from './sample-fields.ts';
+import { fail, field, obj } from './engineering-change-rules.ts';
+import { optional, resolveSampleItems, sampleDate, sampleFollowUp, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTrackingNo } from './sample-fields.ts';
 import type { SampleProductLookup } from './sample-fields.ts';
 
 export interface SampleActor {
@@ -23,11 +23,13 @@ export const sampleAccess = (user: SampleActor) => user.status === 'active' && h
 export const sampleAdmin = (user?: SampleActor | null) => user?.status === 'active' && user.role === 'admin';
 export const canReadSampleBusiness = (user: SampleActor) => sampleAdmin(user) || sampleSales(user);
 export const personName = (actor?: SampleActor | null) => actor?.name || actor?.username || actor?.id;
+export const canTakeOverSampleReview = (sample: Sample, user?: SampleActor | null): user is SampleActor =>
+  Boolean(user && (sampleEngineer(user) || sampleAdmin(user)) && user.id !== sample.makerId && user.id !== sample.reviewerId);
 
 export function sampleTask(sample: Sample) {
   const key = sample.status === 'in_production' ? 'pending_production' : sample.status;
   const assignments = {
-    pending_intake: sample.intakeId, pending_production: sample.makerId, pending_inspection: sample.inspectorId,
+    pending_intake: sample.intakeId, pending_production: sample.makerId, pending_inspection: undefined,
     pending_review: sample.reviewerId, pending_shipment: sample.salesId, shipped: sample.salesId, completed: undefined,
   };
   const userId = assignments[key];
@@ -43,8 +45,14 @@ export function actionsFor(sample: Sample, actor: SampleActor): SampleAction[] {
   const admin = sampleAdmin(actor);
   const signedActor = sampleEngineer(actor) || admin;
   const result: SampleAction[] = [];
-  if (status === 'pending_intake' && (admin || intake || sales || actor.id === sample.creatorId)) result.push('editRequest');
-  if ((status === 'pending_intake' || status === 'pending_production') && (admin || intake)) result.push('assign');
+  const initialRequestEditable = status === 'pending_intake' || (status === 'pending_production' && sample.round === 1 &&
+    !sample.history.some(entry => ['assign', 'start', 'editTechnical'].includes(entry.action)));
+  const returnedForChanges = status === 'pending_production' &&
+    sample.history.some(entry => entry.action === 'returnReview' && entry.round === sample.round - 1) &&
+    !sample.history.some(entry => entry.action === 'start' && entry.round === sample.round);
+  const canEditRequest = admin || intake || sales || actor.id === sample.creatorId;
+  if ((initialRequestEditable && canEditRequest) || (returnedForChanges && (canEditRequest || maker))) result.push('editRequest');
+  if (status === 'pending_intake' && sample.intakeId === actor.id && signedActor) result.push('assign');
   if (status !== 'shipped' && status !== 'completed') {
     if (admin || intake || sales) result.push('setSchedule');
     if (status !== 'pending_intake' && (admin || intake || (maker && ['pending_production', 'in_production'].includes(status)))) {
@@ -53,13 +61,13 @@ export function actionsFor(sample: Sample, actor: SampleActor): SampleAction[] {
   }
   if (status === 'pending_production' && (maker || admin)) result.push('start');
   if ((status === 'pending_production' || status === 'in_production') && sample.makerId === actor.id && signedActor) result.push('finishProduction');
-  if (status === 'pending_inspection' && actor.id === sample.inspectorId && signedActor) result.push('inspect');
   if (status === 'pending_review') {
-    if (actor.id === sample.reviewerId && signedActor) result.push('approve', 'returnReview');
-    if (admin) result.push('reassignReview');
+    if (actor.id === sample.reviewerId && actor.id !== sample.makerId && signedActor) result.push('approve', 'returnReview');
+    if (signedActor) result.push('reassignReview');
   }
   if (admin && reassignableSampleRoles(status).length) result.push('reassign');
-  if (status === 'pending_shipment' && (admin || sales)) result.push('ship');
+  if (status === 'pending_shipment' && (signedActor || sales)) result.push('ship');
+  if ((status === 'shipped' || status === 'completed') && (admin || sales)) result.push('correctShipment');
   if (status === 'shipped' && (admin || sales)) result.push('followUp', 'complete');
   return result;
 }
@@ -71,14 +79,23 @@ export function eligibleEngineer(lookup: SampleLookup, input: unknown, label: st
   return id;
 }
 
-function assertIndependent(sample: Sample, reviewerId: string) {
-  if (reviewerId === sample.makerId || reviewerId === sample.inspectorId) fail(400, '审核人须与制作人、检验人不同');
+export function selectSampleReviewer(sample: Sample, config: SampleConfig | null, lookup: SampleLookup, preferPrimary = false) {
+  const first = preferPrimary ? [config?.reviewerId, sample.reviewerId] : [sample.reviewerId, config?.reviewerId];
+  return [...first, ...(config?.backupIds ?? [])].find(id => {
+    if (!id || id === sample.makerId) return false;
+    const user = lookup(id);
+    return sampleEngineer(user) || sampleAdmin(user);
+  });
 }
 
-function resetRound(sample: Sample, config: SampleConfig) {
+export function assignSampleReviewer(sample: Sample, config: SampleConfig, lookup: SampleLookup) {
+  sample.reviewerId = selectSampleReviewer(sample, config, lookup);
+  if (!sample.reviewerId) fail(400, '请在系统管理配置一名与制作人不同的可用审核人');
+}
+
+function resetRound(sample: Sample, config: SampleConfig, lookup: SampleLookup) {
   sample.round++;
-  sample.reviewerId = [config.reviewerId, sample.reviewerId].find(id =>
-    id && id !== sample.makerId && id !== sample.inspectorId);
+  sample.reviewerId = selectSampleReviewer(sample, config, lookup, true);
   sample.status = 'pending_production';
   sample.items = sample.items.map(item => ({ ...item, inspection: undefined, inspectionNote: undefined }));
 }
@@ -103,21 +120,20 @@ function checkReady(items: SampleItem[], unassignedTorque?: string) {
 }
 
 function productionSpec(item: SampleItem) {
-  const { model, requestedTorque, torqueSource, spec, quantity, actualModel, partNo, productId } = item;
-  return JSON.stringify({ model, requestedTorque, torqueSource, spec, quantity, actualModel, partNo, productId });
+  const { model, requestedTorque, torqueSource, spec, quantity, actualModel, partNo, productId, material } = item;
+  return JSON.stringify({ model, requestedTorque, torqueSource, spec, quantity, actualModel, partNo, productId, material });
 }
 
 export function reassignableSampleRoles(status: SampleStatus): SampleAssignment[] {
   if (status === 'completed') return [];
   if (status === 'pending_intake') return ['intake', 'sales'];
-  if (status === 'pending_production' || status === 'in_production') return ['maker', 'inspector', 'sales'];
-  if (status === 'pending_inspection') return ['inspector', 'sales'];
+  if (status === 'pending_production' || status === 'in_production') return ['maker', 'sales'];
   return ['sales'];
 }
 
-const assignmentFields = { intake: 'intakeId', maker: 'makerId', inspector: 'inspectorId', sales: 'salesId' } as const;
+const assignmentFields = { intake: 'intakeId', maker: 'makerId', sales: 'salesId' } as const;
 
-function reassign(sample: Sample, body: Record<string, unknown>, lookup: SampleLookup, note?: string) {
+function reassign(sample: Sample, body: Record<string, unknown>, config: SampleConfig, lookup: SampleLookup, note?: string) {
   const target = body.target as SampleAssignment;
   if (!reassignableSampleRoles(sample.status).includes(target)) fail(400, '该环节目前不能改派');
   field(note, '改派原因', 1000);
@@ -126,28 +142,13 @@ function reassign(sample: Sample, body: Record<string, unknown>, lookup: SampleL
   const key = assignmentFields[target];
   if (sample[key] === id) fail(400, '请选择其他处理人');
   sample[key] = id;
-  if (sample.reviewerId) assertIndependent(sample, sample.reviewerId);
-}
-
-function inspect(sample: Sample, body: Record<string, unknown>, config: SampleConfig, note?: string) {
-  const results = body.results;
-  if (!Array.isArray(results) || results.length !== sample.items.length || results.some(result => result !== 'pass' && result !== 'fail')) {
-    fail(400, '请逐项填写检验结果');
+  if (target === 'maker') {
+    sample.intakeId = id;
+    assignSampleReviewer(sample, config, lookup);
+  } else if (target === 'intake' && sample.makerId) {
+    sample.makerId = id;
+    assignSampleReviewer(sample, config, lookup);
   }
-  const notes = Array.isArray(body.inspectionNotes) ? body.inspectionNotes : [];
-  sample.items.forEach((item, index) => {
-    item.inspection = results[index];
-    item.inspectionNote = optional(notes[index], '检验备注', 500);
-  });
-  const inspected = sample.items.map(item => ({ ...item }));
-  if (results.includes('fail')) {
-    if (!note) fail(400, '请填写不合格原因');
-    resetRound(sample, config);
-  } else {
-    assertIndependent(sample, sample.reviewerId ?? config.reviewerId);
-    sample.status = 'pending_review';
-  }
-  return inspected;
 }
 
 export function applySampleAction(sample: Sample, actor: SampleActor, action: SampleAction, body: Record<string, unknown>,
@@ -155,14 +156,11 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
   const note = optional(body.note, '操作说明', 1000);
   const round = sample.round;
   let signature: SampleHistory['signature'];
-  let inspected: SampleItem[] | undefined;
+  let followUp: SampleHistory['followUp'];
   switch (action) {
     case 'assign':
-      sample.makerId = eligibleEngineer(lookup, body.makerId, '制作人');
-      sample.inspectorId = eligibleEngineer(lookup, body.inspectorId, '检验人');
-      sample.reviewerId ??= config.reviewerId;
-      eligibleEngineer(lookup, sample.reviewerId, '主审核人');
-      assertIndependent(sample, sample.reviewerId);
+      sample.makerId = eligibleEngineer(lookup, sample.makerId ?? sample.intakeId, '接单／制作人');
+      assignSampleReviewer(sample, config, lookup);
       sample.status = 'pending_production';
       break;
     case 'editRequest':
@@ -172,9 +170,9 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
       const items = resolveSampleItems(sampleItems(body.items, true), productLookup);
       const pending = body.resolveLegacyTorque === true ? undefined : sample.unassignedTorque;
       if (JSON.stringify(sampleItems(sample.items, true)) === JSON.stringify(items) && sample.unassignedTorque === pending) break;
-      if (['pending_inspection', 'pending_review', 'pending_shipment'].includes(sample.status)) {
+      if (['pending_review', 'pending_shipment'].includes(sample.status)) {
         if (!note) fail(400, '请填写技术变更原因');
-        resetRound(sample, config);
+        resetRound(sample, config, lookup);
       }
       sample.items = items;
       sample.unassignedTorque = pending;
@@ -185,67 +183,82 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
       break;
     case 'start':
       checkReady(sample.items, sample.unassignedTorque);
-      sample.items = resolveSampleItems(sample.items, productLookup, true);
       sample.status = 'in_production';
       break;
     case 'finishProduction': {
-      field(note, '制作备注', 1000);
-      if (sample.status === 'pending_production') {
-        checkReady(sample.items, sample.unassignedTorque);
-        sample.items = resolveSampleItems(sample.items, productLookup, true);
+      if (body.confirm !== true) fail(400, '请确认由本人制作签字');
+      const submitted = body.items ?? sample.items;
+      if (!Array.isArray(submitted) || submitted.length !== sample.items.length) fail(400, '请填写当前样品的制作结果');
+      const items = sampleItems(submitted.map((item, index) => ({ ...sample.items[index], ...obj(item) })), true);
+      const expected = sample.items.map((item, index) => productionSpec({
+        ...item, quantity: item.quantity ?? items[index].quantity,
+      }));
+      if (JSON.stringify(items.map(productionSpec)) !== JSON.stringify(expected)) {
+        fail(400, '完工签字只能记录制作结果和补填空白数量');
       }
-      const items = sampleItems(body.items ?? sample.items, true);
-      if (JSON.stringify(items.map(productionSpec)) !== JSON.stringify(sample.items.map(productionSpec))) {
-        fail(400, '签字前请先通过「更新制作要求」保存型号、规格或数量变更');
-      }
+      checkReady(items, sample.unassignedTorque);
       sample.items = items.map((item, index) => ({
         ...item, productName: sample.items[index].productName, productNumber: sample.items[index].productNumber,
       }));
-      sample.status = 'pending_inspection';
+      sample.reviewerId = selectSampleReviewer(sample, config, lookup);
+      sample.status = 'pending_review';
       signature = 'production';
       break;
     }
-    case 'inspect':
-      inspected = inspect(sample, body, config, note);
-      signature = 'inspection';
-      break;
     case 'approve':
-      assertIndependent(sample, actor.id);
-      if (!sample.history.some(row => row.round === round && row.signature === 'production') ||
-        !sample.history.some(row => row.round === round && row.signature === 'inspection') ||
-        sample.items.some(item => item.inspection !== 'pass')) fail(409, '当前轮次制作及检验签字不完整');
+      if (body.confirm !== true) fail(400, '请确认由本人审核签字');
+      if (!sample.history.some(row => row.round === round && row.signature === 'production' && row.actorId === sample.makerId)) {
+        fail(409, '当前轮次制作签字不完整');
+      }
       sample.status = 'pending_shipment';
       signature = 'review';
       break;
     case 'returnReview':
       field(note, '退回原因', 1000);
-      resetRound(sample, config);
+      resetRound(sample, config, lookup);
       break;
     case 'reassignReview': {
-      const reviewerId = eligibleEngineer(lookup, body.userId, '审核人');
-      if (![config.reviewerId, ...config.backupIds].includes(reviewerId) || reviewerId === sample.reviewerId) {
-        fail(400, '请选择已配置的其他审核人');
+      const reviewerId = field(body.userId, '审核人', 120);
+      if (reviewerId === sample.makerId) fail(400, '审核人须与制作人不同');
+      if (!canTakeOverSampleReview(sample, lookup(reviewerId))) {
+        fail(400, '请选择其他已启用的管理员或拥有样品工程权限的人员');
       }
       field(note, '改派原因', 1000);
-      assertIndependent(sample, reviewerId);
       sample.reviewerId = reviewerId;
       break;
     }
     case 'reassign':
-      reassign(sample, body, lookup, note);
+      reassign(sample, body, config, lookup, note);
       break;
     case 'ship':
       if (!sample.history.some(row => row.round === round && row.signature === 'review')) fail(409, '当前轮次尚未审核签字');
-      sample.business.trackingNo = field(body.trackingNo, '顺丰单号', 160);
-      sample.shippedOn = sampleDate(body.shippedOn, '寄样日期') ?? today;
+      sample.business.trackingNo = sampleTrackingNo(body.trackingNo);
+      sample.shippedOn = sampleShippedOn(body.shippedOn, today);
       sample.status = 'shipped';
       break;
-    case 'followUp':
-      sample.business = { trackingNo: sample.business.trackingNo, ...sampleBusiness(body) };
+    case 'correctShipment': {
+      field(note, '更正原因', 1000);
+      const submitted = optional(body.trackingNo, '顺丰单号', 160);
+      const trackingNo = submitted === sample.business.trackingNo ? submitted : sampleTrackingNo(submitted);
+      const shippedOn = sampleShippedOn(body.shippedOn, today, true);
+      if (trackingNo === sample.business.trackingNo && shippedOn === sample.shippedOn) fail(400, '顺丰单号和实际寄出日没有变化');
+      sample.business.trackingNo = trackingNo;
+      sample.shippedOn = shippedOn;
       break;
-    case 'complete':
+    }
+    case 'followUp':
+      followUp = sampleFollowUp(body, today);
+      sample.business = { ...sample.business, ...followUp };
+      break;
+    case 'complete': {
+      const closureResult = SAMPLE_CLOSURE_RESULTS.find(result => result === body.closureResult);
+      if (!closureResult) fail(400, '请选择结案结果');
+      const closureNote = optional(body.closureNote, '结案说明', 1000);
+      if (closureResult === '其他' && !closureNote) fail(400, '请填写结案说明');
+      sample.business = { ...sample.business, closureResult, closureNote, nextFollowUpOn: undefined };
       sample.status = 'completed';
       break;
+    }
   }
-  return { round, note, signature, inspected };
+  return { round, note, signature, followUp };
 }

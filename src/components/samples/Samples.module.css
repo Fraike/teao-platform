@@ -1,5 +1,6 @@
 .page { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 1520px; min-width: 0;
   margin-inline: auto; padding: clamp(14px, 2.3vw, 28px); box-sizing: border-box; container: sample-page / inline-size; }
+.shipmentPage { max-width: 1800px; }
 .pageHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
 .pageHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
 .pageTitle:global(.ant-typography) { margin: 0; font-size: clamp(21px, 2.25vw, 26px); line-height: 1.3; }
@@ -25,7 +26,14 @@
 .itemControls { display: flex; justify-content: flex-end; gap: 8px; }
 .historyTitle { display: block; margin-bottom: 4px; }
 .values { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approvalContent { max-width: min(420px, 76vw); max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
+.customerName { display: block; white-space: normal; overflow-wrap: anywhere; }
 .modelSummary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.specQuantity { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.specQuantity > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.shipmentItems { list-style: none; padding: 0; margin: 0; }
+.shipmentItems > li + li { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--ant-color-border-secondary, #e7ebf0); }
+.shipmentModel { display: block; font-size: 12px; }
 .submitError { margin-bottom: 12px; }
 @media (max-width: 575px) {
   .grid { grid-template-columns: 1fr; }
@@ -79,7 +87,7 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 .mobileFlow summary { cursor: pointer; font-weight: 500; width: fit-content; padding: 6px 0; }
 
 @container (min-width: 570px) {
-  .requestItemRow { grid-template-columns: minmax(128px, 1.3fr) minmax(135px, 1fr) minmax(54px, .48fr) minmax(100px, 1.05fr) auto; }
+  .requestItemRow { grid-template-columns: minmax(128px, 1.3fr) minmax(135px, 1fr) minmax(64px, .48fr) auto; }
   .requestItemRow > button { align-self: end; margin-block-end: 6px; }
 }
 @container (min-width: 660px) {

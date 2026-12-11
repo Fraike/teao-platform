@@ -6,7 +6,7 @@ import { sampleModelMatchKey, sampleModelOptions, samplesApi, type SampleModelOp
 import { SampleProductPicker } from './SampleProductPicker';
 import styles from './Samples.module.css';
 
-interface Props { mode: 'request' | 'technical' | 'production' }
+interface Props { mode: 'request' | 'technical' | 'production'; missingQuantities?: number[] }
 
 const technicalFields = [['actualModel', '制作型号'], ['partNo', '料号']] as const;
 const productionFields = [
@@ -47,7 +47,7 @@ function SampleProductField({ index, id, onChange, catalog, catalogError, techni
     {candidates.length > 1 ? <Select aria-label="确认制作商品" placeholder="确认制作商品" value={item?.productId}
       options={candidates.map(product => ({ value: product.id, label: product.number + ' · ' + product.name }))}
       onChange={productId => pick(candidates.find(product => product.id === productId))} /> :
-      item?.productName && <Typography.Text type="secondary">{item.productName} · {item.productNumber}</Typography.Text>}</>;
+      technical && item?.productName && <Typography.Text type="secondary">{item.productName} · {item.productNumber}</Typography.Text>}</>;
 }
 
 function TorqueInput({ id, value = '', onChange, readOnly }: {
@@ -66,7 +66,7 @@ function TorqueInput({ id, value = '', onChange, readOnly }: {
   </Space.Compact>;
 }
 
-export function SampleItemFields({ mode }: Props) {
+export function SampleItemFields({ mode, missingQuantities }: Props) {
   const production = mode === 'production';
   const [catalog, setCatalog] = useState<SampleModelOption[]>();
   const [catalogError, setCatalogError] = useState(false);
@@ -78,6 +78,7 @@ export function SampleItemFields({ mode }: Props) {
     }).catch(() => { if (!controller.signal.aborted) setCatalogError(true); });
     return () => controller.abort();
   }, [production]);
+  const displayedMeasurements = production ? productionFields.filter(([field]) => field !== 'material') : productionFields;
   return <Form.List name="items" rules={[{ validator: (_, rows: unknown[]) =>
     rows?.length && rows.length <= 40 ? Promise.resolve() : Promise.reject(new Error('请填写 1–40 行样品明细')) }]}>
     {(fields, { add, remove }, { errors }) => <>
@@ -90,26 +91,28 @@ export function SampleItemFields({ mode }: Props) {
           <Form.Item name={[name, 'requestedTorque']} label="需求扭矩">
             <TorqueInput readOnly={production} />
           </Form.Item>
-          <Form.Item name={[name, 'quantity']} label="数量">
-            <InputNumber readOnly={production} min={1} precision={0} />
+          <Form.Item name={[name, 'quantity']} label="数量"
+            rules={missingQuantities?.includes(name) ? [{ required: true, message: '请填写数量' }] : undefined}>
+            <InputNumber readOnly={production && !missingQuantities?.includes(name)} min={1} precision={0} />
           </Form.Item>
-          {mode === 'request' && <Form.Item name={[name, 'spec']} label="需求规格">
-            <Input maxLength={500} placeholder="补充说明（选填）" />
-          </Form.Item>}
           {!production && fields.length > 1 && <Button type="link" danger aria-label={'移除第' + (name + 1) + '项明细'}
             onClick={() => remove(name)}>移除</Button>}
         </div>
-        <Form.Item name={[name, 'productId']} hidden><Input /></Form.Item>
-        <Form.Item name={[name, 'productName']} hidden><Input /></Form.Item>
-        <Form.Item name={[name, 'productNumber']} hidden><Input /></Form.Item>
-        <Form.Item name={[name, 'torqueSource']} hidden><Input /></Form.Item>
+        {!production && <>
+          <Form.Item name={[name, 'productId']} hidden><Input /></Form.Item>
+          <Form.Item name={[name, 'productName']} hidden><Input /></Form.Item>
+          <Form.Item name={[name, 'productNumber']} hidden><Input /></Form.Item>
+          <Form.Item name={[name, 'torqueSource']} hidden><Input /></Form.Item>
+          <Form.Item name={[name, 'spec']} hidden><Input /></Form.Item>
+        </>}
         {mode !== 'request' && <Card size="small" title="制作参数">
           <div className={styles.grid}>
-            <Form.Item name={[name, 'spec']} label="需求规格"><Input readOnly={production} maxLength={500} /></Form.Item>
-            {technicalFields.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
-              <Input readOnly={production} maxLength={100} />
-            </Form.Item>)}
-            {productionFields.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
+            {!production && <>
+              {technicalFields.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
+                <Input maxLength={100} />
+              </Form.Item>)}
+            </>}
+            {displayedMeasurements.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
               <Input maxLength={field === 'material' ? 500 : 80} />
             </Form.Item>)}
           </div>

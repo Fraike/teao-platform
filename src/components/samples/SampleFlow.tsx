@@ -1,13 +1,13 @@
 import { Card, Typography } from 'antd';
-import { SAMPLE_PRIMARY_REVIEWER_NAME, SAMPLE_STAGE_LABELS, SAMPLE_STAGES } from '../../../server/shared/sample-access.ts';
+import { SAMPLE_STAGE_LABELS, SAMPLE_STAGES } from '../../../server/shared/sample-access.ts';
 import type { SampleStatus } from '../../types/samples';
 import styles from './Samples.module.css';
 
 const steps = [
   { key: 'draft', title: '填写需求', text: '发起人核对产品、扭矩和数量。' },
-  { key: 'making', title: SAMPLE_STAGE_LABELS.making, text: '工程分派，制作人核对商品和数量后完工签字。' },
-  { key: 'confirming', title: SAMPLE_STAGE_LABELS.confirming, text: '检验人先签字，合格后由' + SAMPLE_PRIMARY_REVIEWER_NAME + '或改派审核人签字。' },
-  { key: 'sending', title: SAMPLE_STAGE_LABELS.sending, text: '审核通过后，跟单负责人或管理员登记顺丰单号。' },
+  { key: 'making', title: SAMPLE_STAGE_LABELS.making, text: '接单／制作人按需求型号和数量完成样品后签字。' },
+  { key: 'confirming', title: SAMPLE_STAGE_LABELS.confirming, text: '制作签字后，由审核人核对样品并签字。' },
+  { key: 'sending', title: SAMPLE_STAGE_LABELS.sending, text: '审核通过后，工程人员、管理员或跟单负责人登记顺丰单号。' },
   { key: 'sent', title: SAMPLE_STAGE_LABELS.sent, text: '整单已寄出，在详情中记录业务跟进。' },
 ];
 
@@ -21,7 +21,7 @@ function FlowSteps({ status }: { status?: SampleStatus }) {
       </li>)}
     </ol>
     <Typography.Text type="secondary" className={styles.flowNote}>
-      检验不合格、审核退回或寄出前发生技术变更，回到待制作并重新签字。
+      审核退回后，样品单回到待制作，制作人处理后重新签字。
     </Typography.Text>
   </>;
 }

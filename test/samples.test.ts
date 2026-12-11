@@ -90,6 +90,71 @@ test('incomplete sample drafts are private and only a successful submission clea
   } finally { db.close(); }
 });
 
+test('a reviewer can make a sample and the assigned backup reviews it', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    const existing = store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    expectStatus(() => store.configure(admin, { intakeId: reviewer.id, reviewerId: reviewer.id, backupIds: [] }), 400);
+    assert.deepEqual(store.configuration(), existing);
+    const request = {
+      customer: '测试客户', recipient: { name: '收件人', phone: '13800138000', address: '测试地址' }, items: [{ model: 'RD-T015', quantity: 1 }],
+    };
+    store.configure(admin, { intakeId: reviewer.id, reviewerId: reviewer.id, backupIds: [backup.id] });
+    const assigned = store.create(sales, request);
+    assert.equal(assigned.makerId, reviewer.id);
+    assert.equal(assigned.reviewerId, backup.id);
+    const finished = store.act(reviewer, assigned.id, { action: 'finishProduction', version: assigned.version, confirm: true });
+    assert.equal(finished.status, 'pending_review');
+    expectStatus(() => store.act(reviewer, assigned.id, { action: 'approve', version: finished.version, confirm: true }), 403);
+    expectStatus(() => store.act(backup, assigned.id, { action: 'approve', version: finished.version }), 400);
+    const approved = store.act(backup, assigned.id, { action: 'approve', version: finished.version, confirm: true });
+    assert.equal(approved.status, 'pending_shipment');
+    assert.equal(store.act(sales, assigned.id, { action: 'ship', version: approved.version, trackingNo: '755123456789', shippedOn: '2026-12-08' }).shippedOn, '2026-12-08');
+  } finally { db.close(); }
+});
+
+test('old inspection tasks move to review only with a current production signature', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const seed = (id: string, signed: boolean) => {
+      const event = { action: 'finishProduction', signature: 'production', actorId: maker.id, round: signed ? 2 : 1, version: 3 };
+      db.prepare('INSERT INTO samples (id, body) VALUES (?, ?)').run(id, JSON.stringify({
+        id, number: id, status: 'pending_inspection', round: 2, version: 4, makerId: maker.id,
+        reviewerId: reviewer.id, inspectorId: intake.id, creatorId: sales.id, history: [event],
+        items: [{ model: 'RD-T015', quantity: 1 }], business: {}, attachments: [], recipient: {},
+      }));
+      db.prepare('INSERT INTO sample_tasks VALUES (?, ?, ?, ?, ?, ?, NULL)')
+        .run(id, id, 'pending_inspection', intake.id, '2:4', '2026-12-07T04:00:00Z');
+    };
+    seed('signed', true);
+    seed('unsigned', false);
+    const reopened = createSampleStore(db, lookup);
+    const signed = reopened.detail(reviewer, 'signed');
+    assert.equal(signed.status, 'pending_review');
+    assert.equal(signed.history[0].signature, 'production');
+    assert.equal(reopened.detail(admin, 'unsigned').status, 'pending_production');
+    assert.equal(reopened.pending(intake).total, 0);
+    assert.equal(reopened.pending(reviewer).total, 1);
+    assert.equal(createSampleStore(db, lookup).detail(reviewer, 'signed').version, signed.version);
+    const approved = reopened.act(reviewer, 'signed', { action: 'approve', version: signed.version, confirm: true });
+    assert.equal(approved.status, 'pending_shipment');
+    assert.equal(reopened.act(admin, 'signed', { action: 'ship', version: approved.version, trackingNo: 'SF1234567890123' }).status, 'shipped');
+    db.prepare('INSERT INTO samples (id, body) VALUES (?, ?)').run('unclaimed', JSON.stringify({
+      id: 'unclaimed', number: 'unclaimed', status: 'pending_intake', round: 1, version: 1,
+      intakeId: intake.id, creatorId: sales.id, items: [{ model: 'RD-T015', quantity: 1 }],
+      business: {}, attachments: [], recipient: {}, history: [],
+    }));
+    const claim = { action: 'assign', version: 1 };
+    expectStatus(() => reopened.act(maker, 'unclaimed', claim), 403);
+    const claimed = reopened.act(intake, 'unclaimed', claim);
+    assert.equal(claimed.status, 'pending_production');
+    assert.equal(claimed.makerId, intake.id);
+  } finally { db.close(); }
+});
+
 test('versioned whole-order signatures gate shipping and protect business fields', () => {
   const db = new Database(':memory:');
   const store = createSampleStore(db, lookup, () => new Date('2026-12-07T04:00:00Z'), products);
@@ -103,63 +168,116 @@ test('versioned whole-order signatures gate shipping and protect business fields
     const id = created.id;
     let version = created.version;
     const act = (user: ReturnType<typeof actor>, action: string, data = {}) => {
-      const result = store.act(user, id, { ...data, action, version });
+      const result = store.act(user, id, { confirm: action === 'finishProduction' ? true : undefined, ...data, action, version });
       version = result.version;
       return result;
     };
-    assert.equal(created.status, 'pending_intake');
+    assert.equal(created.status, 'pending_production');
+    assert.equal(created.makerId, intake.id);
     assert.equal(created.items[0].quantity, undefined);
     assert.equal(store.detail(intake, id).recipient.address, '测试地址');
     expectStatus(() => store.detail(stranger, id), 404);
     expectStatus(() => act(sales, 'ship', { shippedOn: '2026-12-08' }), 403);
     act(admin, 'reassign', { target: 'sales', userId: otherSales.id, note: '交接' });
     act(admin, 'reassign', { target: 'sales', userId: sales.id, note: '归还' });
-    act(admin, 'assign', { makerId: maker.id, inspectorId: maker.id });
+    const reassigned = act(admin, 'reassign', { target: 'maker', userId: maker.id, note: '制作交接' });
+    assert.equal(reassigned.intakeId, maker.id);
+    assert.equal(reassigned.makerId, maker.id);
+    expectStatus(() => act(maker, 'finishProduction', { confirm: false, items: [{ quantity: 2 }, { quantity: 2 }] }), 400);
     expectStatus(() => act(maker, 'finishProduction', { note: '完成' }), 400);
+    assert.equal(store.list(maker, { view: 'engineering', page: 1 }).rows[0].myTask, true);
+    assert.equal(store.list(intake, { view: 'engineering', page: 1 }).rows[0].myTask, false);
     const item2 = { ...definition, model: 'RD-T018', actualModel: 'RD-T018-1', productId: 'P18' };
-    const items = [definition, item2];
-    act(intake, 'editTechnical', { items: [{ ...definition, productId: undefined }, item2] });
-    expectStatus(() => act(maker, 'finishProduction', { note: '完成' }), 400);
-    expectStatus(() => act(intake, 'editTechnical', { items: [{ ...definition, productId: 'unknown' }, item2] }), 400);
-    act(intake, 'editTechnical', { items });
+    act(maker, 'editTechnical', { items: [{ ...definition, quantity: undefined, productId: undefined, material: '旧单物料' }, item2] });
+    expectStatus(() => act(maker, 'finishProduction'), 400);
+    expectStatus(() => act(maker, 'editTechnical', { items: [{ ...definition, productId: 'unknown' }, item2] }), 400);
     expectStatus(() => store.act(maker, id, { action: 'start', version: version - 1 }), 409);
-    act(maker, 'finishProduction', { items, note: '已制作', uploads: [png] });
+    expectStatus(() => act(maker, 'finishProduction', { items: [{ ...definition, productId: 'unknown' }, item2], note: '完成' }), 400);
+    expectStatus(() => act(maker, 'finishProduction', { items: [definition, { ...item2, productId: 'P15' }], note: '完成' }), 400);
+    expectStatus(() => act(maker, 'finishProduction', { items: [{ quantity: 2 }, { quantity: 3 }] }), 400);
+    const finished = act(maker, 'finishProduction', { items: [{ quantity: 2, actualTorque: '700-800', oilAmount: '0.21g' }, {}], uploads: [png] });
+    assert.equal(finished.status, 'pending_review');
+    assert.equal(finished.items[0].productId, undefined);
+    assert.equal(finished.items[0].quantity, 2);
+    assert.equal(finished.items[0].model, 'RD-T015');
+    assert.equal(finished.items[0].material, '旧单物料');
+    assert.equal(finished.history.at(-1)?.note, undefined);
+    assert.equal(finished.items[0].actualTorque, '700-800');
+    assert.equal(finished.items[0].oilAmount, '0.21g');
     const file = store.detail(intake, id).attachments[0];
     assert.equal(store.list(admin, { view: 'engineering', status: 'confirming', page: 1 }).total, 1);
-    expectStatus(() => act(reviewer, 'approve'), 403);
+    expectStatus(() => act(maker, 'approve'), 403);
     assert.deepEqual(store.attachment(intake, id, file.id).bytes, Buffer.from(png.base64, 'base64'));
     expectStatus(() => store.attachment(otherSales, id, file.id), 404);
     expectStatus(() => act(reviewer, 'inspect', { results: ['pass', 'pass'] }), 403);
     expectStatus(() => act(admin, 'inspect', { results: ['pass', 'pass'] }), 403);
-    act(maker, 'inspect', { results: ['pass', 'fail'], note: '第二项返工' });
+    const returned = act(reviewer, 'returnReview', { note: '第二项返工' });
     assert.equal(store.detail(intake, id).status, 'pending_production');
+    assert.ok(store.detail(sales, id).actions.includes('editRequest'));
+    const edited = act(sales, 'editRequest', { customer: returned.customer, recipient: store.detail(sales, id).recipient,
+      items: [returned.items[0], { ...returned.items[1], requestedTorque: '750 gf·cm' }] });
+    assert.equal(edited.items[1].requestedTorque, '750 gf·cm');
+    assert.equal(edited.round, returned.round);
     act(maker, 'start');
-    act(maker, 'finishProduction', { items, note: '返工完成' });
-    act(maker, 'inspect', { results: ['pass', 'pass'] });
+    act(maker, 'finishProduction', { note: '返工完成' });
     act(admin, 'reassignReview', { userId: backup.id, note: '请假' });
     expectStatus(() => act(reviewer, 'approve'), 403);
     expectStatus(() => act(admin, 'approve'), 403);
-    act(backup, 'approve');
-    act(intake, 'editTechnical', { items: [{ ...definition, quantity: 3 }, item2], note: '客户数量变更' });
+    act(backup, 'approve', { confirm: true });
+    act(admin, 'editTechnical', { items: [{ ...definition, quantity: 3 }, item2], note: '客户数量变更' });
     expectStatus(() => act(sales, 'ship', { shippedOn: '2026-12-08' }), 403);
     assert.equal(store.detail(intake, id).history.filter(row => row.signature === 'review').length, 1);
     act(maker, 'start');
     act(maker, 'finishProduction', { items: [{ ...definition, quantity: 3 }, item2], note: '重制完成' });
-    act(maker, 'inspect', { results: ['pass', 'pass'] });
-    act(reviewer, 'approve');
+    act(reviewer, 'approve', { confirm: true });
+    assert.ok(!store.list(otherSales, { view: 'sales', page: 1 }).rows[0].actions?.includes('ship'));
     expectStatus(() => act(otherSales, 'ship', { shippedOn: '2026-12-08' }), 403);
     expectStatus(() => act(admin, 'ship', { trackingNo: '   ' }), 400);
+    expectStatus(() => act(admin, 'ship', { trackingNo: '随手输入' }), 400);
+    expectStatus(() => act(admin, 'ship', { trackingNo: 'SF1234567890123', shippedOn: '2026-12-08' }), 400);
     assert.equal(store.detail(admin, id).status, 'pending_shipment');
-    assert.equal(act(admin, 'ship', { trackingNo: 'PRIVATE-TRACK' }).shippedOn, '2026-12-07');
-    expectStatus(() => act(admin, 'ship', { trackingNo: 'PRIVATE-TRACK' }), 403);
-    act(sales, 'followUp', { nextFollowUpOn: '2026-12-10', feedback: 'PRIVATE-FEEDBACK' });
+    const originalTracking = 'SF1234567890123', correctedTracking = 'SF2234567890123';
+    assert.equal(act(intake, 'ship', { trackingNo: 'sf 123 456 789 0123' }).shippedOn, '2026-12-07');
+    expectStatus(() => act(admin, 'ship', { trackingNo: originalTracking }), 403);
+    expectStatus(() => act(intake, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06', note: '更正' }), 403);
+    expectStatus(() => act(sales, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06' }), 400);
+    const corrected = act(sales, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06', note: 'PRIVATE-CORRECTION' });
+    assert.equal(corrected.status, 'shipped');
+    assert.equal(corrected.shippedOn, '2026-12-06');
+    assert.equal(corrected.business?.trackingNo, correctedTracking);
+    assert.equal((corrected.history.at(-1)?.changes?.before.business as {trackingNo: string}).trackingNo, originalTracking);
+    expectStatus(() => act(sales, 'followUp', { result: ' ' }), 400);
+    expectStatus(() => act(sales, 'followUp', { result: '已联系', followedOn: '2026-12-07', nextFollowUpOn: '2026-12-06' }), 400);
+    const first = act(sales, 'followUp', { result: '已联系客户', nextFollowUpOn: '2026-12-10', feedback: 'PRIVATE-FEEDBACK' });
+    assert.equal(first.followUps?.[0]?.followedOn, '2026-12-07');
+    const saved = db.prepare('SELECT body FROM samples WHERE id=?').get(id) as { body: string };
+    const legacy = JSON.parse(saved.body);
+    delete legacy.history.at(-1).followUp;
+    db.prepare('UPDATE samples SET body=? WHERE id=?').run(JSON.stringify(legacy), id);
+    const second = act(sales, 'followUp', { followedOn: '2026-12-07', nextFollowUpOn: '2026-12-12', result: '客户准备试装' });
+    assert.deepEqual(second.followUps?.map(row => row.result), ['已联系客户', '客户准备试装']);
+    assert.equal(second.business?.nextFollowUpOn, '2026-12-12');
+    const third = act(sales, 'followUp', { followedOn: '2026-12-07', nextFollowUpOn: '2026-12-12', result: '客户准备试装' });
+    assert.equal(third.followUps?.length, 3);
     const engineer = store.detail(intake, id);
-    assert.doesNotMatch(JSON.stringify(engineer), /PRIVATE-/);
-    assert.equal(store.detail(admin, id).business?.trackingNo, 'PRIVATE-TRACK');
+    assert.doesNotMatch(JSON.stringify(engineer), /PRIVATE-|SF[12]234567890123/);
+    assert.equal(store.detail(admin, id).business?.trackingNo, correctedTracking);
     assert.equal(store.list(admin, { view: 'sales', page: 1 }).total, 1);
-    assert.equal(store.detail(otherSales, id).business?.feedback, 'PRIVATE-FEEDBACK');
+    assert.equal(store.detail(otherSales, id).followUps?.[0]?.feedback, 'PRIVATE-FEEDBACK');
     assert.equal(store.list(intake, { view: 'engineering', model: 'rd-t018', status: 'shipped', page: 1 }).total, 1);
-    assert.equal(act(sales, 'complete').status, 'completed');
+    expectStatus(() => act(sales, 'complete'), 400);
+    expectStatus(() => act(sales, 'complete', { closureResult: '其他' }), 400);
+    const closed = act(sales, 'complete', { closureResult: '其他', closureNote: 'PRIVATE-CLOSURE' });
+    assert.equal(closed.status, 'completed');
+    assert.equal(closed.business?.closureResult, '其他');
+    assert.equal(closed.business?.closureNote, 'PRIVATE-CLOSURE');
+    assert.equal(closed.business?.nextFollowUpOn, undefined);
+    assert.equal(store.list(admin, { view: 'sales', status: 'completed', page: 1 }).rows[0]?.id, id);
+    assert.equal(store.list(admin, { view: 'sales', status: 'shipped', page: 1 }).total, 0);
+    assert.equal(closed.followUps?.[2]?.nextFollowUpOn, '2026-12-12');
+    assert.equal(store.pending(sales).total, 0);
+    assert.doesNotMatch(JSON.stringify(store.detail(intake, id)), /PRIVATE-|客户准备试装/);
+    expectStatus(() => act(sales, 'followUp', { result: '结案后补录' }), 403);
     expectStatus(() => store.create(stranger, { sourceId: id }), 404);
     const resend = store.create(intake, { sourceId: id, items: [{ ...definition, requestedTorque: '750 gf·cm' }, item2] });
     assert.equal(resend.sourceId, id);
@@ -168,7 +286,7 @@ test('versioned whole-order signatures gate shipping and protect business fields
     assert.equal(resend.recipient.address, '测试地址');
     assert.equal(resend.recipient.email, undefined);
     assert.equal(store.detail(admin, resend.id).recipient.email, 'sample@example.test');
-    assert.equal(resend.status, 'pending_intake');
+    assert.equal(resend.status, 'pending_production');
     assert.equal(resend.items[0].requestedTorque, '750 gf·cm');
     assert.equal(resend.items[0].actualModel, undefined);
     assert.equal(resend.history.length, 1);
@@ -189,7 +307,7 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
     const row = store.create(sales, { customer: '测试客户', recipient: { name: '测试收件人', phone: '13800138000' },
       items: [{ model: 'RD-T015' }], dueOn: '2026-12-05' });
-    let snapshot = store.act(intake, row.id, { action: 'assign', version: row.version, makerId: maker.id, inspectorId: maker.id });
+    let snapshot = store.act(admin, row.id, { action: 'reassign', version: row.version, target: 'maker', userId: maker.id, note: '制作交接' });
     let pauseBeforeSend = false;
     const marker = fileURLToPath(import.meta.url);
     const worker = createSampleReminderWorker(store, lookup, {
@@ -226,12 +344,12 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     assert.equal(messages.length, 2);
     assert.match(messages[1], /逾期/);
     assert.match(store.pending(maker).data[0].title, /逾期/);
-    snapshot = store.act(intake, row.id, { action: 'editTechnical', version: snapshot.version, items: [definition] });
+    snapshot = store.act(maker, row.id, { action: 'editTechnical', version: snapshot.version, items: [definition] });
     snapshot = store.act(maker, row.id, { action: 'start', version: snapshot.version });
-    store.act(maker, row.id, { action: 'finishProduction', version: snapshot.version, note: '制作完成' });
+    store.act(maker, row.id, { action: 'finishProduction', version: snapshot.version, confirm: true, note: '制作完成' });
     await worker.drain();
     assert.equal(messages.length, 3);
-    assert.match(messages[2], /待检验/);
+    assert.match(messages[2], /待审核/);
     assert.equal(messages.filter(message => /逾期/.test(message)).length, 1);
   } finally {
     db.close();

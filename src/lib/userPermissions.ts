@@ -24,7 +24,7 @@ export const USER_PERMISSION_SECTIONS: UserPermissionSection[] = [
     key: "actions", title: "页面内操作", description: "单独授权需要额外开放的操作。",
     permissions: [
       { key: SAMPLE_SALES, label: "样品业务清单", description: "查看业务清单。作为跟单负责人时可登记出货及跟进。", requires: SAMPLE_ACCESS },
-      { key: SAMPLE_ENGINEERING, label: "样品工程清单", description: "查看工程清单，按分派接单、制作、检验或审核。", requires: SAMPLE_ACCESS },
+      { key: SAMPLE_ENGINEERING, label: "样品工程清单", description: "查看工程清单、接单制作、审核及登记寄出。同一张单的制作人与审核人须为不同人员。", requires: SAMPLE_ACCESS },
       ...(assemblySchedulingAvailable ? [{ key: "production_schedule", label: "PMC 装配排单", description: "读取订单与库存、调整并发布装配日计划。", requires: "production" }] : []),
       { key: "production_import", label: "生产日报导入", description: "导入 Excel 并全量覆盖日报数据，需先开通生产管理。", requires: "production" },
       { key: "product_drawing_manage", label: "商品图纸管理", description: "上传、确认后直接发布和停用商品图纸，无需审核。" },

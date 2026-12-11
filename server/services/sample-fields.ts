@@ -1,6 +1,6 @@
 import { fail, field, obj } from './engineering-change-rules.ts';
-import type { SampleBusiness, SampleItem, SampleProduct, SampleRecipient } from '../../src/types/samples.ts';
-import { nextSampleDate, SAMPLE_EMAIL_PATTERN, validSamplePhone } from '../shared/sample-access.ts';
+import type { SampleFollowUp, SampleItem, SampleProduct, SampleRecipient } from '../../src/types/samples.ts';
+import { nextSampleDate, normalizeSampleTrackingNo, SAMPLE_EMAIL_PATTERN, SAMPLE_TRACKING_PATTERN, validSamplePhone } from '../shared/sample-access.ts';
 
 export type SampleProductLookup = (id: string) => SampleProduct | undefined;
 
@@ -56,13 +56,10 @@ export function sampleItems(input: unknown, engineering: boolean): SampleItem[] 
   });
 }
 
-export function resolveSampleItems(items: SampleItem[], lookup: SampleProductLookup, required = false) {
+export function resolveSampleItems(items: SampleItem[], lookup: SampleProductLookup) {
   const resolved = new Map<string, SampleProduct>();
   return items.map(item => {
-    if (!item.productId) {
-      if (required) fail(400, '开工前请为每项明细选择商品');
-      return { ...item, productName: undefined, productNumber: undefined };
-    }
+    if (!item.productId) return { ...item, productName: undefined, productNumber: undefined };
     const product = resolved.get(item.productId) ?? lookup(item.productId);
     if (!product) fail(400, '该商品当前不可用，请重新选择');
     resolved.set(item.productId, product);
@@ -70,10 +67,26 @@ export function resolveSampleItems(items: SampleItem[], lookup: SampleProductLoo
   });
 }
 
-export function sampleBusiness(row: Record<string, unknown>): Omit<SampleBusiness, 'trackingNo'> {
+export function sampleFollowUp(row: Record<string, unknown>, today: string): SampleFollowUp {
+  const followedOn = sampleDate(row.followedOn, '跟进日期') ?? today;
+  const nextFollowUpOn = sampleDate(row.nextFollowUpOn, '下次跟进日');
+  if (nextFollowUpOn && nextFollowUpOn < followedOn) fail(400, '下次跟进日不能早于本次跟进日期');
   return {
-    followedOn: sampleDate(row.followedOn, '跟进日期'), nextFollowUpOn: sampleDate(row.nextFollowUpOn, '下次跟进日'),
-    result: optional(row.result, '跟进结果', 240), feedback: optional(row.feedback, '客户反馈', 1000),
+    followedOn, nextFollowUpOn,
+    result: field(row.result, '跟进结果', 240), feedback: optional(row.feedback, '客户反馈', 1000),
     remark: optional(row.remark, '业务备注', 1000),
   };
+}
+
+export function sampleTrackingNo(value: unknown) {
+  const normalized = normalizeSampleTrackingNo(field(value, '顺丰单号', 160));
+  if (!SAMPLE_TRACKING_PATTERN.test(normalized)) fail(400, '顺丰单号须为 SF 加 13 位数字，或 12 位纯数字');
+  return normalized;
+}
+
+export function sampleShippedOn(value: unknown, today: string, required = false) {
+  const date = sampleDate(value, '实际寄出日');
+  if (!date && required) fail(400, '请填写实际寄出日');
+  if (date && date > today) fail(400, '实际寄出日不能晚于今天');
+  return date ?? today;
 }

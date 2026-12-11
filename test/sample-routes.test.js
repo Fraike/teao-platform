@@ -11,17 +11,18 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 process.env.DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'teao-sample-http-'));
 process.env.JWT_SECRET = 'sample-http-fixture-secret-for-local-tests';
-const named = { engineer: '符立超', secondIntake: '张佑铖', reviewer: '邓世艺' };
-const users = ['sales', 'engineer', 'secondIntake', 'reviewer', 'otherEngineer', 'other', 'admin'].map(id => ({
-  id, name: named[id] ?? id, username: id, role: id === 'admin' ? 'admin' : 'user', status: 'active', passwordVersion: 0,
+const named = { engineer: '符立超', secondIntake: '张佑铖', reviewer: '邓世艺', otherEngineer: '王文涛', disabledEngineer: '停用工程账号' };
+const users = ['sales', 'engineer', 'secondIntake', 'reviewer', 'otherEngineer', 'disabledEngineer', 'other', 'admin'].map(id => ({
+  id, name: named[id] ?? id, username: id, role: id === 'admin' ? 'admin' : 'user',
+  status: id === 'disabledEngineer' ? 'disabled' : 'active', passwordVersion: 0,
   permissions: id === 'sales' ? ['samples_access', 'samples_sales'] :
-    Object.hasOwn(named, id) || id === 'otherEngineer' ? ['samples_access', 'samples_engineering'] : [],
+    Object.hasOwn(named, id) ? ['samples_access', 'samples_engineering'] : [],
 }));
 writeFileSync(path.join(process.env.DATA_DIR, 'users.json'), JSON.stringify({ users }));
 const { registerSampleRoutes } = await import('../server/routes/samples.ts');
 const { createSampleStore } = await import('../server/services/samples.ts');
 const { registerNotificationRoutes } = await import('../server/routes/notifications.js');
-const { getUserById, setUserPermission } = await import('../server/services/users.js');
+const { getUserById, listUsers, setUserPermission } = await import('../server/services/users.js');
 const { closeDB } = await import('../server/services/standard-store.js');
 
 test('sample routes honor live permissions and project private fields through the real notification entry point', async t => {
@@ -29,7 +30,7 @@ test('sample routes honor live permissions and project private fields through th
   let wakes = 0;
   const app = express();
   app.use(express.json());
-  registerSampleRoutes(app, createSampleStore(db, getUserById), () => ({
+  registerSampleRoutes(app, createSampleStore(db, getUserById, undefined, undefined, listUsers), () => ({
     wake: () => { wakes++; }, drain: async () => {},
   }));
   registerNotificationRoutes(app);
@@ -55,7 +56,10 @@ test('sample routes honor live permissions and project private fields through th
   const config = { intakeId: 'engineer', reviewerId: 'reviewer', backupIds: [] };
   assert.equal((await call('other', base)).status, 403);
   const registration = base + '/engineering-registration';
-  const record = { shippedOn: '2026-12-01', items: [{ model: 'RD-T015' }], note: '工程记录' };
+  const record = { shippedOn: '2026-12-01', items: [
+    { model: 'RD-T015', requestedTorque: '650 gf·cm', quantity: 10 },
+    { model: 'RD-T015', requestedTorque: '750 gf·cm', spec: '反向', quantity: 20 },
+  ], note: '工程记录' };
   assert.equal((await call('sales', registration, 'POST', record)).status, 403);
   assert.equal((await call('engineer', registration, 'POST', { ...record, shippedOn: undefined })).status, 400);
   const registered = await call('engineer', registration, 'POST', record);
@@ -68,7 +72,11 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal(stored.history[0].actorId, 'engineer');
   assert.equal(stored.history[0].note, '工程记录');
   assert.equal(stored.history[0].signature, undefined);
-  assert.equal((await call('admin', base + '?view=engineering')).data.data.rows[0].engineeringRegistration, true);
+  for (const view of ['sales', 'engineering']) {
+    const row = (await call('admin', base + '?view=' + view)).data.data.rows[0];
+    assert.equal(row.engineeringRegistration, true);
+    assert.deepEqual(row.itemSummaries, record.items);
+  }
   assert.equal((await call('admin', registration, 'POST', record)).status, 200);
   assert.equal(wakes, 0);
   assert.equal((await call('engineer', '/api/notifications')).data.data.some(item => item.type === 'sample'), false);
@@ -79,15 +87,25 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal((await call('admin', base + '/draft')).data.data, null);
   assert.equal((await call('sales', base + '/settings', 'PUT', config)).status, 403);
   const settings = (await call('admin', base + '/settings')).data.data;
-  assert.deepEqual(settings.intakeCandidates.map(row => row.name), ['符立超', '张佑铖']);
+  assert.deepEqual(new Set(settings.intakeCandidates.map(row => row.name)), new Set(['符立超', '张佑铖', '邓世艺', '王文涛']));
   assert.equal(settings.primaryReviewer.name, '邓世艺');
   assert.equal(settings.config, null);
-  assert.equal((await call('admin', base + '/settings', 'PUT', { ...config, intakeId: 'otherEngineer' })).status, 400);
-  assert.equal((await call('admin', base + '/settings', 'PUT', { ...config, reviewerId: 'otherEngineer' })).status, 400);
-  const alternate = await call('admin', base + '/settings', 'PUT', { intakeId: 'secondIntake', backupIds: ['otherEngineer'] });
+  for (const intakeId of ['sales', 'disabledEngineer', 'admin']) {
+    assert.equal((await call('admin', base + '/settings', 'PUT', { ...config, intakeId })).status, 400);
+  }
+  const wang = await call('admin', base + '/settings', 'PUT', { ...config, intakeId: 'otherEngineer' });
+  assert.equal(wang.status, 200);
+  assert.equal((await call('admin', base + '/settings')).data.data.config.intakeId, 'otherEngineer');
+  for (const reviewerId of ['sales', 'disabledEngineer']) {
+    assert.equal((await call('admin', base + '/settings', 'PUT', { ...config, reviewerId })).status, 400);
+  }
+  assert.equal((await call('admin', base + '/settings', 'PUT', { ...config, reviewerId: 'otherEngineer' })).status, 200);
+  assert.equal((await call('admin', base + '/settings')).data.data.primaryReviewer.id, 'otherEngineer');
+  assert.equal((await call('admin', base + '/options')).data.data.engineers.some(person => person.id === 'otherEngineer'), true);
+  const alternate = await call('admin', base + '/settings', 'PUT', { intakeId: 'secondIntake', backupIds: ['reviewer'] });
   assert.equal(alternate.status, 200);
-  assert.equal(alternate.data.data.reviewerId, 'reviewer');
-  assert.deepEqual(alternate.data.data.backupIds, ['otherEngineer']);
+  assert.equal(alternate.data.data.reviewerId, 'otherEngineer');
+  assert.deepEqual(alternate.data.data.backupIds, ['reviewer']);
   assert.equal((await call('admin', base + '/settings', 'PUT', config)).status, 200);
   assert.equal((await call('engineer', base + '?view=sales')).status, 403);
   const body = { customer: '测试客户', sampleOn: '2026-12-31', items: [{ model: 'RD-T015', requestedTorque: '700 gf·cm' }],
@@ -109,6 +127,52 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal(notice.link, '/samples?sampleId=' + id);
   assert.doesNotMatch(JSON.stringify(notice), /测试收件|private@example/);
   assert.equal((await call('engineer', base + '/' + id + '/actions', 'POST', { action: 'ship', version: 1 })).status, 403);
+  const actions = base + '/' + id + '/actions';
+  const finished = await call('engineer', actions, 'POST', { action: 'finishProduction', version: 1, confirm: true, items: [{ quantity: 1 }] });
+  assert.equal(finished.status, 200);
+  const { version: reviewVersion, reviewCandidates } = finished.data.data;
+  assert.ok(reviewCandidates.some(person => person.id === 'otherEngineer'));
+  assert.ok(reviewCandidates.some(person => person.id === 'admin'));
+  assert.ok(reviewCandidates.every(person => !['engineer', 'disabledEngineer', 'sales', 'reviewer'].includes(person.id)));
+  const reassignment = { action: 'reassignReview', version: reviewVersion, userId: 'otherEngineer', note: '审核交接' };
+  assert.equal((await call('sales', actions, 'POST', reassignment)).status, 403);
+  assert.equal((await call('engineer', actions, 'POST', { ...reassignment, userId: 'engineer' })).status, 400);
+  assert.equal((await call('admin', actions, 'POST', { ...reassignment, userId: 'disabledEngineer' })).status, 400);
+  assert.equal((await call('engineer', actions, 'POST', { ...reassignment, note: '' })).status, 400);
+  const reassigned = await call('engineer', actions, 'POST', reassignment);
+  assert.equal(reassigned.status, 200);
+  assert.equal(reassigned.data.data.reviewerId, 'otherEngineer');
+  assert.equal(reassigned.data.data.history.at(-1).actorId, 'engineer');
+  assert.equal(reassigned.data.data.history.at(-1).note, '审核交接');
+  assert.equal((await call('admin', base + '/settings')).data.data.config.reviewerId, 'reviewer');
+  for (const actor of ['reviewer', 'otherEngineer']) {
+    const pending = (await call(actor, '/api/notifications')).data.data;
+    assert.equal(pending.some(item => item.type === 'sample' && item.link === '/samples?sampleId=' + id), actor === 'otherEngineer');
+  }
+  const approval = { action: 'approve', version: reassigned.data.data.version, confirm: true };
+  assert.equal((await call('reviewer', actions, 'POST', approval)).status, 403);
+  const toAdmin = await call('otherEngineer', actions, 'POST', { ...reassignment, version: approval.version, userId: 'admin' });
+  assert.equal(toAdmin.status, 200);
+  assert.equal(toAdmin.data.data.reviewerId, 'admin');
+  const adminApproval = { ...approval, version: toAdmin.data.data.version };
+  assert.equal((await call('otherEngineer', actions, 'POST', adminApproval)).status, 403);
+  const approved = await call('admin', actions, 'POST', adminApproval);
+  assert.equal(approved.status, 200);
+  for (const [actor, view] of [['engineer', 'engineering'], ['admin', 'sales'], ['sales', 'sales']]) {
+    const listing = await call(actor, base + '?view=' + view + '&origin=current&status=sending');
+    assert.equal(listing.status, 200);
+    const row = listing.data.data.rows.find(item => item.id === id);
+    assert.ok(row?.actions.includes('ship'));
+    assert.equal(row.body, undefined);
+    assert.equal(row.business, undefined);
+  }
+  const shipment = { action: 'ship', version: approved.data.data.version, trackingNo: 'SF1234567890123', shippedOn: '2026-12-08' };
+  assert.equal((await call('engineer', actions, 'POST', { ...shipment, trackingNo: ' ' })).status, 400);
+  assert.equal((await call('engineer', actions, 'POST', shipment)).data.data.status, 'shipped');
+  assert.equal((await call('sales', actions, 'POST', shipment)).status, 409);
+  const shipped = (await call('engineer', base + '?view=engineering&origin=current&status=sent')).data.data.rows.find(row => row.id === id);
+  assert.equal(shipped.shippedOn, shipment.shippedOn);
+  assert.ok(!shipped.actions.includes('ship'));
   assert.equal((await setUserPermission('engineer', 'samples_engineering', false)).ok, true);
   assert.equal((await call('engineer', base + '?view=engineering')).status, 403);
   assert.equal((await call('engineer', base + '/' + id)).status, 404);
