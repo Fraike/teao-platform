@@ -1,4 +1,4 @@
-import { allocationKey, changeCcRecipients, changeDispositions, materialDefaultWarehouse, quantitySources, scrapExecution, warehouseScopes } from '../shared/engineering-change-content.ts';
+import { allocationKey, changeCcRecipients, changeDispositions, materialDefaultWarehouse, quantitySources, scrapExecution, scrapFilingTitle, warehouseScopes } from '../shared/engineering-change-content.ts';
 import type {
   ChangeAction, ChangeDraft, ChangeMaterial, ChangeRoutingSelection, ChangeRound, ChangeTask, EngineeringChange,
 } from '../../src/types/engineeringChange.ts';
@@ -169,8 +169,8 @@ export function tasks(change: EngineeringChange): ChangeTask[] {
     case 'draft': return assignment ? [{ key: 'draft', userId: change.creator, title: '工程变更待修改' }] : [];
     case 'assessment': return assignment ? [{ key: 'assessment', userId: assignment.pmc, title: '工程变更待 PMC 评估' }] : [];
     case 'quality': {
-      const { qualityUserId } = latestRound(change);
-      return qualityUserId ? [{ key: 'quality', userId: qualityUserId, title: '待品质部开具报废申请单' }] : [];
+      const { qualityUserId, scrapDepartment } = latestRound(change);
+      return qualityUserId ? [{ key: 'quality', userId: qualityUserId, title: scrapFilingTitle(scrapDepartment, true) }] : [];
     }
     case 'review': {
       const pending = reviewTasks(change);

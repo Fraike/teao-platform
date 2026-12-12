@@ -78,7 +78,7 @@ export interface ChangeAssessmentValues {
   noImpact: boolean;
   note: string;
   manualCheckedAt?: string;
-  qualityUserId?: string;
+  scrapDepartment?: string;
 }
 
 export interface ChangeConfig {
@@ -91,9 +91,10 @@ export interface ChangeConfig {
 export type ChangeStatus = 'draft' | 'assessment' | 'quality' | 'review' | 'scrap' | 'verify' | 'closed' | 'discarded';
 export type ChangeAction = 'save' | 'submit' | 'withdraw' | 'assess' | 'fileScrapRequest' | 'approve' | 'return' | 'record' | 'recordAndVerify' | 'confirm' | 'difference' | 'correct' | 'reassign' | 'discard';
 
-export interface ChangeQualityOptions {
-  defaultUserId?: string;
-  people: { id: string; name: string }[];
+export interface ChangeScrapDepartmentOption {
+  name: string;
+  supervisorName?: string;
+  unavailableReason?: string;
 }
 
 export interface ChangeScrapRequest {
@@ -110,6 +111,7 @@ export interface ChangeRound {
   lines: ChangeAllocation[];
   noImpact?: boolean;
   affectedMaterials?: ChangeMaterial[];
+  scrapDepartment?: string;
   qualityUserId?: string;
   scrapRequest?: ChangeScrapRequest;
   draft: ChangeDraft;
@@ -195,6 +197,7 @@ export interface ChangeDetail {
   deliveries: ChangeDelivery[];
   tasks: ChangeTask[];
   reassignments: ChangeTask[];
+  scrapReassignmentIds?: string[];
   reminderTargets: ChangeReminderTarget[];
   people: Record<string, string>;
 }

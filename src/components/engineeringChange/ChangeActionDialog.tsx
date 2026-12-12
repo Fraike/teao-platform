@@ -32,6 +32,10 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
   const round = change.rounds.at(-1);
   const materials = round ? roundAffectedMaterials(round) : [];
   const draftLines = Form.useWatch<{ quantity: string }[]>('lines', form);
+  const reassignTask = Form.useWatch<string>('task', form);
+  const selectedTask = detail.reassignments.find(row => row.key === reassignTask);
+  const eligibleUsers = users.filter(row => row.id !== selectedTask?.userId &&
+    (reassignTask !== 'quality' || !detail.scrapReassignmentIds || detail.scrapReassignmentIds.includes(row.id)));
   const quantities = rows.map((_, index) => draftLines?.[index]?.quantity?.trim() ?? '');
   const hasDifference = combined && quantities.every(isScrapQuantity) &&
     rows.some((row, index) => Math.round(Number(quantities[index]) * 1_000_000) !== Math.round(row.remaining * 1_000_000));
@@ -121,12 +125,12 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
       </Form.Item>}
       {action === 'reassign' && <>
         <Form.Item name="task" label="需改派的处理人" rules={[{ required: true }]}>
-          <Select options={detail.reassignments.map(row => ({
+          <Select onChange={() => form.setFieldValue('userId', undefined)} options={detail.reassignments.map(row => ({
             value: row.key, label: `${row.title} · ${detail.people[row.userId] ?? row.userId}`,
           }))} />
         </Form.Item>
         <Form.Item name="userId" label="新处理人" rules={[{ required: true }]}>
-          <Select showSearch={{ optionFilterProp: 'label' }} options={users.map(row => ({
+          <Select disabled={!selectedTask} showSearch={{ optionFilterProp: 'label' }} options={eligibleUsers.map(row => ({
             value: row.id, label: `${row.name}${!row.canAccess ? '（未开通工程变更）' : row.bound ? '' : '（未绑定企微）'}`, disabled: !row.canAccess,
           }))} />
         </Form.Item>

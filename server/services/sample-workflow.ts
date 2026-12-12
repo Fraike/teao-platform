@@ -61,6 +61,7 @@ export function actionsFor(sample: Sample, actor: SampleActor): SampleAction[] {
   }
   if (status === 'pending_production' && (maker || admin)) result.push('start');
   if ((status === 'pending_production' || status === 'in_production') && sample.makerId === actor.id && signedActor) result.push('finishProduction');
+  if ((status === 'pending_production' || status === 'in_production') && sample.intakeId === actor.id && signedActor) result.push('delegateProduction');
   if (status === 'pending_review') {
     if (actor.id === sample.reviewerId && actor.id !== sample.makerId && signedActor) result.push('approve', 'returnReview');
     if (signedActor) result.push('reassignReview');
@@ -109,7 +110,7 @@ function requestFields(sample: Sample, body: Record<string, unknown>, actor: Sam
   if (!canReadSampleBusiness(actor)) recipient.email = sample.recipient.email;
   Object.assign(sample, {
     salesId, customer: optional(body.customer, '客户名称') ?? fail(400, '请填写客户名称'), project: optional(body.project, '项目单号', 120),
-    reason: optional(body.reason, '送样原因', 500), ...sampleSchedule(body, sample.sampleOn),
+    reason: optional(body.reason, '送样原因', 500), ...sampleSchedule(body, sample.sampleOn, sample.dueOn),
     recipient, items: resolveSampleItems(sampleItems(body.items, false), productLookup),
   });
 }
@@ -133,7 +134,8 @@ export function reassignableSampleRoles(status: SampleStatus): SampleAssignment[
 
 const assignmentFields = { intake: 'intakeId', maker: 'makerId', sales: 'salesId' } as const;
 
-function reassign(sample: Sample, body: Record<string, unknown>, config: SampleConfig, lookup: SampleLookup, note?: string) {
+function reassign(sample: Sample, body: Record<string, unknown>, config: SampleConfig, lookup: SampleLookup, note?: string,
+  preserveIntake = false) {
   const target = body.target as SampleAssignment;
   if (!reassignableSampleRoles(sample.status).includes(target)) fail(400, '该环节目前不能改派');
   field(note, '改派原因', 1000);
@@ -143,7 +145,7 @@ function reassign(sample: Sample, body: Record<string, unknown>, config: SampleC
   if (sample[key] === id) fail(400, '请选择其他处理人');
   sample[key] = id;
   if (target === 'maker') {
-    sample.intakeId = id;
+    if (!preserveIntake) sample.intakeId = id;
     assignSampleReviewer(sample, config, lookup);
   } else if (target === 'intake' && sample.makerId) {
     sample.makerId = id;
@@ -179,7 +181,7 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
       break;
     }
     case 'setSchedule':
-      sample.dueOn = sampleDate(body.dueOn, '预计出货日');
+      sample.dueOn = sampleDate(body.dueOn, '预计送样日期');
       break;
     case 'start':
       checkReady(sample.items, sample.unassignedTorque);
@@ -229,6 +231,9 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
     }
     case 'reassign':
       reassign(sample, body, config, lookup, note);
+      break;
+    case 'delegateProduction':
+      reassign(sample, { target: 'maker', userId: body.userId }, config, lookup, note, true);
       break;
     case 'ship':
       if (!sample.history.some(row => row.round === round && row.signature === 'review')) fail(409, '当前轮次尚未审核签字');

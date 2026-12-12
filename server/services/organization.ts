@@ -246,8 +246,19 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
     return { ...config, departments: eligible };
   }
 
+  function scrapDepartments() {
+    const state = snapshot();
+    return departments(state).map(({ name, members, supervisor, account, issue }) => ({
+      name, supervisorName: supervisor?.name, supervisorId: account?.id, unavailableReason: issue,
+      memberIds: members.flatMap(member => {
+        const linked = accountFor(member, state);
+        return linked ? [linked.id] : [];
+      }),
+    }));
+  }
+
   return {
-    view, departments, link, reconcile, bindings, routingConfig, confirmedLinks: links, commitEmployeeEdit, resignationAccount,
+    view, departments, scrapDepartments, link, reconcile, bindings, routingConfig, confirmedLinks: links, commitEmployeeEdit, resignationAccount,
     employeeAccount: (id: string) => {
       const state = snapshot();
       const employee = state.active.find(row => row.id === id);

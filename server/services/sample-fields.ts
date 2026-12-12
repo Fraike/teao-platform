@@ -26,9 +26,12 @@ export function sampleRecipient(input: unknown, required = false): SampleRecipie
   return { name, phone, address: optional(row.address, '地址', 500), email };
 }
 
-export function sampleSchedule(input: Record<string, unknown>, fallback?: string) {
-  const sampleOn = sampleDate(input.sampleOn, '送样日期') ?? fallback;
-  return { sampleOn, dueOn: sampleDate(input.dueOn, '预计出货日') ?? (sampleOn ? nextSampleDate(sampleOn) : undefined) };
+export function sampleSchedule(input: Record<string, unknown>, fallback?: string, existingDueOn?: string) {
+  const legacyDate = sampleDate(input.sampleOn, '送样日期');
+  const sampleOn = legacyDate ?? fallback;
+  const dueOn = sampleDate(input.dueOn, '预计送样日期') ??
+    (legacyDate ? nextSampleDate(legacyDate) : existingDueOn ?? (sampleOn ? nextSampleDate(sampleOn) : undefined));
+  return { sampleOn, dueOn };
 }
 
 export function sampleItems(input: unknown, engineering: boolean): SampleItem[] {

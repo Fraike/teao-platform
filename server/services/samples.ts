@@ -17,7 +17,7 @@ interface SampleQuery {
 }
 
 const privateActions = new Set(['followUp', 'ship', 'correctShipment', 'complete']);
-const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign', 'engineeringRegister']);
+const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign', 'delegateProduction', 'engineeringRegister']);
 const canRead = (user: SampleActor, sample: Sample) => sampleAccess(user) &&
   (user.role === 'admin' || sampleEngineer(user) || sampleSales(user) || sample.creatorId === user.id);
 const engineeringView = (user: SampleActor) => user.role === 'admin' || sampleEngineer(user);

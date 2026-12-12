@@ -417,7 +417,7 @@ export function SampleManagementPage() {
               options={owners.map(person => ({ value: person.id, label: person.name }))} /></div>
           <div className={styles.filter}><span className={styles.filterLabel} id="sample-date-label">日期类型</span>
             <Select aria-labelledby="sample-date-label" value={dateFilter} onChange={date => changeFilter({ date })}
-              options={[{ value: 'shipped', label: '实际送样日期' }, { value: 'created', label: '申请日期' }, { value: 'due', label: '预计出货日' }]} /></div>
+              options={[{ value: 'shipped', label: '实际送样日期' }, { value: 'created', label: '申请日期' }, { value: 'due', label: '预计送样日期' }]} /></div>
           <div className={styles.filter}><span className={styles.filterLabel}>日期区间</span>
             <DatePicker.RangePicker aria-label="日期区间" onChange={(_, dates) => changeFilter({ from: dates[0], to: dates[1] })} /></div>
         </div>

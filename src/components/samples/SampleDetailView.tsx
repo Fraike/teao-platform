@@ -7,7 +7,7 @@ import { SampleReviewConfirm } from './SampleReviewConfirm';
 import styles from './Samples.module.css';
 
 const labels: Record<string, string> = {
-  status: '状态', customer: '客户', project: '客户项目号', reason: '送样原因', dueOn: '预计出货日',
+  status: '状态', customer: '客户', project: '客户项目号', reason: '送样原因', dueOn: '预计送样日期',
   sampleOn: '送样日期', shippedOn: '实际寄出日', model: '需求型号', actualModel: '制作型号', partNo: '料号', spec: '需求规格',
   requestedTorque: '需求扭矩', torqueSource: '扭矩原词', actualTorque: '实制扭矩', quantity: '数量',
   productName: '商品名称', productNumber: '商品料号',
@@ -69,7 +69,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
   const afterShipping = detail.status === 'shipped' || detail.status === 'completed';
   const operationLabels = { production: '制作签字', inspection: '检验签字', review: '审核签字' };
   const request = fieldItems({ customer: detail.customer, project: detail.project, reason: detail.reason,
-    sampleOn: detail.sampleOn, dueOn: detail.dueOn, shippedOn: detail.shippedOn }, true);
+    dueOn: detail.dueOn, shippedOn: detail.shippedOn }, true);
   const info = [
     ...request,
     ...fieldItems({ unassignedTorque: detail.unassignedTorque }),

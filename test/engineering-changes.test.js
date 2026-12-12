@@ -21,13 +21,18 @@ const proof = { verificationPhoto: {
 
 function fixture(lookup = id => ({ id, name: id, status: 'active', permissions: ['engineering_change'] }), historical = false, combined = false, autoFile = true) {
   const db = new Database(':memory:');
-  const store = createEngineeringChangeStore(db, lookup);
+  const quality = { id: 'quality-officer' };
+  const store = createEngineeringChangeStore(db, lookup, undefined, undefined, () => [
+    { name: '装配部', supervisorId: autoFile ? quality.id : qa.id, memberIds: [qa.id, quality.id, wh.id] },
+    { name: '注塑部', supervisorId: prod.id, memberIds: [prod.id] },
+    { name: '无主管部门', memberIds: [] },
+    { name: '主管已停用部门', supervisorId: 'disabled-supervisor', memberIds: [] },
+  ]);
   store.configure(admin, { pmc: 'pmc', warehouse: 'wh', departments: [{ name: '品质', userId: 'qa' }, { name: '生产', userId: 'prod' }] });
   let doc = store.create(eng, { draft: { title: '待补充' } });
   function act(actor, action, data = {}) {
-    const quality = { id: 'quality-officer' };
     doc = store.act(actor, doc.id, { action, version: doc.version,
-      ...(autoFile && action === 'assess' ? { qualityUserId: quality.id } : {}), ...data });
+      ...(action === 'assess' ? { scrapDepartment: '装配部' } : {}), ...data });
     if (autoFile && action === 'assess' && doc.status === 'quality') {
       doc = store.act(quality, doc.id, { action: 'fileScrapRequest', version: doc.version, scrapRequest: proof.kingdeeScrapEvidence });
     }
@@ -47,14 +52,21 @@ function assess(act, quantity, stock = '10', semi = '3', wip = '2') {
   return act(pmc, 'assess', { materials: [engineeringMaterial], note: '现场确认', lines: [{ materialId: 'm1', warehouseScope: '半成品仓', warehouse: '一仓', batch: 'A', stock, semi, wip, scrap: quantity, sourceKind: '现场盘点', source: '实点', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '按原用途继续使用' }] });
 }
 
-test('quality filing gates department review and includes the assigned user in document access', () => {
+test('department supervisor files a single scrap request and reassignment stays within the department', () => {
   const { store, act, current } = fixture(undefined, false, false, false);
-  const waiting = assess(act, '3');
+  const waiting = assess((actor, action, values) => act(actor, action, {
+    ...values, lines: [...values.lines, { ...values.lines[0], warehouse: '二仓', batch: 'B' }],
+  }), '3');
   assert.equal(waiting.status, 'quality');
-  assert.deepEqual(store.detail(qa, waiting.id).tasks.map(task => task.key), ['quality']);
+  assert.equal(waiting.rounds[0].scrapDepartment, '装配部');
+  assert.deepEqual(store.detail(qa, waiting.id).tasks, [
+    { key: 'quality', userId: qa.id, title: '待开具报废申请单 · 装配部' },
+  ]);
+  assert.ok(store.detail(admin, waiting.id).scrapReassignmentIds.includes(wh.id));
   assert.equal(store.pending(prod).total, 0);
   assert.throws(() => act(qa, 'approve'), { status: 403 });
   assert.throws(() => act(qa, 'fileScrapRequest'), { status: 400 });
+  assert.throws(() => act(admin, 'reassign', { task: 'quality', userId: prod.id, note: '跨部门改派' }), { status: 400 });
   act(admin, 'reassign', { task: 'quality', userId: wh.id, note: '改派开单' });
   assert.throws(() => act(qa, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence }), { status: 403 });
   const filed = act(wh, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
@@ -89,6 +101,39 @@ test('reassessment reuses an unchanged scrap request, requires a new one for cha
   act(qa, 'approve');
   assert.equal(act(prod, 'approve').status, 'closed');
   assert.equal(store.attachment(wh, returned.id, first.file.id).file.id, first.file.id);
+});
+
+test('reassessment routes unchanged quantities to a different filing department and blocks missing supervisors', () => {
+  const { act, store } = fixture(id => ({
+    id, status: id === 'disabled-supervisor' ? 'disabled' : 'active', permissions: ['engineering_change'],
+  }), false, true, false);
+  const assessIn = department => assess((actor, action, values) => act(actor, action, { ...values, scrapDepartment: department }), '5');
+  assert.throws(() => assessIn('无主管部门'), /主管账号待核对/);
+  assert.throws(() => assessIn('主管已停用部门'), /主管账号未启用/);
+  assessIn('装配部');
+  act(qa, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
+  act(qa, 'return', { note: '改由注塑部统一开单' });
+  const reassessed = assessIn('注塑部');
+  assert.equal(reassessed.rounds[1].scrapRequest, undefined);
+  assert.equal(store.detail(prod, reassessed.id).tasks[0].userId, prod.id);
+  assert.throws(() => act(qa, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence }), { status: 403 });
+  assert.equal(act(prod, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence }).status, 'review');
+});
+
+test('an already assigned legacy filing continues and the next reassessment uses the new department', () => {
+  const { db, act } = fixture(undefined, false, true, false);
+  const waiting = assess(act, '5');
+  delete waiting.rounds[0].scrapDepartment;
+  db.prepare('UPDATE engineering_changes SET body=? WHERE id=?').run(JSON.stringify(waiting), waiting.id);
+  const filed = act(qa, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
+  assert.equal(filed.status, 'review');
+  const oldRequest = filed.rounds[0].scrapRequest;
+  act(qa, 'return', { note: '重新核对开单部门' });
+  const reassessed = assess(act, '5');
+  assert.equal(reassessed.status, 'quality');
+  assert.equal(reassessed.rounds[1].scrapDepartment, '装配部');
+  assert.deepEqual(reassessed.rounds[0].scrapRequest, oldRequest);
+  db.close();
 });
 
 test('withdrawal invalidates the PMC task and a new submission creates a new generation', () => {
@@ -357,7 +402,8 @@ test('multi-copy keeps existing deliveries, revokes removed readers and queues o
 
 test('the applicant chooses departments and may assign the same person to PMC and warehouse', () => {
   const db = new Database(':memory:');
-  const store = createEngineeringChangeStore(db, id => ({ id, status: 'active', permissions: ['engineering_change'] }));
+  const store = createEngineeringChangeStore(db, id => ({ id, status: 'active', permissions: ['engineering_change'] }),
+    undefined, undefined, () => [{ name: '装配部', supervisorId: wh.id, memberIds: [wh.id] }]);
   const departments = [{ name: '品质', userId: qa.id }, { name: '生产', userId: prod.id }];
   store.configure(admin, { pmc: pmc.id, warehouse: pmc.id, departments });
   let doc = store.create(eng, { draft: { title: '待补充' } });
@@ -376,9 +422,9 @@ test('the applicant chooses departments and may assign the same person to PMC an
   assert.equal(doc.assignment.pmc, pmc.id);
   assert.equal(doc.assignment.warehouse, pmc.id);
   store.configure(admin, { pmc: wh.id, warehouse: wh.id, departments: [departments[1]] });
-  assert.throws(() => assess(act, '5'), /请选择报废申请单处理人/);
-  const submitQuality = (actor, action, values) => act(actor, action, { ...values, qualityUserId: wh.id });
-  assert.equal(assess(submitQuality, '5').status, 'quality');
+  assert.throws(() => assess(act, '5'), /请选择报废开单部门/);
+  const submitScrap = (actor, action, values) => act(actor, action, { ...values, scrapDepartment: '装配部' });
+  assert.equal(assess(submitScrap, '5').status, 'quality');
   act(wh, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
   assert.equal(store.pending(prod).total, 0);
   assert.equal(act(qa, 'approve').status, 'verify');

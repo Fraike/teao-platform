@@ -38,11 +38,15 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
         <SampleItemFields mode="technical" />
       </>;
     case 'setSchedule':
-      return <Form.Item name="dueOn" label="预计出货日"><SampleDatePicker /></Form.Item>;
+      return <Form.Item name="dueOn" label="预计送样日期"><SampleDatePicker /></Form.Item>;
     case 'finishProduction':
       return <SampleItemFields mode="production" missingQuantities={detail.items.flatMap((item, index) => item.quantity ? [] : [index])} />;
     case 'reassignReview':
       return <Form.Item name="userId" label="接手审核人" rules={required}>{selectPeople(detail.reviewCandidates)}</Form.Item>;
+    case 'delegateProduction':
+      return <Form.Item name="userId" label="新制作人" rules={required}>
+        {selectPeople((options?.engineers ?? []).filter(person => person.id !== detail.makerId))}
+      </Form.Item>;
     case 'reassign':
       return <>
         <Form.Item name="target" label="改派角色" rules={required}>
@@ -116,8 +120,9 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   const ownRequest = admin || detail.creatorId === userId || detail.salesId === userId;
   const title = action === 'editTechnical' ? '核对旧单扭矩' : SAMPLE_ACTION[action];
   const signing = action === 'finishProduction';
-  const noteRequired = ['returnReview', 'reassignReview', 'reassign', 'correctShipment'].includes(action);
-  const noteLabel = action === 'finishProduction' ? '制作备注' : action === 'reassignReview' || action === 'reassign' ? '改派原因' :
+  const reassigning = ['reassignReview', 'reassign', 'delegateProduction'].includes(action);
+  const noteRequired = reassigning || ['returnReview', 'correctShipment'].includes(action);
+  const noteLabel = action === 'finishProduction' ? '制作备注' : reassigning ? '改派原因' :
     action === 'returnReview' ? '退回原因' : action === 'correctShipment' ? '更正原因' : '核对说明';
   const canAddNote = noteRequired || signing || action === 'editTechnical';
   const initial = action === 'followUp' ? { followedOn: today() } : {

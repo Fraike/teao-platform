@@ -13,7 +13,7 @@ export function ChangeStateTag({ status, tasks = [], closedAt, prominent = false
   const active = status === 'assessment' || status === 'quality' || status === 'review' || status === 'scrap' || status === 'verify';
   const current = tasks.length === 1 ? tasks[0].title.replace(/^工程变更/, '') : '';
   const label = status === 'review' && current ? `会签中 · ${current}` :
-    (status === 'scrap' || status === 'verify') && current ? current : changeStatus[status];
+    (status === 'quality' || status === 'scrap' || status === 'verify') && current ? current : changeStatus[status];
   return <span className={styles.changeState} data-prominent={prominent || undefined}>
     <Tag color={status === 'closed' ? 'success' : active ? 'processing' : undefined}
       icon={status === 'closed' ? <CheckCircleOutlined /> : active ? <ClockCircleOutlined /> : undefined}>

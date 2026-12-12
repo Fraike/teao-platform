@@ -32,7 +32,8 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
   const resending = !isEditing && Boolean(initial.sourceId);
   const [showCustomer, setShowCustomer] = useState(() => !initial.customer || !initial.recipient.name ||
     !validSamplePhone(initial.recipient.phone ?? ''));
-  const sampleOn = initial.sampleOn ?? (!isEditing ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()) : undefined);
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const dueOn = initial.dueOn ?? (initial.sampleOn ? nextSampleDate(initial.sampleOn) : !isEditing ? nextSampleDate(today) : undefined);
   const defaultOwner = people.find(person => person.name === SAMPLE_DEFAULT_SALES_NAME)?.id;
   const [text, setText] = useState(draftText ?? '');
   const [recognition, setRecognition] = useState<{
@@ -51,7 +52,6 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
       parsed.leadNames.length === 1 && found.length !== 1 ? '识别到的跟单负责人暂不可选，请核对账号权限或手选。' : undefined;
     form.setFieldsValue({
       ...(parsed.customer ? { customer: parsed.customer } : {}),
-      ...(parsed.sampleOn ? { sampleOn: parsed.sampleOn } : {}),
       ...(parsed.dueOn ? { dueOn: parsed.dueOn } : {}),
       ...(parsed.items.length ? { items: parsed.items } : {}),
       recipient: { ...current.recipient, ...parsed.recipient },
@@ -103,8 +103,7 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
         rules={[{ required: true, whitespace: true }]}><Input maxLength={240} /></Form.Item>
       <Form.Item name="project" label="客户项目号"
         tooltip="有车型项目代号时填写，例如 KX11。"><Input maxLength={120} placeholder="如 KX11（选填）" /></Form.Item>
-      <Form.Item name="sampleOn" label="送样日期"><SampleDatePicker /></Form.Item>
-      <Form.Item name="dueOn" label="预计出货日"><SampleDatePicker /></Form.Item>
+      <Form.Item name="dueOn" label="预计送样日期" rules={[{ required: true, message: '请选择预计送样日期' }]}><SampleDatePicker /></Form.Item>
     </div>
     <div className={styles.recipientGrid}>
       <Form.Item name={['recipient', 'name']} label="收件人" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} /></Form.Item>
@@ -120,12 +119,8 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
 
   return <ConfigProvider theme={requestTheme}><div className={styles.formLayout}>
     <Form<RequestValues> form={form} layout="vertical" initialValues={{ ...initial,
-      ...initialReason(initial.reason ?? (!isEditing ? '客户送样' : undefined)), sampleOn,
-      dueOn: initial.dueOn ?? (sampleOn ? nextSampleDate(sampleOn) : undefined),
+      ...initialReason(initial.reason ?? (!isEditing ? '客户送样' : undefined)), dueOn,
       salesId: isEditing || draftId ? initial.salesId : resending ? initial.salesId ?? defaultOwner : defaultOwner ?? initial.salesId }}
-      onValuesChange={(changed: Partial<RequestValues>) => {
-        if (changed.sampleOn) form.setFieldValue('dueOn', nextSampleDate(changed.sampleOn));
-      }}
       onFinish={values => onSave(requestValues(values))} onFinishFailed={({ errorFields }) => {
         if (resending && errorFields.some(({ name }) => name[0] === 'recipient' || name[0] === 'customer')) setShowCustomer(true);
       }} disabled={busy} className={styles.requestForm}>

@@ -55,19 +55,25 @@ export function scrapExecution(change: EngineeringChange, allocations: ChangeAll
   }));
 }
 
-export function scrapRequestDecision(change: EngineeringChange, lines: ChangeAllocation[]) {
+export function scrapRequestDecision(change: EngineeringChange, lines: ChangeAllocation[], scrapDepartment?: string) {
   const scale = (value: string) => Math.round(Number(value) * 1_000_000);
   const executed = new Map<string, number>();
   for (const { line, key } of scrapExecution(change, lines)) {
     executed.set(key, (executed.get(key) ?? 0) + scale(line.quantity));
   }
   const hasRemaining = lines.some(row => scale(row.scrap) > (executed.get(allocationKey(row)) ?? 0));
-  if (!hasRemaining) return { requiresQuality: false };
+  if (!hasRemaining) return { hasRemaining };
   const previous = change.rounds.at(-1);
   const fingerprint = (rows: ChangeAllocation[]) => JSON.stringify(rows.filter(row => scale(row.scrap) > 0)
     .map(row => [allocationKey(row), scale(row.scrap)]).sort(([left], [right]) => String(left).localeCompare(String(right))));
-  const existing = previous?.scrapRequest && fingerprint(previous.lines) === fingerprint(lines) ? previous.scrapRequest : undefined;
-  return { requiresQuality: !existing, existing };
+  const existing = scrapDepartment && previous?.scrapDepartment === scrapDepartment && previous.scrapRequest &&
+    fingerprint(previous.lines) === fingerprint(lines) ? previous.scrapRequest : undefined;
+  return { hasRemaining, existing };
+}
+
+export function scrapFilingTitle(department?: string, pending = false) {
+  const title = pending ? '待开具报废申请单' : '开具报废申请单';
+  return department ? `${title} · ${department}` : title;
 }
 
 export function applicationContent(draft: ChangeDraft) {

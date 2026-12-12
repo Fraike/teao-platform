@@ -1,5 +1,4 @@
 import type { SampleItem, SampleRequest } from '../types/samples.ts';
-import { nextSampleDate } from '../../server/shared/sample-access.ts';
 
 const modelPattern = /(?<![A-Z0-9-])(?:[A-Z]{1,8}(?:-[A-Z0-9]{1,12})*-[A-Z]{0,7}|[A-Z]{1,8})\d[A-Z0-9]*(?:-[A-Z0-9]+)*(?![A-Z0-9-])|(?<=型号\s*[:：]?\s*)[A-Z0-9-]*\d[A-Z0-9-]*/gi;
 const torquePattern = /(?:需求扭矩|扭矩)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克(?:力[·.]?厘米)?|g(?![a-z]))|(?<![\d.])\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克力[·.]?厘米|克\s*扭矩|g(?![a-z]))/gi;
@@ -90,7 +89,7 @@ export function parseSampleText(raw: string): Pick<SampleRequest, 'customer' | '
     new RegExp('(?:跟单负责人|跟单人|跟单|业务员)\\s*[:：]?\\s*' + person + '|' + person + '\\s*跟单').test(leadText)));
   const models = [...modelText.matchAll(modelPattern)];
   const sampleOn = makeDate(text, '送样日期|寄样日期');
-  const dueOn = makeDate(text, '预计出货日(?:期)?|出货日期|预计寄出|要求寄出') ?? (sampleOn ? nextSampleDate(sampleOn) : undefined);
+  const dueOn = makeDate(text, '预计送样日期|预计寄样日期|预计出货日(?:期)?|出货日期|预计寄出|要求寄出') ?? sampleOn;
   const batches = models.length === 1 ? sampleBatches(modelText, models[0]) : undefined;
   if (batches) return { customer, recipient, leadNames, sampleOn, dueOn, ...batches };
   const items: SampleItem[] = models.map(match => ({ model: match[0].toUpperCase() }));

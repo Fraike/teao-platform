@@ -5,7 +5,7 @@ export type SampleStatus = 'pending_intake' | 'pending_production' | 'in_product
 export type SampleView = 'sales' | 'engineering' | 'mine';
 export type SampleSignature = 'production' | 'inspection' | 'review';
 export type SampleAction = 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
-  | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'ship' | 'correctShipment' | 'followUp' | 'complete';
+  | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'delegateProduction' | 'ship' | 'correctShipment' | 'followUp' | 'complete';
 export type SampleAssignment = 'intake' | 'maker' | 'sales';
 export interface SampleProduct { id: string; name: string; model: string; number: string; catalogModel?: string; category?: string }
 export interface SampleRecipient { name?: string; phone?: string; address?: string; email?: string }

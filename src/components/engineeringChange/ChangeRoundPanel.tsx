@@ -32,6 +32,10 @@ export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
         { title: '核对时间', render: (_, row) => row.checkedAt ? changeTime(row.checkedAt) : '—' },
         { title: '剩余处置', dataIndex: 'disposition' },
       ]} />}
+    {round.scrapDepartment && <Typography.Paragraph>
+      报废开单部门 · {round.scrapDepartment}
+      {round.qualityUserId && ` · 处理人 ${people[round.qualityUserId] ?? round.qualityUserId}`}
+    </Typography.Paragraph>}
     {round.scrapRequest && <section>
       <Typography.Text strong>报废申请单</Typography.Text>
       <Typography.Paragraph type="secondary">

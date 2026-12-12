@@ -1,10 +1,10 @@
-import { canAccessEngineeringChanges, changeCcRecipients, hasDraftContent, hasExecutedScrap } from '../shared/engineering-change-content.ts';
+import { canAccessEngineeringChanges, changeCcRecipients, hasDraftContent, hasExecutedScrap, scrapFilingTitle } from '../shared/engineering-change-content.ts';
 import { createChangeAttachmentStore } from './engineering-change-attachments.ts';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ChangeAction, ChangeConfig, ChangeDelivery, ChangeListItem, ChangeReminderTarget, ChangeSummary, ChangeTask, EngineeringChange } from '../../src/types/engineeringChange.ts';
-import { applyAction, readConfig } from './engineering-change-actions.ts';
-import type { LookupUser } from './engineering-change-actions.ts';
+import { applyAction, readConfig, scrapDepartmentIssue, scrapMemberIds } from './engineering-change-actions.ts';
+import type { LookupUser, ScrapDepartments } from './engineering-change-actions.ts';
 import { actions, assigned, canSubmit, fail, field, latestRound, obj, readDraft, reassignableTasks, tasks } from './engineering-change-rules.ts';
 import type { Actor } from './engineering-change-rules.ts';
 
@@ -23,6 +23,7 @@ export function changeLink(id: string) {
 }
 
 const contentColumns = ['title', 'content', 'reason', 'before', 'after', 'effective', 'references'];
+const legacyScrapFilingTitle = '待品质部开具报废申请单';
 const visibleChange = `(json_extract(c.body,'$.status') <> 'draft'
   OR json_extract(c.body,'$.assignment') IS NOT NULL
   OR json_extract(c.body,'$.submittedAt') IS NOT NULL
@@ -31,7 +32,7 @@ const visibleChange = `(json_extract(c.body,'$.status') <> 'draft'
 
 export function createEngineeringChangeStore(db: Database.Database, lookup: LookupUser,
   effectiveConfig: (config: ChangeConfig | null) => ChangeConfig | null = config => config,
-  routesManaged = () => false) {
+  routesManaged = () => false, scrapDepartments: ScrapDepartments = () => []) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS engineering_changes (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL,
@@ -80,6 +81,9 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   }
 
   const routingConfig = () => effectiveConfig(config());
+  const scrapDepartmentOptions = () => scrapDepartments().map(row => ({
+    name: row.name, supervisorName: row.supervisorName, unavailableReason: scrapDepartmentIssue(row, lookup),
+  }));
 
   function configure(actor: Actor, input: unknown) {
     if (actor.role !== 'admin') fail(403, '仅管理员可配置处理人');
@@ -169,7 +173,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     }
     const now = new Date().toISOString();
     const files = body.action === 'save' ? attachments.update(change, body) : undefined;
-    const note = applyAction(change, actor, body, now, lookup, routingConfig);
+    const note = applyAction(change, actor, body, now, lookup, routingConfig, scrapDepartments);
     if (body.action === 'fileScrapRequest') {
       const round = latestRound(change);
       round.scrapRequest = { file: attachments.scrapRequest(change.id, body.scrapRequest), userId: actor.id, at: now, round: round.number };
@@ -240,7 +244,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   function reminderTargets(id: string): ChangeReminderTarget[] {
     const targets = db.prepare('SELECT task AS key, userId, title, generation FROM engineering_change_tasks WHERE changeId=? ORDER BY rowid')
       .all(id) as ChangeReminderTarget[];
-    return targets.filter(row => canAccessEngineeringChanges(lookup(row.userId)));
+    return targets.filter(row => canAccessEngineeringChanges(lookup(row.userId))).map(row =>
+      row.title === legacyScrapFilingTitle ? { ...row, title: scrapFilingTitle(undefined, true) } : row);
   }
 
   const remind = db.transaction((actor: Actor, id: string, input: unknown) => {
@@ -266,6 +271,9 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   function detail(actor: Actor, id: string) {
     const change = get(actor, id);
     const reassignments = actor.role === 'admin' ? reassignableTasks(change) : [];
+    const scrapDepartment = change.rounds.at(-1)?.scrapDepartment;
+    const scrapReassignmentIds = scrapDepartment && reassignments.some(row => row.key === 'quality')
+      ? scrapMemberIds(scrapDepartment, scrapDepartments, lookup) : undefined;
     const ids = new Set([change.creator, change.assignment?.pmc, change.assignment?.warehouse,
       ...change.records.map(row => row.userId), ...changeCcRecipients(change).map(row => row.userId),
       ...(change.assignment?.departments ?? []).map(row => row.userId),
@@ -278,7 +286,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const deliveries = db.prepare('SELECT userId, generation, event, status, at FROM engineering_change_messages WHERE changeId=? ORDER BY rowid DESC')
       .all(id) as ChangeDelivery[];
     return { change, actions: actions(change, actor), deliveries, people, tasks: tasks(change),
-      reassignments, reminderTargets: canRemind(actor, change) ? reminderTargets(id) : [] };
+      reassignments, scrapReassignmentIds, reminderTargets: canRemind(actor, change) ? reminderTargets(id) : [] };
   }
 
   function pendingCount(actor: Actor) {
@@ -302,7 +310,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
         changeId: string; task: string; title: string; time: string; number: string; subject: string;
       }[];
     return { total, data: rows.map(row => ({
-      id: `engineering_change:${row.changeId}:${row.task}`, type: 'engineering_change', title: row.title,
+      id: `engineering_change:${row.changeId}:${row.task}`, type: 'engineering_change',
+      title: row.title === legacyScrapFilingTitle ? scrapFilingTitle(undefined, true) : row.title,
       description: `${row.number} · ${row.subject}`, time: row.time, link: changeLink(row.changeId),
     })) };
   }
@@ -310,6 +319,9 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   const claimTransaction = db.transaction(() => {
     const message = db.prepare("SELECT * FROM engineering_change_messages WHERE status='queued' ORDER BY rowid LIMIT 1").get() as ChangeMessage | undefined;
     if (message) db.prepare("UPDATE engineering_change_messages SET status='sending', at=? WHERE key=?").run(new Date().toISOString(), message.key);
+    if (message?.task === 'quality') {
+      message.content = message.content.replace(`【${legacyScrapFilingTitle}】`, `【${scrapFilingTitle(undefined, true)}】`);
+    }
     return message;
   });
 
@@ -336,5 +348,5 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const attachment = (actor: Actor, id: string, fileId: string) => attachments.content(get(actor, id), fileId);
 
-  return { create, openDraft, get, detail, attachment, act, remind, list, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig };
+  return { create, openDraft, get, detail, attachment, act, remind, list, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
 }

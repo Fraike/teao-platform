@@ -23,7 +23,8 @@ test('pasted requests keep model hints and never guess missing or ambiguous valu
   assert.equal(labeled.items[0].quantity, 2);
   assert.equal(labeled.items[1].requestedTorque, '400 gf·cm');
   assert.equal(labeled.sampleOn, '2026-12-09');
-  assert.equal(labeled.dueOn, '2026-12-10');
+  assert.equal(labeled.dueOn, '2026-12-09');
+  assert.equal(parseSampleText('送样日期 2026-12-09，预计送样日期 2026-12-11').dueOn, '2026-12-11');
   const shippingText = parseSampleText('李女士 13800138000\n广东省东莞市测试路1号\nRD-T015，700克扭矩');
   assert.deepEqual(shippingText.recipient, { name: '李女士', phone: '13800138000', address: '广东省东莞市测试路1号' });
 });
@@ -307,7 +308,15 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
     const row = store.create(sales, { customer: '测试客户', recipient: { name: '测试收件人', phone: '13800138000' },
       items: [{ model: 'RD-T015' }], dueOn: '2026-12-05' });
-    let snapshot = store.act(admin, row.id, { action: 'reassign', version: row.version, target: 'maker', userId: maker.id, note: '制作交接' });
+    const delegate = { action: 'delegateProduction', version: row.version, userId: maker.id, note: '制作交接' };
+    expectStatus(() => store.act(sales, row.id, delegate), 403);
+    let snapshot = store.act(intake, row.id, delegate);
+    assert.equal(snapshot.intakeId, intake.id);
+    assert.equal(snapshot.makerId, maker.id);
+    assert.equal(snapshot.dueOn, '2026-12-05');
+    assert.equal(store.pending(intake).total, 0);
+    assert.equal(store.pending(maker).total, 1);
+    expectStatus(() => store.act(intake, row.id, { action: 'finishProduction', version: snapshot.version, confirm: true }), 403);
     let pauseBeforeSend = false;
     const marker = fileURLToPath(import.meta.url);
     const worker = createSampleReminderWorker(store, lookup, {

@@ -200,17 +200,21 @@ test('list includes applicant and current assignment, inventory follows assessme
     const id = '/' + doc.id;
     const inventory = id + '/inventory?materialId=m';
     assert.equal((await call('pmc', inventory)).body.data.data[0].available, '10');
-    const options = await call('pmc', id + '/quality-options');
-    assert.equal(options.body.data.defaultUserId, 'qa');
-    assert.ok(options.body.data.people.some(person => person.id === 'wh'));
-    assert.ok(!options.body.data.people.some(person => person.id === 'noAccess'));
-    assert.equal((await call('qa', id + '/quality-options')).status, 404);
+    const options = await call('pmc', id + '/scrap-departments');
+    assert.deepEqual(options.body.data.find(row => row.name === '品质'), { name: '品质', supervisorName: 'qa' });
+    assert.ok(options.body.data.find(row => row.name === '工程').unavailableReason);
+    assert.equal((await call('qa', id + '/scrap-departments')).status, 404);
     unavailable = true;
     assert.equal((await call('pmc', inventory)).status, 503);
     unavailable = false;
-    const assessment = await call('pmc', id + '/actions', 'POST', { action: 'assess', version: doc.version, materials: doc.draft.materials,
+    const values = { action: 'assess', version: doc.version, materials: doc.draft.materials,
       lines: [{ materialId: 'm', warehouseScope: '半成品仓', warehouse: '样本仓', stock: '12', semi: '0', wip: '0', scrap: '1', sourceKind: '现场盘点', source: '核对', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '隔离待处理' }],
-    });
+    };
+    assert.equal((await call('pmc', id + '/actions', 'POST', { ...values, qualityUserId: 'qa' })).status, 400);
+    await setUserPermission('qa', 'engineering_change', false);
+    assert.match((await call('pmc', id + '/actions', 'POST', { ...values, scrapDepartment: '品质' })).body.error, /主管未开通/);
+    await setUserPermission('qa', 'engineering_change', true);
+    const assessment = await call('pmc', id + '/actions', 'POST', { ...values, scrapDepartment: '品质' });
     assert.equal(assessment.status, 200);
     assert.equal(assessment.body.data.change.status, 'quality');
     const qualityVersion = assessment.body.data.change.version;

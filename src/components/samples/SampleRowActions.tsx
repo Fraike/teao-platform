@@ -6,7 +6,7 @@ import type { SampleAction, SampleDetail, SampleListRow } from '../../types/samp
 import { SampleReviewConfirm } from './SampleReviewConfirm';
 
 const primaryActions: SampleAction[] = ['assign', 'finishProduction', 'approve', 'ship', 'followUp'];
-const secondaryActions: SampleAction[] = ['returnReview', 'reassignReview', 'editRequest', 'setSchedule', 'reassign', 'correctShipment', 'complete'];
+const secondaryActions: SampleAction[] = ['delegateProduction', 'returnReview', 'reassignReview', 'editRequest', 'setSchedule', 'reassign', 'correctShipment', 'complete'];
 
 interface Props {
   row: SampleListRow;

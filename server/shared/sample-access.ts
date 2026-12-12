@@ -36,9 +36,9 @@ export const normalizeSampleTrackingNo = (value: string) => value.normalize('NFK
 export const SAMPLE_TRACKING_PATTERN = /^(?:SF\d{13}|\d{12})$/;
 export const SAMPLE_ACTION = {
   create: '发起需求', engineeringRegister: '工程寄样登记', assign: '接单／分派', editRequest: '修改需求', editTechnical: '更新制作要求',
-  setSchedule: '更新预计出货日', start: '确认开工', finishProduction: '制作完成并签字',
+  setSchedule: '更新预计送样日期', start: '确认开工', finishProduction: '制作完成并签字',
   inspect: '检验并签字', approve: '审核并签字', returnReview: '审核退回',
-  reassignReview: '改派审核人', reassign: '改派处理人', ship: '登记寄出', correctShipment: '更正寄出信息',
+  reassignReview: '改派审核人', reassign: '改派处理人', delegateProduction: '改派制作人', ship: '登记寄出', correctShipment: '更正寄出信息',
   followUp: '记录跟进', complete: '确认结案',
 } as const;
 export const hasSampleAccess = (user: { role?: string; permissions?: string[] }) =>
