@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { formatShanghaiDate } from '../config.js';
-import { SAMPLE_PATH, SAMPLE_STATUS } from '../shared/sample-access.ts';
+import { sampleLink, SAMPLE_STATUS } from '../shared/sample-access.ts';
 import type { Sample, SampleActor } from './sample-workflow.ts';
 import { sampleAdmin, sampleEngineer, sampleSales, sampleTask } from './sample-workflow.ts';
 
@@ -15,7 +15,6 @@ interface Task {
 }
 export interface SampleMessage extends Task { id: string; kind: 'new' | 'overdue' }
 
-export const sampleLink = (id: string) => SAMPLE_PATH + '?sampleId=' + encodeURIComponent(id);
 export const taskAllowed = (key: Task['key'], user?: SampleActor | null) =>
   key === 'pending_shipment' || key === 'shipped' ? sampleSales(user) : sampleEngineer(user) || sampleAdmin(user);
 const pendingTitle = (key: Task['key']) =>
@@ -40,6 +39,10 @@ export function createSampleTasks(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS sample_messages_queue ON sample_messages(status, at);
     CREATE INDEX IF NOT EXISTS sample_messages_deadline ON sample_messages(sampleId, kind, dueOn);
+    CREATE TABLE IF NOT EXISTS sample_review_summaries (
+      day TEXT NOT NULL, userId TEXT NOT NULL, status TEXT NOT NULL, attemptedAt TEXT NOT NULL,
+      PRIMARY KEY (day, userId)
+    );
   `);
   const load = db.prepare('SELECT * FROM sample_tasks WHERE sampleId=?');
   const enqueue = db.prepare(`INSERT OR IGNORE INTO sample_messages
@@ -86,8 +89,29 @@ export function createSampleTasks(db: Database.Database) {
     })) };
   }
 
+  const claimReviewSummary = db.transaction((day: string, at: string, cutoff: string) => {
+    const reviewer = db.prepare(`SELECT t.userId FROM sample_tasks t WHERE t.key='pending_review' AND t.at<? AND NOT EXISTS (
+      SELECT 1 FROM sample_review_summaries s WHERE s.day=? AND s.userId=t.userId
+    ) ORDER BY t.at, t.userId LIMIT 1`).get(cutoff, day) as { userId: string } | undefined;
+    if (reviewer) db.prepare("INSERT INTO sample_review_summaries VALUES (?, ?, 'sending', ?)").run(day, reviewer.userId, at);
+    return reviewer;
+  }).immediate;
+
+  function reviewTasks(userId: string, cutoff: string) {
+    return db.prepare(`SELECT * FROM sample_tasks WHERE key='pending_review' AND userId=? AND at<?
+      ORDER BY dueOn IS NULL, dueOn, at, sampleId`).all(userId, cutoff) as Task[];
+  }
+
   return {
-    sync, pending, claim,
+    sync, pending, claim, claimReviewSummary, reviewTasks,
+    finishReviewSummary(day: string, userId: string, status: string) {
+      if (status === 'cancelled') db.prepare("DELETE FROM sample_review_summaries WHERE day=? AND userId=? AND status='sending'").run(day, userId);
+      else db.prepare("UPDATE sample_review_summaries SET status=? WHERE day=? AND userId=? AND status='sending'").run(status, day, userId);
+    },
+    recoverReviewSummaries(before: string) {
+      return db.prepare(`UPDATE sample_review_summaries SET status='uncertain'
+        WHERE status='sending' AND attemptedAt<? RETURNING day,userId`).all(before) as { day: string; userId: string }[];
+    },
     queueOverdue: db.transaction((today: string) => {
       const rows = db.prepare(`SELECT t.* FROM sample_tasks t WHERE t.dueOn < ? AND NOT EXISTS (
         SELECT 1 FROM sample_messages m WHERE m.sampleId=t.sampleId AND m.kind='overdue'

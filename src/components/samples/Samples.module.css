@@ -124,6 +124,7 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 
 .mobileRecords { display: grid; gap: 10px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .mobileRecords :global(.ant-card-head-title) { white-space: normal; }
+.copyReviewLink { margin-block-end: 12px; }
 
 @media (max-width: 767px) {
   .detailActions :global(.ant-btn) { min-height: 40px; }

@@ -1,4 +1,5 @@
 export const SAMPLE_PATH = '/samples';
+export const sampleLink = (id: string) => SAMPLE_PATH + '?sampleId=' + encodeURIComponent(id);
 export const SAMPLE_ACCESS = 'samples_access';
 export const SAMPLE_SALES = 'samples_sales';
 export const SAMPLE_ENGINEERING = 'samples_engineering';

@@ -1,7 +1,7 @@
 import { useIsMobile } from '../lib/useIsMobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Pagination, Empty, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeftOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, DownOutlined, FilterOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
 import type { MenuProps, TableProps } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { ResponsiveTable } from '../components/ResponsiveTable';
@@ -13,7 +13,7 @@ import { SampleArchives } from '../components/samples/SampleArchives';
 import { SampleHistoryDetailView } from '../components/samples/SampleHistoryDetailView';
 import { SampleTutorial } from '../components/samples/SampleTutorial';
 import { SampleShipmentRegistrationDialog } from '../components/samples/SampleShipmentRegistrationDialog';
-import { SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleStatusLabel } from '../../server/shared/sample-access.ts';
+import { SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleLink, sampleStatusLabel } from '../../server/shared/sample-access.ts';
 import { sampleError, samplesApi } from '../lib/samples';
 import { useAuthStore } from '../lib/authStore';
 import { useTabPage } from '../lib/tabPageContext';
@@ -325,6 +325,19 @@ export function SampleManagementPage() {
     setActionDialog({ detail: target, action });
   }
   const approveSample = (snapshot: SampleDetail) => run(snapshot, 'approve', { confirm: true }, true);
+  async function copyReviewLink(sample: SampleDetail) {
+    if (sample.status !== 'pending_review' || sample.creatorId !== user?.id) return;
+    const url = new URL(sampleLink(sample.id), window.location.origin).href;
+    const text = `请审核样品单 ${sample.number}\n${url}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      void message.success('已复制审核链接，可粘贴到企业微信');
+    } catch {
+      modal.info({ title: '复制审核链接', okText: '关闭',
+        content: <Input.TextArea aria-label="样品审核链接" value={text} readOnly autoSize
+          onFocus={event => event.currentTarget.select()} /> });
+    }
+  }
 
   async function openRowAction(row: SampleListRow, action: SampleAction) {
     if (busy || actionSubmitting.current || rowActionLoad.current || actionDialog) return;
@@ -456,6 +469,8 @@ export function SampleManagementPage() {
       extra={<Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => { setShowArchives(false); pick(); }}>返回清单</Button>}
       closable={false} onClose={() => pick()} destroyOnHidden>
       {detailError && <Alert type="error" showIcon title={detailError} />}
+      {current?.status === 'pending_review' && current.creatorId === user?.id &&
+        <Button icon={<LinkOutlined />} onClick={() => void copyReviewLink(current)} className={styles.copyReviewLink}>复制审核链接</Button>}
       {current ? <SampleDetailView detail={current} engineeringAccess={engineeringAccess} busy={busy}
         onAction={value => startAction(current, value)} onApprove={approveSample}
         onNewRelated={() => openDraft(current)} onSource={pick} /> :

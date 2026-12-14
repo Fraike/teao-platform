@@ -375,3 +375,50 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     db.close();
   }
 });
+
+test('workday review summaries group only current pending samples by reviewer and persist the daily claim', async () => {
+  const db = new Database(':memory:');
+  try {
+    let now = new Date('2026-12-14T00:58:00Z');
+    const store = createSampleStore(db, lookup, () => now, products);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [backup.id] });
+    function waiting() {
+      const sample = store.create(sales, { customer: '测试客户', recipient: { name: '测试人', phone: '13800138000' },
+        dueOn: '2026-12-20', items: [{ model: 'RD-T015', quantity: 2 }] });
+      return store.act(intake, sample.id, { action: 'finishProduction', version: sample.version, confirm: true });
+    }
+    const first = waiting();
+    const second = waiting();
+    const third = waiting();
+    store.act(reviewer, third.id, { action: 'reassignReview', version: third.version, userId: backup.id, note: '审核交接' });
+    const summaries: { id: string; body: string }[] = [];
+    const worker = () => createSampleReminderWorker(store, lookup, { now: () => now, restDay: day => day === '2026-12-15',
+      send: async (id, body, options) => {
+        assert.equal(options.shouldSend?.(), true);
+        if (body.includes('【样品待审核提醒】')) summaries.push({ id, body });
+      },
+    });
+    await worker().drain();
+    assert.equal(summaries.length, 0);
+    now = new Date('2026-12-14T01:00:00Z');
+    const late = waiting();
+    await worker().drain();
+    await worker().drain();
+    assert.equal(summaries.length, 2);
+    const grouped = summaries.find(item => item.id === reviewer.id)?.body ?? '';
+    assert.match(grouped, /当前有 2 张/);
+    assert.ok(grouped.includes(first.id) && grouped.includes(second.id));
+    assert.ok(!grouped.includes(third.id) && !grouped.includes(late.id));
+    assert.match(grouped, /RD-T015 · 预计送样 2026-12-20/);
+    assert.ok(summaries.find(item => item.id === backup.id)?.body.includes(third.id));
+    store.act(reviewer, first.id, { action: 'approve', version: first.version, confirm: true });
+    now = new Date('2026-12-15T01:00:00Z');
+    await worker().drain();
+    assert.equal(summaries.length, 2);
+    now = new Date('2026-12-16T01:00:00Z');
+    await worker().drain();
+    assert.equal(summaries.length, 4);
+    assert.ok(!summaries.slice(2).some(item => item.body.includes(first.id)));
+    assert.ok(summaries.slice(2).some(item => item.body.includes(late.id)));
+  } finally { db.close(); }
+});

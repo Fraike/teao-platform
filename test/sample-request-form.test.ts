@@ -138,6 +138,27 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(button('工程寄样登记'), undefined);
     await act(async () => useAuthStore.setState({ user: { ...engineer, role: 'admin', permissions: [] } }));
     assert.ok(button('工程寄样登记'));
+    if (button('取消')) await act(async () => button('取消')!.click());
+    review = { ...review, status: 'pending_review', actions: ['approve'] };
+    await act(async () => button('SAMPLE-3')!.click());
+    assert.equal(button('复制审核链接'), undefined);
+    await act(async () => button('返回清单')!.click());
+    review = { ...review, creatorId: engineer.id };
+    await act(async () => button('SAMPLE-3')!.click());
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async () => { throw new Error('clipboard denied'); } },
+      });
+      await act(async () => button('复制审核链接')!.click());
+      const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="样品审核链接"]');
+      assert.equal(field?.value, '请审核样品单 SAMPLE-3\n' + new URL('/samples?sampleId=sample-3', window.location.origin).href);
+      await act(async () => button('关闭')!.click());
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+    await act(async () => button('返回清单')!.click());
   } finally {
     await act(async () => root.unmount());
     Object.assign(samplesApi, { list, options, draft, get, act: originalAct });
