@@ -5,7 +5,7 @@ import type {
   WecomAppSendOptions, WecomApiBody, WecomTokenCache, WecomTokenRequest,
 } from '../../src/types/wecom.ts';
 import { createWecomRateLimiter } from './wecom-rate-limit.js';
-const fail = (code: WecomAppErrorCode) => Object.assign(new Error('企业微信应用通知未送达，请联系管理员核查'), { code, status: 502 });
+const fail = (code: WecomAppErrorCode, wecomCode?: number) => Object.assign(new Error('企业微信应用通知未送达，请联系管理员核查'), { code, wecomCode, status: 502 });
 export function readWecomAppConfig(): WecomAppConfig {
   return { corpId: process.env.WECOM_CORP_ID || '', agentId: process.env.WECOM_AGENT_ID || '', secret: process.env.WECOM_APP_SECRET || '' };
 }
@@ -31,10 +31,13 @@ export function createWecomAppClient({ config = readWecomAppConfig, fetch: reque
         url.searchParams.set('corpid', settings.corpId); url.searchParams.set('corpsecret', settings.secret);
         const response = await request(url.toString(), { signal: AbortSignal.timeout(15000) });
         const body = await response.json();
-        if (!response.ok || body.errcode !== 0 || !body.access_token || !(body.expires_in !== undefined && body.expires_in > 0)) throw fail('TOKEN_FAILED');
+        if (!response.ok || body.errcode !== 0 || !body.access_token || !(body.expires_in !== undefined && body.expires_in > 0)) throw fail('TOKEN_FAILED', body.errcode || undefined);
         cached = { key, value: body.access_token, until: now() + Math.max(0, body.expires_in! - 120) * 1000 };
         return cached.value;
-      } catch { throw fail('TOKEN_FAILED'); }
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'TOKEN_FAILED') throw error;
+        throw fail('TOKEN_FAILED');
+      }
     })();
     pending = { key, promise };
     try { return await promise; } finally { if (pending?.promise === promise) pending = undefined; }
@@ -57,7 +60,11 @@ export function createWecomAppClient({ config = readWecomAppConfig, fetch: reque
         if (!response.ok || !Number.isInteger(body.errcode)) throw fail('SEND_RESULT_UNCERTAIN');
       } catch { throw fail('SEND_RESULT_UNCERTAIN'); }
       if ([40014, 42001].includes(body.errcode) && attempt === 0) { if(cached?.value===accessToken) cached=undefined; continue; }
-      if (body.errcode !== 0 || body.invaliduser || body.unlicenseduser) throw fail('SEND_REJECTED');
+      if (body.errcode !== 0 || body.invaliduser || body.unlicenseduser) {
+        throw Object.assign(fail('SEND_REJECTED', body.errcode || undefined), {
+          invalidRecipient: Boolean(body.invaliduser || body.unlicenseduser),
+        });
+      }
       return { status: 'sent' };
     }
   } };

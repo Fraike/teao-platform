@@ -281,3 +281,9 @@
 .tableWrap [data-standard-located] > :first-child {
   box-shadow: inset 3px 0 #1677ff;
 }
+
+.mobileStandard { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.mobileStandard .rowActions, .mobileStandard .actionIcons, .mobileStandard .reviewActions {
+  flex-wrap: wrap;
+  min-width: 0;
+}

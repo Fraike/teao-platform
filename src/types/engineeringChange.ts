@@ -178,6 +178,7 @@ export interface ChangeDelivery {
   userId: string;
   event: string;
   status: string;
+  failureReason?: string | null;
   at: string;
 }
 

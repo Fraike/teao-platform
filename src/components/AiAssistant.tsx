@@ -6,12 +6,12 @@ import { api } from '../lib/api';
 import { useAuthStore } from '../lib/authStore';
 import type { AiAnswer, AiMessage } from '../types/ai';
 import styles from './AiAssistant.module.css';
-export function AiAssistant() {
+export function AiAssistant({ compact = false }: { compact?: boolean } = {}) {
  const user=useAuthStore(s=>s.user);
  const scope=JSON.stringify([user?.id,user?.role,user?.permissions]);
- return <AiConversation key={scope} />;
+ return <AiConversation key={scope} compact={compact} />;
 }
-function AiConversation() {
+function AiConversation({ compact }: { compact: boolean }) {
  const [open,setOpen]=useState(false),[input,setInput]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [messages,setMessages]=useState<(AiMessage & {sources?:AiAnswer['sources']})[]>([]);
  const [conversationId,setConversationId]=useState<string>();
@@ -31,8 +31,8 @@ function AiConversation() {
   finally {if(!controller.signal.aborted)setBusy(false);}
  }
  return <>
-  <Button icon={<RobotOutlined />} onClick={()=>setOpen(true)}>AI 助手</Button>
-  <Drawer title="AI 查询助手" open={open} onClose={()=>setOpen(false)} size={520}>
+  <Button aria-label="AI 助手" icon={<RobotOutlined />} onClick={()=>setOpen(true)}>{!compact && "AI 助手"}</Button>
+  <Drawer title="AI 查询助手" open={open} onClose={()=>setOpen(false)} size={compact ? "100%" : 520}>
    <Alert showIcon type="info" title="AI 功能正在优化"
      description="可查询日报、产品、生效标准及图纸。请结合来源核对答复。仅发送查询所需字段，图纸不上传。对话暂存 30 分钟，身份或权限变更后请新建对话。" />
    <div className={styles.messages}>{messages.map((m,i)=><div className={m.role==='user'?styles.question:styles.message} key={i}>

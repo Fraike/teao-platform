@@ -1,4 +1,5 @@
-import { Space, Table, Tag, Typography } from 'antd';
+import { useIsMobile } from '../../lib/useIsMobile';
+import { Card, Space, Table, Tag, Typography } from 'antd';
 import { allocationLabel, changeTime } from '../../lib/engineeringChange';
 import { allocationSource, applicationContent, roundAffectedMaterials } from '../../../server/shared/engineering-change-content.ts';
 import type { ChangeAllocation, ChangeRound } from '../../types/engineeringChange';
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
+  const isMobile = useIsMobile();
   const materials = roundAffectedMaterials(round);
   return <Space orientation="vertical" className={styles.stack}>
     {history && <>
@@ -24,14 +26,23 @@ export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
     {round.noImpact && <Tag>无受影响库存及在制品</Tag>}
     {materials.length > 0 && <Typography.Text className={styles.contentText}>受影响物料 · {materials.map(material => `${material.code} ${material.name}`).join('、')}</Typography.Text>}
     {round.note && <Typography.Paragraph className={styles.contentText}>{round.note}</Typography.Paragraph>}
-    {round.lines.length > 0 && <Table<ChangeAllocation> dataSource={round.lines} pagination={false} size="small" scroll={{ x: 1120 }}
+    {round.lines.length > 0 && (isMobile ? <div className={styles.mobileAllocations}>
+      {round.lines.map((row, index) => <Card key={index} size="small" title={allocationLabel(row, materials)}>
+        <Space size={8} wrap><span>仓库实存 {row.stock}</span>
+          {row.semi !== undefined && <span>入库半成品 {row.semi}</span>}
+          <span>在制 {row.wip}</span><span>拟报废 {row.scrap}</span>
+        </Space>
+        <div>{allocationSource(row)}{row.checkedAt && ` · ${changeTime(row.checkedAt)}`}</div>
+        {row.disposition && <div>剩余处置 · {row.disposition}</div>}
+      </Card>)}
+    </div> : <Table<ChangeAllocation> dataSource={round.lines} pagination={false} size="small" scroll={{ x: 1120 }}
       rowKey={(_, index) => String(index)} columns={[
         { title: '物料 / 位置 / 批次 / 单位', render: (_, row) => allocationLabel(row, materials) },
         { title: '仓库实存', dataIndex: 'stock' }, ...(round.lines.some(row => row.semi !== undefined) ? [{ title: '入库半成品', dataIndex: 'semi' }] : []), { title: '在制', dataIndex: 'wip' },
         { title: '拟报废', dataIndex: 'scrap' }, { title: '数量来源', render: (_, row) => allocationSource(row) },
         { title: '核对时间', render: (_, row) => row.checkedAt ? changeTime(row.checkedAt) : '—' },
         { title: '剩余处置', dataIndex: 'disposition' },
-      ]} />}
+      ]} />)}
     {round.scrapDepartment && <Typography.Paragraph>
       报废开单部门 · {round.scrapDepartment}
       {round.qualityUserId && ` · 处理人 ${people[round.qualityUserId] ?? round.qualityUserId}`}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Badge, Button, Empty, List, Popover, Typography } from "antd";
+import { App, Badge, Button, Empty, List, Popover, Typography } from "antd";
 import { BellOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { api, getToken, isApiError } from "../lib/api";
@@ -16,6 +16,7 @@ const { Text } = Typography;
  */
 export function NotificationBell() {
   const navigate = useNavigate();
+  const { notification } = App.useApp();
   const user = useAuthStore((state) => state.user);
   const token = getToken();
   const sessionKey = JSON.stringify([token, user?.id, user?.role, user?.status, user?.name, user?.username, user?.permissions]);
@@ -73,6 +74,23 @@ export function NotificationBell() {
     };
   }, [user, token, sessionKey]);
 
+  useEffect(() => {
+    if (!user || !notification) return;
+    const key = `teao:wecom-alerts-seen:${user.id}`;
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+      const seen = Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+      const unseen = current?.items.filter(item => item.type === "wecom_delivery" && item.toast && !seen.includes(item.id));
+      if (!unseen?.length) return;
+      const first = unseen[0];
+      localStorage.setItem(key, JSON.stringify([...seen, ...unseen.map(item => item.id)].slice(-200)));
+      notification.warning({
+        title: unseen.length === 1 ? first.title : `${unseen.length} 条企业微信推送需要核查`,
+        description: unseen.length === 1 ? first.description : "请打开站内铃铛，查看每条通知的失败原因和处理入口。",
+      });
+    } catch { /* 浏览器禁用本地存储时，铃铛仍显示失败记录。 */ }
+  }, [current, user, notification]);
+
   const go = (link: string) => {
     setOpen(false);
     navigate(link);
@@ -90,7 +108,7 @@ export function NotificationBell() {
           <List.Item
             actions={[
               <a key="go" onClick={() => go(it.link)}>
-                去处理
+                {it.type === "wecom_delivery" ? "查看相关单据" : "去处理"}
               </a>,
             ]}
           >

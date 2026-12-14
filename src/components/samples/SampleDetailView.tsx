@@ -106,7 +106,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
       {detail.owner && <Typography.Text type="secondary">当前处理人 {detail.owner}</Typography.Text>}
       {detail.sourceId && <Button type="link" onClick={() => onSource(detail.sourceId!)}>查看来源样品单</Button>}
     </Space>
-    <Space wrap>
+    <Space wrap className={styles.detailActions}>
       {detail.actions.filter(action => action !== 'start' && action !== 'editTechnical' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
         .map(action => <Button key={action} onClick={() => onAction(action)} disabled={busy}
           type={['assign', 'finishProduction', 'ship'].includes(action) ? 'primary' : 'default'}>

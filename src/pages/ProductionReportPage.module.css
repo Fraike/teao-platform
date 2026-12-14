@@ -75,3 +75,6 @@
   .actions { margin-top: 0; }
   .rangePicker { min-width: 0; width: 100%; }
 }
+
+.mobileRows { display: grid; gap: 8px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.mobileRows :global(.ant-card-head-title) { white-space: normal; }

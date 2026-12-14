@@ -1,0 +1,83 @@
+import type Database from 'better-sqlite3';
+import { getDB } from './standard-store.js';
+
+interface FailureAlert {
+  key: string;
+  module: string;
+  subject: string;
+  link: string;
+  status: string;
+  error?: unknown;
+  actorId?: string;
+  recipientId?: string;
+  inline?: boolean;
+}
+
+const ignored = new Set(['sent', 'cancelled', 'pending', 'queued', 'disabled', 'sample_suppressed']);
+
+export function wecomFailureReason(status: string, error?: unknown) {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  const wecomCode = error instanceof Error && 'wecomCode' in error && Number.isInteger(error.wecomCode) ? error.wecomCode : undefined;
+  const suffix = wecomCode === undefined ? '' : `（企微错误码 ${wecomCode}）`;
+  if (status === 'unbound' || code === 'RECIPIENT_UNBOUND') return '收件人未绑定有效的企微账号，请在用户管理核对绑定。';
+  if (status === 'not_configured' || code === 'APP_NOT_CONFIGURED') return '企微应用未配置，请联系管理员核对企业和应用配置。';
+  if (code === 'WEBHOOK_NOT_CONFIGURED') return '生产日报群机器人未配置，请联系管理员核对生产日报的企微 Webhook。';
+  if (status === 'permission_missing') return '收件人缺少工程变更权限，请核对账号权限。';
+  if (status === 'link_unconfigured') return '工程变更未配置站点地址，请在系统设置核对企微处理入口。';
+  if (status === 'inactive') return '收件人账号已停用，请核对账号状态或改派待办。';
+  if (['unknown', 'uncertain'].includes(status) || code === 'SEND_RESULT_UNCERTAIN') {
+    return '送达结果不确定，请先在企业微信核查是否已收到，再决定是否重发。';
+  }
+  if (wecomCode === 60020) return '企业微信拒绝当前服务器 IP，请核对应用可信 IP。' + suffix;
+  if (wecomCode === 81013 || wecomCode === 60111 || (error instanceof Error && 'invalidRecipient' in error && error.invalidRecipient)) return '企业微信无法投递给该成员，请核对账号绑定和应用可见范围。' + suffix;
+  if (code === 'TOKEN_FAILED') return '获取企微应用凭据失败，请核对企业、应用凭据及网络。' + suffix;
+  if (code === 'SEND_REJECTED' || status === 'rejected') return '企业微信拒绝发送，请联系管理员核对推送配置。' + suffix;
+  return '发送失败，请联系管理员核对推送配置、收件人及服务日志。';
+}
+
+const prepared = new WeakSet<Database.Database>();
+
+function prepare(db: Database.Database) {
+  if (prepared.has(db)) return db;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wecom_delivery_alerts (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL, time TEXT NOT NULL,
+      link TEXT NOT NULL, actorId TEXT, recipientId TEXT, inline INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS wecom_delivery_alerts_time ON wecom_delivery_alerts(time DESC);
+  `);
+  prepared.add(db);
+  return db;
+}
+
+export function recordWecomFailure(alert: FailureAlert, database?: Database.Database) {
+  if (ignored.has(alert.status)) return;
+  const uncertain = alert.status === 'unknown' || alert.status === 'uncertain';
+  try {
+    const db = prepare(database ?? getDB());
+    db.prepare(`INSERT OR IGNORE INTO wecom_delivery_alerts VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      'wecom_delivery:' + alert.key, alert.module + (uncertain ? '企微送达待核查' : '企微推送失败'),
+      `${alert.subject} · ${wecomFailureReason(alert.status, alert.error)}`, new Date().toISOString(),
+      alert.link, alert.actorId ?? null, alert.recipientId ?? null, Number(Boolean(alert.inline)),
+    );
+  } catch { console.error('[wecom-delivery] 无法记录站内推送告警'); }
+}
+
+export function listWecomFailures(user: { id: string; role?: string; permissions?: string[] }, database?: Database.Database) {
+  const db = prepare(database ?? getDB());
+  const args = { id: user.id, admin: Number(user.role === 'admin'),
+    sample: Number(user.permissions?.includes('samples_access') ?? false),
+    engineering: Number(user.permissions?.includes('engineering_change') ?? false),
+    inventory: Number(user.permissions?.includes('inventory_count') ?? false),
+    production: Number(user.permissions?.includes('production') ?? false),
+  };
+  const where = `WHERE (@admin=1 OR ((actorId=@id OR recipientId=@id) AND (
+    (@sample=1 AND link LIKE '/samples?%') OR (@engineering=1 AND link LIKE '/engineering-changes?%')
+    OR (@inventory=1 AND link LIKE '/inventory-counts?%') OR (@production=1 AND link='/production-report')
+  ))) AND time >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')`;
+  const { total } = db.prepare(`SELECT count(*) AS total FROM wecom_delivery_alerts ${where}`).get(args) as { total: number };
+  const data = db.prepare(`SELECT id, 'wecom_delivery' AS type, title, description, time, link,
+    CASE WHEN actorId=@id AND inline=0 THEN 1 ELSE 0 END AS toast
+    FROM wecom_delivery_alerts ${where} ORDER BY time DESC, rowid DESC LIMIT 20`).all(args);
+  return { total, data };
+}

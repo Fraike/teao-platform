@@ -5,4 +5,5 @@ export interface NotificationItem {
   description: string;
   time: string;
   link: string;
+  toast?: 0 | 1;
 }

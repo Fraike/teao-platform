@@ -1,3 +1,4 @@
+import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -66,7 +67,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     store = createSampleStore(db, getUserById, undefined, products?.sampleProduct, listUsers);
   }
   const samples = store;
-  const worker = notify(samples, getUserById);
+  const worker = notify(samples, getUserById, { reportFailure: recordWecomFailure });
   app.use(base, jwtAuth, requirePermission(SAMPLE_ACCESS), (_req: Request, res: Response, next: () => void) => {
     res.set('Cache-Control', 'private, no-store');
     next();

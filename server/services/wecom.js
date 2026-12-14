@@ -21,6 +21,7 @@ async function postWebhook(webhook, payload, { shouldSend, channel = "production
     if (json.errcode !== 0) {
       const error = new Error(`企业微信明确拒绝发送（错误码 ${json.errcode}）`);
       error.code = "SEND_REJECTED";
+      error.wecomCode = json.errcode;
       error.status = 502;
       throw error;
     }

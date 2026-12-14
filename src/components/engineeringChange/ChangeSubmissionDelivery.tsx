@@ -20,7 +20,7 @@ export function ChangeSubmissionDelivery({ id, version, onComplete, onViewRecord
       modal.warning({
         title: '单据已提交，有企微通知未送达',
         content: <ul>{failures.map(row => <li key={`${row.event}:${row.userId}`}>
-          {detail.people[row.userId] ?? row.userId}（{row.event === 'cc' ? '抄送' : 'PMC 待办'}） · {changeDeliveryStatuses[row.status] ?? row.status}
+          {detail.people[row.userId] ?? row.userId}（{row.event === 'cc' ? '抄送' : 'PMC 待办'}） · {row.failureReason || changeDeliveryStatuses[row.status] || row.status}
         </li>)}</ul>,
         okText: '查看投递记录',
         cancelText: '关闭',

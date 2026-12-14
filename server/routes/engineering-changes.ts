@@ -1,3 +1,4 @@
+import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import type { Express, Request, Response } from 'express';
 import { jwtAuth, adminAuth, requirePermission } from '../middleware/jwt-auth.js';
 import { getUserById, listUsers } from '../services/users.js';
@@ -51,7 +52,7 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
     if (!tasks(change).some(task => task.key === 'assessment' && task.userId === req.user.id)) fail(403, '当前单据未分派给你评估');
     return change;
   };
-  const worker = createChangeNotificationWorker(store, getUserById);
+  const worker = createChangeNotificationWorker(store, getUserById, undefined, recordWecomFailure);
 
   app.get(base, route(req => {
     const scope = req.query.scope;

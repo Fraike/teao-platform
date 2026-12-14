@@ -121,3 +121,12 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 @container (max-width: 285px) {
   .recipientGrid, .requestItemRow { grid-template-columns: minmax(0, 1fr); }
 }
+
+.mobileRecords { display: grid; gap: 10px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.mobileRecords :global(.ant-card-head-title) { white-space: normal; }
+
+@media (max-width: 767px) {
+  .detailActions :global(.ant-btn) { min-height: 40px; }
+  .actionModal :global(.ant-modal-footer) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .actionModal :global(.ant-modal-footer .ant-btn) { margin-inline-start: 0; }
+}

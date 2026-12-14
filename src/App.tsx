@@ -10,7 +10,7 @@ import {api} from './lib/api';
 import {productPdfResources} from './lib/productPdfResources';
 import { useState, useEffect, useContext, Suspense, useMemo } from "react";
 import { BrowserRouter, Routes, Route, Link, useLocation, useNavigate, UNSAFE_LocationContext } from "react-router-dom";
-import { App as AntApp, Layout, Menu, Typography, Button, Dropdown, Tabs, Tooltip, Space } from "antd";
+import { App as AntApp, Layout, Menu, Typography, Button, Drawer, Dropdown, Modal, Select, Tabs, Tooltip, Space } from "antd";
 import {
   HomeOutlined,
   UserOutlined,
@@ -94,33 +94,45 @@ function PageLoader() {
 function renderTabPage(location:Location) {
   return <Suspense fallback={<PageLoader />}>
               <Routes location={location}>
-                <Route path="/" element={<AuthGuard><Dashboard /></AuthGuard>} />
-                <Route path="/system-settings" element={<AuthGuard requireAdmin><SystemSettingsPage /></AuthGuard>} />
-                <Route path="/admin" element={<AuthGuard requireAdmin><AdminPage /></AuthGuard>} />
-                <Route path="/quotation" element={<AuthGuard permission="business"><QuotationPage headerHeight={56} /></AuthGuard>} />
-                <Route path="/quotation-intl" element={<AuthGuard permission="business"><QuotationPageIntl headerHeight={56} /></AuthGuard>} />
-                <Route path="/quotation-management" element={<AuthGuard permission="business"><QuotationManagementPage /></AuthGuard>} />
-                <Route path="/cost" element={<AuthGuard permission="business"><CostCalculatorPage headerHeight={56} /></AuthGuard>} />
-                {AssemblySchedulingPage && <Route path="/assembly-scheduling" element={<AuthGuard permission="production"><AssemblySchedulingPage /></AuthGuard>} />}
-                <Route path="/production-report" element={<AuthGuard permission="production"><ProductionReportPage /></AuthGuard>} />
-                <Route path="/production-entry" element={<AuthGuard permission="production"><ProductionEntryPage /></AuthGuard>} />
-                <Route path="/automation-data" element={<AuthGuard permission="production"><AutomationDataPage /></AuthGuard>} />
-                <Route path="/production-entry-injection" element={<AuthGuard permission="production"><ProductionEntryInjectionPage /></AuthGuard>} />
-                <Route path={CUSTOMER_ACCOUNT_PATH} element={<AuthGuard permission={CUSTOMER_ACCOUNT_PERMISSION}><CustomerSystemAccountsPage /></AuthGuard>} />
-                <Route path="/process" element={<AuthGuard permission="tools"><ProcessCenter /></AuthGuard>} />
-                <Route path="/organization" element={<AuthGuard><OrganizationPage /></AuthGuard>} />
-                <Route path="/employees" element={<AuthGuard permission="hr"><EmployeePage /></AuthGuard>} />
-                <Route path="/materials" element={<AuthGuard><MaterialDataPage /></AuthGuard>} />
-                <Route path="/materials/:id" element={<AuthGuard><MaterialDetailPage /></AuthGuard>} />
-                <Route path="/customers" element={<AuthGuard permission="basic_data"><CustomerDataPage /></AuthGuard>} />
-                <Route path="/suppliers" element={<AuthGuard permission="basic_data"><SupplierDataPage /></AuthGuard>} />
-                <Route path="/customer-products" element={<AuthGuard permission="basic_data"><CustomerProductPage /></AuthGuard>} />
-                <Route path="/engineering-changes" element={<AuthGuard permission={ENGINEERING_CHANGE_PERMISSION}><EngineeringChangePage /></AuthGuard>} />
-                <Route path={INVENTORY_COUNT_PATH} element={<AuthGuard permission={INVENTORY_COUNT_PERMISSION}><InventoryCountPage /></AuthGuard>} />
-                <Route path={SAMPLE_PATH} element={<AuthGuard permission={SAMPLE_ACCESS}><SampleManagementPage /></AuthGuard>} />
-                <Route path="/product-standards" element={<AuthGuard><ProductStandardPage /></AuthGuard>} />
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/system-settings" element={<AuthGuard manageSession={false} requireAdmin><SystemSettingsPage /></AuthGuard>} />
+                <Route path="/admin" element={<AuthGuard manageSession={false} requireAdmin><AdminPage /></AuthGuard>} />
+                <Route path="/quotation" element={<AuthGuard manageSession={false} permission="business"><QuotationPage headerHeight={56} /></AuthGuard>} />
+                <Route path="/quotation-intl" element={<AuthGuard manageSession={false} permission="business"><QuotationPageIntl headerHeight={56} /></AuthGuard>} />
+                <Route path="/quotation-management" element={<AuthGuard manageSession={false} permission="business"><QuotationManagementPage /></AuthGuard>} />
+                <Route path="/cost" element={<AuthGuard manageSession={false} permission="business"><CostCalculatorPage headerHeight={56} /></AuthGuard>} />
+                {AssemblySchedulingPage && <Route path="/assembly-scheduling" element={<AuthGuard manageSession={false} permission="production"><AssemblySchedulingPage /></AuthGuard>} />}
+                <Route path="/production-report" element={<AuthGuard manageSession={false} permission="production"><ProductionReportPage /></AuthGuard>} />
+                <Route path="/production-entry" element={<AuthGuard manageSession={false} permission="production"><ProductionEntryPage /></AuthGuard>} />
+                <Route path="/automation-data" element={<AuthGuard manageSession={false} permission="production"><AutomationDataPage /></AuthGuard>} />
+                <Route path="/production-entry-injection" element={<AuthGuard manageSession={false} permission="production"><ProductionEntryInjectionPage /></AuthGuard>} />
+                <Route path={CUSTOMER_ACCOUNT_PATH} element={<AuthGuard manageSession={false} permission={CUSTOMER_ACCOUNT_PERMISSION}><CustomerSystemAccountsPage /></AuthGuard>} />
+                <Route path="/process" element={<AuthGuard manageSession={false} permission="tools"><ProcessCenter /></AuthGuard>} />
+                <Route path="/organization" element={<OrganizationPage />} />
+                <Route path="/employees" element={<AuthGuard manageSession={false} permission="hr"><EmployeePage /></AuthGuard>} />
+                <Route path="/materials" element={<MaterialDataPage />} />
+                <Route path="/materials/:id" element={<MaterialDetailPage />} />
+                <Route path="/customers" element={<AuthGuard manageSession={false} permission="basic_data"><CustomerDataPage /></AuthGuard>} />
+                <Route path="/suppliers" element={<AuthGuard manageSession={false} permission="basic_data"><SupplierDataPage /></AuthGuard>} />
+                <Route path="/customer-products" element={<AuthGuard manageSession={false} permission="basic_data"><CustomerProductPage /></AuthGuard>} />
+                <Route path="/engineering-changes" element={<AuthGuard manageSession={false} permission={ENGINEERING_CHANGE_PERMISSION}><EngineeringChangePage /></AuthGuard>} />
+                <Route path={INVENTORY_COUNT_PATH} element={<AuthGuard manageSession={false} permission={INVENTORY_COUNT_PERMISSION}><InventoryCountPage /></AuthGuard>} />
+                <Route path={SAMPLE_PATH} element={<AuthGuard manageSession={false} permission={SAMPLE_ACCESS}><SampleManagementPage /></AuthGuard>} />
+                <Route path="/product-standards" element={<ProductStandardPage />} />
               </Routes>
   </Suspense>;
+}
+
+function isNotificationDestination(location: Location) {
+  const params = new URLSearchParams(location.search);
+  switch (location.pathname) {
+    case SAMPLE_PATH: return Boolean(params.get("sampleId"));
+    case "/engineering-changes": return Boolean(params.get("changeId"));
+    case INVENTORY_COUNT_PATH: return Boolean(params.get("task"));
+    case "/production-report":
+    case "/production-entry": return true;
+    default: return false;
+  }
 }
 
 function AppLayout() {
@@ -128,7 +140,10 @@ function AppLayout() {
   const routerContext = useContext(UNSAFE_LocationContext);
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const [collapsed, setCollapsed] = useState(isMobile);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [replacement, setReplacement] = useState<{ destination: string; tab: string }>();
+  const [replacing, setReplacing] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
@@ -142,11 +157,14 @@ function AppLayout() {
   const routeBlocked = !!getNavigationItem(requestedLocation.pathname)
     && !tabs.some(tab => tab.key === requestedLocation.pathname)
     && tabs.length >= MAX_OPEN_TABS;
+  const needsTabForNotification = routeBlocked && isNotificationDestination(requestedLocation);
+  const destination = requestedLocation.pathname + requestedLocation.search + requestedLocation.hash;
+  const selectedReplacement = replacement?.destination === destination ? replacement.tab : undefined;
   if (!routeBlocked && acceptedLocation !== requestedLocation) setAcceptedLocation(requestedLocation);
   const location = routeBlocked ? acceptedLocation : requestedLocation;
   const showTabLimit = () => appMessage.info({ key: 'tab-limit', content: '最多打开 10 个标签页（含首页），请先关闭一个标签页再打开新页面' });
   useEffect(() => {
-    if (!routeBlocked) return;
+    if (!routeBlocked || needsTabForNotification) return;
     const controller = new AbortController();
     const restore = () => navigate(acceptedLocation.pathname + acceptedLocation.search + acceptedLocation.hash, { replace: true, state: acceptedLocation.state });
     const reject = () => {
@@ -170,7 +188,7 @@ function AppLayout() {
       });
     } else reject();
     return () => controller.abort();
-  }, [routeBlocked, requestedLocation, acceptedLocation, navigate, appMessage]);
+  }, [routeBlocked, needsTabForNotification, requestedLocation, acceptedLocation, navigate, appMessage]);
   const cacheScope=`${user?.id||''}:${user?.role||''}:${[...(user?.permissions||[])].sort().join(',')}`;
   const cachedTabs=useMemo(()=>tabs.flatMap(tab=>{
     const saved=tab.key===location.pathname?location:tab.location;
@@ -186,11 +204,24 @@ function AppLayout() {
     }));
   };
 
-  // 移动端默认折叠
-  useEffect(() => {
-    const timer = window.setTimeout(() => setCollapsed(isMobile), 0);
-    return () => window.clearTimeout(timer);
-  }, [isMobile]);
+  async function replaceTabForNotification() {
+    if (replacing || !selectedReplacement || selectedReplacement === "/") return;
+    const tab = selectedReplacement;
+    setReplacing(true);
+    try {
+      if (!await allowClose([tab])) return;
+      if (window.location.pathname + window.location.search + window.location.hash !== destination) return;
+      closeTab(tab);
+      disposeTabPage(cacheScope, tab);
+      setReplacement(undefined);
+    } finally { setReplacing(false); }
+  }
+
+  function cancelNotificationNavigation() {
+    setReplacement(undefined);
+    navigate(acceptedLocation.pathname + acceptedLocation.search + acceptedLocation.hash,
+      { replace: true, state: acceptedLocation.state });
+  }
 
   // 路由变化 → 同步标签
   useEffect(() => {
@@ -259,11 +290,49 @@ function AppLayout() {
 
   const sidebarLayout = getSidebarLayout(isMobile);
 
+  async function closeOtherTabs() {
+    const keys = tabs.filter(tab => tab.key !== activeKey && tab.key !== "/").map(tab => tab.key);
+    if (!await allowClose(keys)) return;
+    closeOthers(activeKey);
+    keys.forEach(key => disposeTabPage(cacheScope, key));
+  }
+
+  const navigation = <>
+    {/* Logo */}
+    <div className={`${styles.logo} ${!isMobile && collapsed ? styles.logoCollapsed : ""}`}>
+      <div className={styles.logoMark}>T</div>
+      {(isMobile || !collapsed) && (
+        <Text className={styles.logoTitle}>特澳科技后台</Text>
+      )}
+    </div>
+
+    <Menu
+      key={user?.role === "admin" ? "admin" : "default"}
+      theme="dark"
+      mode="inline"
+      selectedKeys={[selectedKey]}
+      defaultOpenKeys={defaultOpenKeys}
+      items={menuItems}
+      onClick={({ key }) => {
+        const item = getNavigationItem(key);
+        if (!item?.menu) return;
+        if (!openTab({ key, label: item.title })) { void showTabLimit(); return; }
+        navigate(key);
+        if (isMobile) setMobileMenu(false);
+      }}
+      className={styles.menu}
+    />
+    <FeedbackEntry collapsed={!isMobile && collapsed} />
+  </>;
+
   return (
     <UNSAFE_LocationContext.Provider value={{ ...routerContext, location }}>
     <Layout className={styles.rootLayout}>
       {/* 左侧菜单 */}
-      <Sider
+      {isMobile ? <Drawer title="导航" placement="left" size={270} open={mobileMenu && isMobile}
+        onClose={() => setMobileMenu(false)} destroyOnHidden className={styles.mobileNavigation}>
+        {navigation}
+      </Drawer> : <Sider
         width={sidebarLayout.expandedWidth}
         collapsible
         collapsed={collapsed}
@@ -273,31 +342,8 @@ function AppLayout() {
         breakpoint="lg"
         collapsedWidth={sidebarLayout.collapsedWidth}
       >
-        {/* Logo */}
-        <div className={`${styles.logo} ${collapsed ? styles.logoCollapsed : ""}`}>
-          <div className={styles.logoMark}>T</div>
-          {!collapsed && (
-            <Text className={styles.logoTitle}>特澳科技后台</Text>
-          )}
-        </div>
-
-        <Menu
-          key={user?.role === "admin" ? "admin" : "default"}
-          theme="dark"
-          mode="inline"
-          selectedKeys={[selectedKey]}
-          defaultOpenKeys={defaultOpenKeys}
-          items={menuItems}
-          onClick={({ key }) => {
-            const item = getNavigationItem(key);
-            if (!item?.menu) return;
-            if (!openTab({ key, label: item.title })) { void showTabLimit(); return; }
-            navigate(key);
-          }}
-          className={styles.menu}
-        />
-        <FeedbackEntry collapsed={collapsed} />
-      </Sider>
+        {navigation}
+      </Sider>}
 
       {/* 右侧内容区 */}
       <Layout className={styles.mainLayout}>
@@ -307,13 +353,14 @@ function AppLayout() {
             {/* 折叠按钮 */}
             <Button
               type="text"
-              icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-              onClick={() => setCollapsed(!collapsed)}
+              aria-label="导航菜单"
+              icon={isMobile || collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              onClick={() => isMobile ? setMobileMenu(true) : setCollapsed(!collapsed)}
               style={{ fontSize: 16, flexShrink: 0 }}
             />
 
             {/* 标签栏 */}
-            {tabs.length > 0 && (
+            {isMobile ? <Text ellipsis className={styles.mobilePageTitle}>{tabs.find(tab => tab.key === activeKey)?.label ?? "首页"}</Text> : tabs.length > 0 && (
               <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                 <Tabs
                   type="editable-card"
@@ -334,11 +381,11 @@ function AppLayout() {
             )}
 
             {/* 右键菜单：关闭其他 */}
-            {tabs.length > 1 && (
+            {!isMobile && tabs.length > 1 && (
               <Button
                 type="text"
                 size="small"
-                onClick={() => void (async()=>{const keys=tabs.filter(tab=>tab.key!==activeKey&&tab.key!=='/').map(tab=>tab.key);if(!await allowClose(keys))return;closeOthers(activeKey);keys.forEach(key=>disposeTabPage(cacheScope,key));})()}
+                onClick={() => void closeOtherTabs()}
                 style={{ fontSize: 12, color: "#999", flexShrink: 0 }}
               >
                 关闭其他
@@ -349,11 +396,15 @@ function AppLayout() {
           {/* 用户区域 */}
           {user && (
             <Space size={4} className={styles.headerUserArea}>
-              <AiAssistant />
+              <AiAssistant compact={isMobile} />
               <NotificationBell />
               <Dropdown
               menu={{
                 items: [
+                  ...(isMobile ? [{ key: "open-tabs", label: "已打开页面", children: tabs.map(tab => ({
+                    key: "tab:" + tab.key, label: tab.label, onClick: () => handleTabChange(tab.key),
+                  })) }, ...(tabs.length > 1 ? [{ key: "close-other-tabs", label: "关闭其他页面",
+                    onClick: () => void closeOtherTabs() }] : [])] : []),
                   ...(user.role === "admin"
                     ? [{ key: "system-settings", icon: <SettingOutlined />, label: <Link to="/system-settings">系统设置</Link> }, { key: "admin", icon: <SettingOutlined />, label: <Link to="/admin">用户管理</Link> }]
                     : []),
@@ -379,6 +430,20 @@ function AppLayout() {
             </Space>
           )}
         </Header>
+        <Modal open={needsTabForNotification} title="标签页已满" okText="关闭并打开链接" cancelText="稍后处理"
+          onOk={replaceTabForNotification} onCancel={cancelNotificationNavigation}
+          mask={{ closable: false }} keyboard={!replacing} closable={!replacing} confirmLoading={replacing}
+          cancelButtonProps={{ disabled: replacing }} okButtonProps={{ disabled: !selectedReplacement }}>
+          <Typography.Paragraph>
+            请选择一个标签页关闭，系统将打开「{getNavigationItem(requestedLocation.pathname)?.title}」的原链接。
+          </Typography.Paragraph>
+          <Select aria-label="选择要关闭的标签页" placeholder="选择要关闭的标签页"
+            value={selectedReplacement} disabled={replacing}
+            onChange={tab => setReplacement({ destination, tab })}
+            options={tabs.filter(tab => tab.key !== "/").map(tab => ({
+              value: tab.key, label: [tab.label, tab.subtitle].filter(Boolean).join(" · "),
+            }))} />
+        </Modal>
         <AdminPasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
 
         {/* 内容区 */}
@@ -402,7 +467,7 @@ export function App() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
-              <Route path="*" element={<AppLayout />} />
+              <Route path="*" element={<AuthGuard><AppLayout /></AuthGuard>} />
             </Routes>
           </Suspense>
         </AntApp>

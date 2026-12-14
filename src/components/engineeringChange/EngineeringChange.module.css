@@ -538,3 +538,16 @@
 .materialPicker :global(.ant-select-selection-item-content) {
   white-space: normal;
 }
+
+@media (max-width: 767px) {
+  .formGrid { grid-template-columns: minmax(0, 1fr); }
+  .formGrid > * { min-width: 0; }
+}
+
+.mobileAllocations { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.mobileAllocations :global(.ant-card-head-title) { white-space: normal; }
+
+@media (max-width: 767px) {
+  .detailFooter { margin-block: 12px; padding: 0; justify-content: flex-start; border: 0; }
+  .detailFooter :global(.ant-btn) { min-height: 40px; }
+}

@@ -1,3 +1,4 @@
+import { useIsMobile } from '../../lib/useIsMobile';
 import { Alert, App, Button, Card, Collapse, Input, Space, Tag, Typography } from 'antd';
 import { changeAction, changeApi, changeDeliveryStatuses, changeTime, errorText } from '../../lib/engineeringChange';
 import type { ChangeAction, ChangeDetail, ChangeDraft, ChangeDraftTransfer } from '../../types/engineeringChange';
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onAction, onAssess, onSave, onReminded }: Props) {
+  const isMobile = useIsMobile();
   const { change, actions, people, deliveries } = detail;
   const { draft } = change;
   const { message, modal } = App.useApp();
@@ -70,6 +72,12 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
       onDiscard={actions.includes('discard') ? () => onAction('discard') : undefined} />;
   }
 
+  const actionBar = availableActions.length > 0 && <footer className={styles.detailFooter} aria-label="单据办理">
+      {availableActions.map(action => <Button key={action}
+        type={['approve', 'confirm', 'record', 'recordAndVerify', 'fileScrapRequest'].includes(action) ? 'primary' : 'default'}
+        danger={action === 'withdraw'} disabled={busy} onClick={() => onAction(action)}>{changeAction[action]}</Button>)}
+    </footer>;
+
   return <div className={styles.flowLayout}><Space orientation="vertical" className={styles.stack} size="middle">
     <Card>
       <header className={styles.detailHeader}>
@@ -82,6 +90,7 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
           待办人 · {[...new Set(detail.tasks.map(task => name(task.userId)))].join('、')}
         </Typography.Text>}
       </header>
+      {isMobile && actionBar}
       {error && !canAssess && <Alert type="error" showIcon title={error} />}
       {change.status !== 'draft' && <div className={styles.detailActions}>
         <Space wrap>
@@ -127,10 +136,6 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
     {pastRounds}
   </Space>
     <ChangeFlow detail={detail} viewDeliveries={viewDeliveries} onReminded={onReminded} />
-    {availableActions.length > 0 && <footer className={styles.detailFooter} aria-label="单据办理">
-      {availableActions.map(action => <Button key={action}
-        type={['approve', 'confirm', 'record', 'recordAndVerify', 'fileScrapRequest'].includes(action) ? 'primary' : 'default'}
-        danger={action === 'withdraw'} disabled={busy} onClick={() => onAction(action)}>{changeAction[action]}</Button>)}
-    </footer>}
+    {!isMobile && actionBar}
   </div>;
 }

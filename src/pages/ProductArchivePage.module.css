@@ -30,3 +30,5 @@
 .seriesExamples {font-size:12px;color:#667085;line-height:1.7;}
 .seriesAction {margin-top:auto;color:#1677ff;font-size:13px;}
 @media(max-width:480px){.seriesGrid{grid-template-columns:1fr;}}
+
+.categories > summary { cursor: pointer; padding-block: 8px; }

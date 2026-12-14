@@ -317,14 +317,17 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     assert.equal(store.pending(intake).total, 0);
     assert.equal(store.pending(maker).total, 1);
     expectStatus(() => store.act(intake, row.id, { action: 'finishProduction', version: snapshot.version, confirm: true }), 403);
+    const failures: { actorId?: string; status: string }[] = [];
     let pauseBeforeSend = false;
     const marker = fileURLToPath(import.meta.url);
     const worker = createSampleReminderWorker(store, lookup, {
       now: () => now, restDay: day => day === '2026-12-06', origin: 'https://teao.test',
+      reportFailure: alert => failures.push(alert),
       send: async (id, body, options) => {
         if (pauseBeforeSend) process.env.TEAO_RELEASE_MAINTENANCE_FILE = marker;
         if (!options.shouldSend?.()) throw Object.assign(new Error(), { code: 'SEND_CANCELLED' });
         messages.push(id + ':' + body);
+        if (body.includes('已逾期')) throw Object.assign(new Error(), { code: 'SEND_RESULT_UNCERTAIN' });
       },
     });
     const maintenanceFile = process.env.TEAO_RELEASE_MAINTENANCE_FILE;
@@ -344,6 +347,11 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     await worker.drain();
     assert.equal(messages.length, 1);
     assert.match(messages[0], /^maker:/);
+    assert.match(messages[0], /型号与数量：RD-T015/);
+    assert.match(messages[0], /预计送样日期：2026-12-05/);
+    assert.match(messages[0], /登记结果并签字/);
+    assert.ok(messages[0].includes(`https://teao.test/samples?sampleId=${row.id}`));
+    assert.doesNotMatch(messages[0], /测试收件人|13800138000|测试客户/);
     now = new Date('2026-12-06T02:00:00Z');
     await worker.drain();
     assert.equal(messages.length, 1);
@@ -352,6 +360,9 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     await worker.drain();
     assert.equal(messages.length, 2);
     assert.match(messages[1], /逾期/);
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].status, 'unknown');
+    assert.equal(failures[0].actorId, undefined);
     assert.match(store.pending(maker).data[0].title, /逾期/);
     snapshot = store.act(maker, row.id, { action: 'editTechnical', version: snapshot.version, items: [definition] });
     snapshot = store.act(maker, row.id, { action: 'start', version: snapshot.version });

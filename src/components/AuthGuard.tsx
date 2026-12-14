@@ -12,6 +12,7 @@ interface AuthGuardProps {
   children: React.ReactNode;
   requireAdmin?: boolean;
   permission?: string;
+  manageSession?: boolean;
 }
 
 function clearExpiredAuthentication(): void {
@@ -20,7 +21,7 @@ function clearExpiredAuthentication(): void {
   useAuthStore.setState({ user: null, initialized: true });
 }
 
-export function AuthGuard({ children, requireAdmin = false, permission }: AuthGuardProps) {
+export function AuthGuard({ children, requireAdmin = false, permission, manageSession = true }: AuthGuardProps) {
   const user = useAuthStore((s) => s.user);
   const loading = useAuthStore((s) => s.loading);
   const initialized = useAuthStore((s) => s.initialized);
@@ -35,7 +36,7 @@ export function AuthGuard({ children, requireAdmin = false, permission }: AuthGu
   }, []);
 
   useEffect(() => {
-    if (initialized) return;
+    if (!manageSession || initialized) return;
 
     if (expiredMode) {
       clearExpiredAuthentication();
@@ -43,20 +44,20 @@ export function AuthGuard({ children, requireAdmin = false, permission }: AuthGu
     }
 
     fetchMe();
-  }, [initialized, fetchMe, expiredMode]);
+  }, [initialized, fetchMe, expiredMode, manageSession]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!manageSession || !user) return;
     const checkExpiry = () => {
       const mode = getSessionExpiryReason();
       if (mode) expireSession(mode);
     };
     const timer = window.setInterval(checkExpiry, 60_000);
     return () => window.clearInterval(timer);
-  }, [user, expireSession]);
+  }, [user, expireSession, manageSession]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!manageSession || !user) return;
     const handleActivity = () => {
       const { shouldRefreshToken, expiredMode: activityExpiredMode } = recordRememberedActivity();
       if (activityExpiredMode) {
@@ -73,7 +74,7 @@ export function AuthGuard({ children, requireAdmin = false, permission }: AuthGu
       window.removeEventListener("keydown", handleActivity);
       window.removeEventListener("focus", handleActivity);
     };
-  }, [user, expireSession]);
+  }, [user, expireSession, manageSession]);
 
   if (!initialized || loading) {
     return (

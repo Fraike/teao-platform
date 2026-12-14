@@ -27,10 +27,13 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
     CREATE TABLE IF NOT EXISTS inventory_count_attempts (month TEXT PRIMARY KEY, at TEXT NOT NULL, error TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS inventory_count_notices (month TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(month,kind));
   `);
+  if (!(db.pragma('table_info(inventory_count_notices)') as { name: string }[]).some(column => column.name === 'claimedAt')) {
+    db.exec('ALTER TABLE inventory_count_notices ADD COLUMN claimedAt TEXT');
+  }
   const read = db.prepare('SELECT body FROM inventory_count_tasks WHERE month=?');
   const all = db.prepare('SELECT body FROM inventory_count_tasks ORDER BY month DESC');
   const put = db.prepare('UPDATE inventory_count_tasks SET body=?,version=? WHERE month=? AND version=?');
-  const notice = db.prepare('INSERT OR IGNORE INTO inventory_count_notices VALUES (?,?,?)');
+  const notice = db.prepare('INSERT OR IGNORE INTO inventory_count_notices (month,kind,status) VALUES (?,?,?)');
   const parse = ({ body }: { body: string }) => JSON.parse(body) as InventoryCountTask;
   const get = (month: string) => { const row = read.get(month) as { body: string } | undefined; return row && parse(row); };
   const rows = () => (all.all() as { body: string }[]).map(parse);
@@ -222,7 +225,8 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
   const takeNotice = db.transaction(() => {
     const row = db.prepare("SELECT month,kind FROM inventory_count_notices WHERE status='pending' ORDER BY month,kind LIMIT 1")
       .get() as Notice | undefined;
-    if (row) db.prepare("UPDATE inventory_count_notices SET status='claimed' WHERE month=? AND kind=?").run(row.month, row.kind);
+    if (row) db.prepare("UPDATE inventory_count_notices SET status='claimed', claimedAt=? WHERE month=? AND kind=?")
+      .run(now().toISOString(), row.month, row.kind);
     return row;
   }).immediate;
 
@@ -235,6 +239,11 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
     })) };
   }
 
+  function recoverNotices(before: string) {
+    return db.prepare(`UPDATE inventory_count_notices SET status='uncertain'
+      WHERE status='claimed' AND (claimedAt IS NULL OR claimedAt < ?) RETURNING month,kind`).all(before) as Notice[];
+  }
+
   function noticeIsCurrent({ month, kind }: Notice) {
     const task = get(month);
     const revision = Number(kind.split(':')[1] ?? 0);
@@ -242,7 +251,7 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
   }
 
   return { configure, settings, defaultAssignee, attempt, detail, list, updateDraft, submit, analysis, reassign, generate, get,
-    queueDue, takeNotice, pending, noticeIsCurrent,
+    queueDue, takeNotice, recoverNotices, pending, noticeIsCurrent,
     finishNotice: ({ month, kind }: Notice, status: string) => db.prepare(
       "UPDATE inventory_count_notices SET status=? WHERE month=? AND kind=? AND status='claimed'").run(status, month, kind) };
 }

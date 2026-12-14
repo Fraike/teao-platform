@@ -15,6 +15,7 @@ interface ChangeMessage {
   task: string;
   generation: string;
   event: string;
+  actorId?: string;
   content: string;
 }
 
@@ -61,6 +62,11 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     CREATE INDEX IF NOT EXISTS engineering_change_messages_status ON engineering_change_messages(status, at);
     CREATE INDEX IF NOT EXISTS engineering_change_messages_change ON engineering_change_messages(changeId, at);
   `);
+
+  const messageColumns = new Set((db.pragma('table_info(engineering_change_messages)') as { name: string }[]).map(column => column.name));
+  if (!messageColumns.has('actorId')) db.exec('ALTER TABLE engineering_change_messages ADD COLUMN actorId TEXT');
+  if (!messageColumns.has('failureReason')) db.exec('ALTER TABLE engineering_change_messages ADD COLUMN failureReason TEXT');
+
 
   const attachments = createChangeAttachmentStore(db);
 
@@ -132,7 +138,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const create = createTransaction.immediate;
 
-  function syncTasks(change: EngineeringChange, event: string, note: string) {
+  function syncTasks(change: EngineeringChange, event: string, note: string, actorId: string) {
     const previous = db.prepare('SELECT task AS key, userId FROM engineering_change_tasks WHERE changeId=?').all(change.id) as ChangeTask[];
     const next = tasks(change);
     for (const old of previous) {
@@ -148,8 +154,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       const content = `【${task.title}】\n${change.number} · ${change.title}${reason}`;
       db.prepare('INSERT INTO engineering_change_tasks VALUES(?, ?, ?, ?, ?, ?)').run(change.id, task.key, task.userId, generation, task.title, change.updatedAt);
       if (event === 'withdraw' && task.key === 'draft') continue;
-      db.prepare("INSERT INTO engineering_change_messages VALUES(?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
-        .run(key, change.id, task.userId, task.key, generation, event, content, change.updatedAt);
+      db.prepare("INSERT INTO engineering_change_messages (key,changeId,userId,task,generation,event,content,status,at,actorId) VALUES(?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)")
+        .run(key, change.id, task.userId, task.key, generation, event, content, change.updatedAt, actorId);
     }
   }
 
@@ -158,8 +164,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const content = `【工程变更抄送】\n${change.number} · ${change.title}\n此单据供你查阅。`;
     for (const { userId, generation } of recipients) {
       const key = JSON.stringify([change.id, generation, 'cc', userId]);
-      db.prepare("INSERT OR IGNORE INTO engineering_change_messages VALUES(?, ?, ?, 'cc', ?, 'cc', ?, 'queued', ?)")
-        .run(key, change.id, userId, generation, content, now);
+      db.prepare("INSERT OR IGNORE INTO engineering_change_messages (key,changeId,userId,task,generation,event,content,status,at,actorId) VALUES(?, ?, ?, 'cc', ?, 'cc', ?, 'queued', ?, ?)")
+        .run(key, change.id, userId, generation, content, now, change.creator);
     }
   }
 
@@ -199,7 +205,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     change.version++;
     change.updatedAt = now;
     save(change);
-    syncTasks(change, action, note);
+    syncTasks(change, action, note, actor.id);
     if (action === 'submit') queueCopyMessages(change, now);
     return change;
   });
@@ -264,8 +270,8 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     if (recent) fail(429, '该待办已有通知正在处理，或最近 5 分钟内已催办');
     const key = JSON.stringify([id, target.generation, target.key, target.userId, 'remind', randomUUID()]);
     const content = `【工程变更催办】\n${change.number} · ${change.title}\n${target.title}\n催办人：${actor.name || actor.username || actor.id}`;
-    db.prepare("INSERT INTO engineering_change_messages VALUES(?, ?, ?, ?, ?, 'remind', ?, 'queued', ?)")
-      .run(key, id, target.userId, target.key, target.generation, content, new Date(now).toISOString());
+    db.prepare("INSERT INTO engineering_change_messages (key,changeId,userId,task,generation,event,content,status,at,actorId) VALUES(?, ?, ?, ?, ?, 'remind', ?, 'queued', ?, ?)")
+      .run(key, id, target.userId, target.key, target.generation, content, new Date(now).toISOString(), actor.id);
   }).immediate;
 
   function detail(actor: Actor, id: string) {
@@ -283,7 +289,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       const user = lookup(id);
       return [id, user?.name || user?.username || id];
     }));
-    const deliveries = db.prepare('SELECT userId, generation, event, status, at FROM engineering_change_messages WHERE changeId=? ORDER BY rowid DESC')
+    const deliveries = db.prepare('SELECT userId, generation, event, status, at, failureReason FROM engineering_change_messages WHERE changeId=? ORDER BY rowid DESC')
       .all(id) as ChangeDelivery[];
     return { change, actions: actions(change, actor), deliveries, people, tasks: tasks(change),
       reassignments, scrapReassignmentIds, reminderTargets: canRemind(actor, change) ? reminderTargets(id) : [] };
@@ -337,13 +343,13 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       .get(message.changeId, message.task, message.userId, message.generation));
   }
 
-  function finishMessage(key: string, status: string) {
-    db.prepare("UPDATE engineering_change_messages SET status=? WHERE key=? AND status='sending'").run(status, key);
+  function finishMessage(key: string, status: string, failureReason?: string) {
+    db.prepare("UPDATE engineering_change_messages SET status=?, failureReason=? WHERE key=? AND status='sending'").run(status, failureReason ?? null, key);
   }
 
   function recoverMessages() {
     const stale = new Date(Date.now() - 5 * 60_000).toISOString();
-    db.prepare("UPDATE engineering_change_messages SET status='uncertain' WHERE status='sending' AND at<?").run(stale);
+    return db.prepare("UPDATE engineering_change_messages SET status='uncertain' WHERE status='sending' AND at<? RETURNING *").all(stale) as ChangeMessage[];
   }
 
   const attachment = (actor: Actor, id: string, fileId: string) => attachments.content(get(actor, id), fileId);

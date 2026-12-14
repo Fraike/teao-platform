@@ -201,3 +201,14 @@
   padding: 3px 4px !important;
   font-size: 12px;
 }
+
+@media (max-width: 767px) {
+  .topBar { flex-wrap: wrap; }
+  .topTitle { flex: 1 0 100%; }
+  .topActions { order: 1; flex-wrap: wrap; margin-inline-start: 0; }
+  .topFilters { order: 2; flex: 1 0 100%; min-width: 0; flex-wrap: wrap; }
+  .topFilters > * { max-width: 100%; }
+  .dailyCard :global(.ant-card-head-title) { white-space: normal; }
+  .mobileRecords { display: grid; gap: 8px; overflow-wrap: anywhere; }
+  .mobileRecords :global(.ant-card-head-title) { white-space: normal; }
+}

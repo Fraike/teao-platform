@@ -50,16 +50,18 @@ test('worker checks direct recipients and records failures without losing in-app
     materials: [{ id: 'm', code: '00', name: '材料', unit: '个' }] } });
   act(engineer, 'submit');
   const sent = [];
+  const failures = [];
   const worker = createChangeNotificationWorker(store, lookup, async (binding, content, options, channel) => {
     assert(options.shouldSend());
     assert.equal(channel, 'engineeringChange');
     sent.push({ binding, content });
-    if (binding === 'qa2-binding') throw new Error('down');
+    if (binding === 'qa2-binding') throw Object.assign(new Error('down'), {code:'SEND_REJECTED',wecomCode:60020});
     return { status: 'sent' };
-  });
+  }, alert => { if (alert.status === 'failed') failures.push(alert); });
   await worker.drain();
   assert.equal(sent[0].binding, 'pmc-binding');
   assert(sent[0].content.includes(`https://platform.example/engineering-changes?changeId=${doc.id}`));
+  assert.match(sent[0].content, /填写处置计划/);
   act(pmc, 'assess', { materials: [{ id: 'm', code: '00', name: '材料', unit: '个' }], note: '无需报废', lines: [{ materialId: 'm', warehouseScope: '半成品仓', warehouse: '仓', stock: '2', semi: '1', wip: '0',
     scrap: '0', sourceKind: '现场盘点', source: '现场', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '按原用途继续使用' }] });
   act(admin, 'reassign', { task: 'review:0', userId: 'qa2', note: '原审批人休假' });
@@ -67,9 +69,12 @@ test('worker checks direct recipients and records failures without losing in-app
   await worker.drain();
   assert.deepEqual(sent.map(row => row.binding), ['pmc-binding', 'qa2-binding']);
   assert(sent[1].content.includes('原审批人休假'));
+  assert.match(sent[1].content, /通过或填写原因退回/);
   const detail = store.detail(qa2, doc.id);
   assert.equal(detail.deliveries.find(row => row.userId === 'qa').status, 'cancelled');
   assert.equal(detail.deliveries.find(row => row.userId === 'qa2').status, 'failed');
+  assert.match(detail.deliveries.find(row => row.userId === 'qa2').failureReason, /可信 IP.*60020/);
+  assert.equal(failures[0].actorId, admin.id);
   assert(!detail.deliveries.some(row => row.userId === 'prod'));
   assert.equal(store.pending({ id: 'prod' }).total, 0);
   assert.equal(store.pending(qa2).total, 1);
@@ -123,6 +128,7 @@ test('manual reminders use the current task generation and share the cooldown ac
   assert.equal(requests.length, 2);
   assert.equal(requests[1].binding, 'pmc-binding');
   assert.match(requests[1].content, /工程变更催办/);
+  assert.match(requests[1].content, /填写处置计划/);
   assert(requests[1].content.includes(doc.number));
   const after = store.detail(engineer, doc.id);
   assert.equal(after.deliveries.find(row => row.event === 'remind').status, 'sent');

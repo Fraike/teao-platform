@@ -1,5 +1,6 @@
+import { useIsMobile } from '../lib/useIsMobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Pagination, Empty, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
 import { ArrowLeftOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
 import type { MenuProps, TableProps } from 'antd';
 import { useSearchParams } from 'react-router-dom';
@@ -89,6 +90,7 @@ function useSamplePolling(active: boolean, revision: number, refresh: (signal: A
 }
 
 export function SampleManagementPage() {
+  const isMobile = useIsMobile();
   const { message, modal } = App.useApp();
   const user = useAuthStore(state => state.user);
   const { active } = useTabPage();
@@ -363,6 +365,11 @@ export function SampleManagementPage() {
     { type: 'divider' },
     { key: 'refresh', label: '刷新清单', icon: <ReloadOutlined />, onClick: bump },
   );
+  const rowActions = (row: SampleListRow) => <SampleRowActions row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
+              loading={loadingRowAction === row.id || loadingSource === row.id}
+              onOpen={() => pick(row.id)} onAction={action => openRowAction(row, action)}
+              onApprove={approveSample} onResend={() => void resendFrom(row.id)} />;
+
   return <section className={archive ? styles.page : styles.page + ' ' + styles.shipmentPage}>
     <header className={styles.pageHeader}>
       <div className={styles.pageHeading}>
@@ -425,17 +432,27 @@ export function SampleManagementPage() {
     {archive ? <SampleArchives /> : <>
       {(listError || optionsError) && <Alert type="error" showIcon title={listError || optionsError} />}
       {(!listError || result) && <div className={styles.listPanel}>
-        <ResponsiveTable cacheKey="sample-list" minWidth={1335} size="small" rowKey="id"
+        {isMobile ? <>
+          {!result && !listError ? <Spin /> : !result?.rows.length ? <Empty description="暂无样品单" /> :
+            <div className={styles.mobileRecords}>{result.rows.map(row => <Card key={row.id} size="small"
+              title={row.customer || "样品单"} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
+              <Button type="link" onClick={() => pick(row.id)}>{row.number}</Button>
+              <Typography.Text type="secondary">{[row.owner, row.shippedOn, row.overdue && "逾期"].filter(Boolean).join(" · ")}</Typography.Text>
+              <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
+                <li key={index}>{[item.model, item.requestedTorque || (row.historical ? item.spec : undefined),
+                  item.quantity == null ? undefined : `数量 ${item.quantity}`].filter(Boolean).join(" · ")}</li>) :
+                <li>{row.models.join("、")}</li>}</ul>
+              {rowActions(row)}
+            </Card>)}</div>}
+          <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />
+        </> : <ResponsiveTable cacheKey="sample-list" minWidth={1335} size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
           columns={[...columns(view, pick), { title: '操作', width: 190,
-            render: (_, row) => <SampleRowActions row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
-              loading={loadingRowAction === row.id || loadingSource === row.id}
-              onOpen={() => pick(row.id)} onAction={action => openRowAction(row, action)}
-              onApprove={approveSample} onResend={() => void resendFrom(row.id)} /> }]}
-          pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />
+            render: (_, row) => rowActions(row) }]}
+          pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />}
       </div>}
     </>}
-    <Drawer open={Boolean(selected)} title={opened ? '样品单 ' + opened.number : '样品单'} width={window.innerWidth < 900 ? '100%' : 880}
+    <Drawer open={Boolean(selected)} title={opened ? '样品单 ' + opened.number : '样品单'} size={isMobile ? '100%' : 880}
       extra={<Button type="primary" icon={<ArrowLeftOutlined />} onClick={() => { setShowArchives(false); pick(); }}>返回清单</Button>}
       closable={false} onClose={() => pick()} destroyOnHidden>
       {detailError && <Alert type="error" showIcon title={detailError} />}

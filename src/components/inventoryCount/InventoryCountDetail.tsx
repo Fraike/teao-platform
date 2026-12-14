@@ -1,5 +1,6 @@
+import { useIsMobile } from '../../lib/useIsMobile';
 import { useState } from 'react';
-import { Alert, App, Button, Descriptions, Input, InputNumber, Select, Space, Table, Tag } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Input, InputNumber, Select, Space, Table, Tag } from 'antd';
 import { inventoryCountNeedsAnalysis } from '../../../server/shared/inventory-count-tolerance.ts';
 import { api } from '../../lib/api';
 import { INVENTORY_COUNT_API, inventoryCountError, inventoryCountState, inventoryCountTime } from '../../lib/inventoryCounts';
@@ -16,6 +17,7 @@ type NoteChoice = { option?: string; custom?: string };
 export function InventoryCountDetail({ task, userId, onUpdate }: {
   task: InventoryCountTask; userId?: string; onUpdate: (value: InventoryCountTask) => void;
 }) {
+  const isMobile = useIsMobile();
   const { message, modal } = App.useApp();
   const [counts, setCounts] = useState<Record<string, number | null>>(() =>
     Object.fromEntries(task.items.map(item => [item.id, item.counted ?? null])));
@@ -68,9 +70,23 @@ export function InventoryCountDetail({ task, userId, onUpdate }: {
     } finally { setBusy(false); }
   }
 
+  const countField = (item: InventoryCountItem) => editing
+    ? <InputNumber aria-label={item.code + ' 实盘数量'} min={0} max={9_000_000_000} controls={false}
+      value={counts[item.id]} disabled={busy} onChange={value => setCounts(previous => ({ ...previous, [item.id]: value }))} />
+    : item.counted ?? '—';
+  const differenceTag = (value: number, item: InventoryCountItem) => {
+    const exceeded = inventoryCountNeedsAnalysis(item);
+    return <Space wrap size={4}>
+      <Tag color={exceeded ? value < 0 ? 'red' : 'orange' : value === 0 ? 'green' : 'blue'}>
+        {value > 0 ? '+' + value : value}
+      </Tag>
+      {value !== 0 && !exceeded && <Tag color="blue">公差内</Tag>}
+    </Space>;
+  };
+
   return <div className={styles.stack}>
     {error && <Alert type="error" showIcon title={error} />}
-    <Descriptions size="small" column={2} items={[
+    <Descriptions size="small" column={isMobile ? 1 : 2} items={[
       { label: '状态', children: <Tag>{inventoryCountState[task.state]}</Tag> },
       { label: '负责人', children: task.assigneeName },
       { label: '截止日', children: task.dueOn },
@@ -81,34 +97,35 @@ export function InventoryCountDetail({ task, userId, onUpdate }: {
     {!counting && <Space wrap><Tag color="green">一致 {task.matched}</Tag>
       <Tag color="blue">公差内 {task.tolerated ?? 0}</Tag>
       <Tag color="orange">超差盘盈 {task.surplus}</Tag><Tag color="red">超差盘亏 {task.shortage}</Tag></Space>}
-    <Table<InventoryCountItem> rowKey="id" size="small" scroll={{ x: counting ? 900 : 1650 }}
+    {isMobile ? task.items.map(item => <Card key={item.id} size="small" title={item.code} className={styles.mobileItem}>
+      <div className={styles.stack}>
+        <div>{item.name} · {item.warehouse.name}{item.specification && ` · ${item.specification}`}</div>
+        <div>实盘数量 {countField(item)} {item.unit}</div>
+        {item.countedAt && <div>实盘记录时间 {inventoryCountTime(item.countedAt)}</div>}
+        {!counting && <>
+          <Space wrap><span>金蝶实存 {item.book}</span><span>差异 {differenceTag(item.difference ?? 0, item)}</span>
+            <span>允许公差 ±{item.tolerance ?? 0}</span></Space>
+          <div>差异原因<div>{analysisField(item, 'reason', '差异原因', 500)}</div></div>
+          <div>处理说明<div>{analysisField(item, 'resolution', '处理说明', 1000)}</div></div>
+        </>}
+      </div>
+    </Card>) : <Table<InventoryCountItem> rowKey="id" size="small" scroll={{ x: counting ? 900 : 1650 }}
       pagination={false} dataSource={task.items} columns={[
         { title: '料号', dataIndex: 'code', width: 124 },
         { title: '名称', dataIndex: 'name', width: 160 },
         { title: '规格', dataIndex: 'specification', width: 130, render: value => value || '—' },
         { title: '仓库', width: 110, render: (_, item) => item.warehouse.name },
         { title: '单位', dataIndex: 'unit', width: 65 },
-        { title: '实盘数量', width: 132, render: (_, item) => editing
-          ? <InputNumber aria-label={item.code + ' 实盘数量'} min={0} max={9_000_000_000} controls={false}
-            value={counts[item.id]} disabled={busy} onChange={value => setCounts(previous => ({ ...previous, [item.id]: value }))} />
-          : item.counted ?? '—' },
+        { title: '实盘数量', width: 132, render: (_, item) => countField(item) },
         { title: '实盘记录时间', width: 155, render: (_, item) => item.countedAt ? inventoryCountTime(item.countedAt) : '—' },
         ...(!counting ? [
           { title: '金蝶实存', dataIndex: 'book', width: 105 },
-          { title: '差异', dataIndex: 'difference', width: 118, render: (value: number, item: InventoryCountItem) => {
-            const exceeded = inventoryCountNeedsAnalysis(item);
-            return <Space wrap size={4}>
-              <Tag color={exceeded ? value < 0 ? 'red' : 'orange' : value === 0 ? 'green' : 'blue'}>
-                {value > 0 ? '+' + value : value}
-              </Tag>
-              {value !== 0 && !exceeded && <Tag color="blue">公差内</Tag>}
-            </Space>;
-          } },
+          { title: '差异', dataIndex: 'difference', width: 118, render: differenceTag },
           { title: '允许公差', width: 86, render: (_: unknown, item: InventoryCountItem) => '±' + (item.tolerance ?? 0) },
           { title: '差异原因', width: 210, render: (_: unknown, item: InventoryCountItem) => analysisField(item, 'reason', '差异原因', 500) },
           { title: '处理说明', width: 238, render: (_: unknown, item: InventoryCountItem) => analysisField(item, 'resolution', '处理说明', 1000) },
         ] : []),
-      ]} />
+      ]} />}
     {(editing || analyzing) && <Space wrap className={styles.actions}>
       {editing && <Button onClick={() => void write('draft')} disabled={busy}>保存草稿</Button>}
       {editing && <Button type="primary" loading={busy} disabled={task.items.some(item => counts[item.id] === null)}

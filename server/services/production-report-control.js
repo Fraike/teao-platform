@@ -1,3 +1,4 @@
+import { recordWecomFailure, wecomFailureReason } from "./wecom-delivery-alerts.ts";
 import { pushAllowed } from "./push-settings.ts";
 import { capturePushGuard, pushDisabledError } from "./push-policy.ts";
 import cron from "node-cron";
@@ -166,7 +167,14 @@ export async function sendProductionReport(date, { automatic = false, confirmRep
     if (repeated && !confirmRepeat) throw apiError(409, "该日报已发送或发送结果待核查，请确认是否重复发送", "REPEAT_CONFIRMATION_REQUIRED");
     const report = await generateProductionReport(date, config);
     if (automatic && !hasProductionData(report)) return { ok: true, date, dataSource: config.dataSource, status: "skipped_empty" };
-    if (!config.wecomWebhook) throw apiError(400, "未配置企微 Webhook");
+    const deliveryAlert = { module: "生产日报", subject: date, link: "/production-report",
+      actorId: automatic ? undefined : actor, inline: !automatic };
+    if (!config.wecomWebhook) {
+      const error = apiError(400, "未配置企微 Webhook，请联系管理员核对生产日报的群机器人配置", "WEBHOOK_NOT_CONFIGURED");
+      recordWecomFailure({ ...deliveryAlert, key: `production:missing:${date}:${actor ?? "cron"}`,
+        status: "not_configured", error });
+      throw error;
+    }
     if (!valid()) throw pushDisabledError();
     const now = new Date().toISOString();
     const content = reportContent(report);
@@ -181,8 +189,11 @@ export async function sendProductionReport(date, { automatic = false, confirmRep
         d.prepare("DELETE FROM production_report_sends WHERE id=? AND status='pending'").run(id);
         throw pushDisabledError();
       }
+      const status = error.code === "SEND_REJECTED" ? "rejected" : "unknown";
       d.prepare("UPDATE production_report_sends SET status = ?, error_code = ?, updated_at = ? WHERE id = ?")
-        .run(error.code === "SEND_REJECTED" ? "rejected" : "unknown", error.code || "SEND_RESULT_UNCERTAIN", new Date().toISOString(), id);
+        .run(status, error.code || "SEND_RESULT_UNCERTAIN", new Date().toISOString(), id);
+      recordWecomFailure({ ...deliveryAlert, key: "production:send:" + id, status, error });
+      if (status === "rejected") error.message = wecomFailureReason(status, error);
       throw error;
     }
     return { ok: true, date, dataSource: config.dataSource, status: "sent", message: "已推送到企业微信群" };

@@ -1,3 +1,4 @@
+import { useIsMobile } from '../lib/useIsMobile';
 import {useTabPageSession,useTabState,useTabPageAdapter,useTabBusy,useTabInitialEffect} from "../lib/tabPageContext";
 import {openStandardPageSession,initialStandardPageView,standardPageRequestQuery,STANDARD_SEARCH_PAGE_SIZE} from '../lib/standardPageSession';
 import {useStandardPageMemory} from '../lib/useStandardPageMemory';
@@ -121,6 +122,7 @@ const virtualTableComponents = { body: { row: StandardVirtualRow } };
 const StandardPrintModal = lazy(() => import("../components/standard/StandardPrintModal").then(module => ({ default: module.StandardPrintModal })));
 
 function ProductStandardPageContent() {
+  const isMobile = useIsMobile();
   const tab=useTabPageSession();
   const user = useAuthStore((s) => s.user);
   const currentUserId = user?.id;
@@ -489,6 +491,64 @@ function ProductStandardPageContent() {
   const columns = useMemo<TableColumnsType<StandardListItem>>(() => {
     const isMyReview = (record: StandardListItem) => record.status === "pending_review" && Boolean(currentUserId && record.submittedById && record.submittedById !== currentUserId)
       && (record.assignedReviewerId ? record.assignedReviewerId === currentUserId : canReview);
+    const rowActions = (record: StandardListItem) => (
+          <div className={styles.rowActions}>
+            <div className={styles.actionIcons} aria-label="常规操作">
+              {!isMobile && <Tooltip title={record.status === "deleted" ? "查看删除归档" : "查看详情"}>
+                <Button type="text" size="small" aria-label={`查看标准 ${record.serialNo}`} icon={<EyeOutlined />} onClick={() => record.status === "deleted" ? openHistory(record.id) : openDetail(record.id)} />
+              </Tooltip>}
+              {canEdit && (record.status !== "pending_review" || canDirectPublish) && record.status !== "obsolete" && record.status !== "deleted" && (
+                <Tooltip title="编辑">
+                  <Button type="text" size="small" aria-label={`编辑标准 ${record.serialNo}`} icon={<EditOutlined />} onClick={() => editStandard(record.id)} />
+                </Tooltip>
+              )}
+              {canEdit && record.status !== "deleted" && (
+              <Tooltip title="复制新增">
+                <Button type="text" size="small" aria-label={`复制标准 ${record.serialNo}`} icon={<CopyOutlined />} onClick={() => copyStandard(record.id)} />
+              </Tooltip>
+              )}
+              <Tooltip title="变更历史">
+                <Button type="text" size="small" aria-label={`变更历史 ${record.serialNo}`} icon={<HistoryOutlined />} onClick={() => openHistory(record.id)} />
+              </Tooltip>
+              {(canRetire || canEdit) && (record.status === "published" || record.hasPending) && <Tooltip title={record.status !== "published" || record.hasPending ? "请先处理修订稿" : !canRetire && record.retirementRequest ? "已有停用申请待审核" : canRetire ? "直接停用" : "申请停用"}>
+                <span><Button type="text" danger size="small" icon={<StopOutlined />} aria-label={`${canRetire ? "停用标准" : "申请停用"} ${record.serialNo}`}
+                  disabled={record.status !== "published" || record.hasPending || (!canRetire && Boolean(record.retirementRequest))} onClick={() => setRetireTarget(record)} /></span>
+              </Tooltip>}
+            </div>
+            {record.retirementRequest && (user?.role === "admin" || (canRetire && record.retirementRequest.reviewerId === currentUserId)) && <div className={styles.reviewActions}>
+              <Button type="primary" size="small" onClick={() => openDetail(record.id)}>停用审核</Button>
+            </div>}
+            {record.status === "draft" && getStandardDraftAction(record, user) && <div className={styles.reviewActions} aria-label="草稿操作">
+              <StandardDraftActionButton target={record} action="discard-draft" hasPublished={record.hasPending} onCompleted={() => void fetchData()} />
+            </div>}
+            {(isMyReview(record) || (record.status === "pending_review" && (canDirectPublish || Boolean(currentUserId && record.submittedById === currentUserId)))) && <div className={styles.reviewActions} aria-label="待审操作">
+              {getStandardDraftAction(record, user) === "withdraw" && <StandardDraftActionButton
+                target={record} action="withdraw" hasPublished={record.hasPending} onCompleted={() => void fetchData()} />}
+              {isMyReview(record) && <Button type="primary" size="small" aria-label={`审核标准 ${record.serialNo}`} onClick={() => openDetail(record.id)}>审核</Button>}
+              {canDirectPublish && record.status === "pending_review" && <>
+                <Button size="small" danger aria-label={`管理员驳回 ${record.serialNo}`} onClick={() => setPendingAction({ ...record, action: "reject" })}>驳回</Button>
+                <Button size="small" danger aria-label={`管理员删除待审 ${record.serialNo}`} onClick={() => setPendingAction({ ...record, action: "delete" })}>删除</Button>
+              </>}
+              {record.status === "pending_review" && (canDirectPublish || Boolean(currentUserId && record.submittedById === currentUserId)) && <StandardRemindButton key={`${record.versionNo}:${record.updatedAt}`} standardId={record.id} versionNo={record.versionNo} serialNo={record.serialNo} />}
+            </div>}
+          </div>
+        );
+    if (isMobile) return [{ title: "产品标准", render: (_, record) => <div className={styles.mobileStandard}>
+      <Space wrap>
+        <Typography.Text strong>{record.serialNo}</Typography.Text>
+        <StandardDrawingBadge id={`${record.id}:${record.serialNo}`} />
+      </Space>
+      <div>{record.model || "—"} · <CustomerName value={record.customer} /></div>
+      <Space wrap>
+        <Tag>{STATUS_OPTIONS.find(option => option.value === record.status)?.label ?? "已删除"}</Tag>
+        <Link onClick={() => rememberRow(record.id)} to={`/materials/number?${new URLSearchParams({
+          number: record.serialNo, standardId: record.id, returnTo: "/product-standards",
+        })}`}>查看图纸</Link>
+        <Button size="small" onClick={() => record.status === "deleted" ? openHistory(record.id) : openDetail(record.id)}>查看详情</Button>
+      </Space>
+      {rowActions(record)}
+    </div> }];
+
     const fields = activeStandardFields(activeCategoryObj).filter(field =>
       field.key !== "winter_test_standard"
       && !(field.key === "import_note"
@@ -624,53 +684,12 @@ function ProductStandardPageContent() {
         key: `action-${canEdit}-${canReview}-${canRetire}-${canDirectPublish}-${currentUserId}`,
         width: canDirectPublish ? 280 : 180,
         fixed: "right",
-        render: (_: unknown, record: StandardListItem) => (
-          <div className={styles.rowActions}>
-            <div className={styles.actionIcons} aria-label="常规操作">
-              <Tooltip title={record.status === "deleted" ? "查看删除归档" : "查看详情"}>
-                <Button type="text" size="small" aria-label={`查看标准 ${record.serialNo}`} icon={<EyeOutlined />} onClick={() => record.status === "deleted" ? openHistory(record.id) : openDetail(record.id)} />
-              </Tooltip>
-              {canEdit && (record.status !== "pending_review" || canDirectPublish) && record.status !== "obsolete" && record.status !== "deleted" && (
-                <Tooltip title="编辑">
-                  <Button type="text" size="small" aria-label={`编辑标准 ${record.serialNo}`} icon={<EditOutlined />} onClick={() => editStandard(record.id)} />
-                </Tooltip>
-              )}
-              {canEdit && record.status !== "deleted" && (
-              <Tooltip title="复制新增">
-                <Button type="text" size="small" aria-label={`复制标准 ${record.serialNo}`} icon={<CopyOutlined />} onClick={() => copyStandard(record.id)} />
-              </Tooltip>
-              )}
-              <Tooltip title="变更历史">
-                <Button type="text" size="small" aria-label={`变更历史 ${record.serialNo}`} icon={<HistoryOutlined />} onClick={() => openHistory(record.id)} />
-              </Tooltip>
-              {(canRetire || canEdit) && (record.status === "published" || record.hasPending) && <Tooltip title={record.status !== "published" || record.hasPending ? "请先处理修订稿" : !canRetire && record.retirementRequest ? "已有停用申请待审核" : canRetire ? "直接停用" : "申请停用"}>
-                <span><Button type="text" danger size="small" icon={<StopOutlined />} aria-label={`${canRetire ? "停用标准" : "申请停用"} ${record.serialNo}`}
-                  disabled={record.status !== "published" || record.hasPending || (!canRetire && Boolean(record.retirementRequest))} onClick={() => setRetireTarget(record)} /></span>
-              </Tooltip>}
-            </div>
-            {record.retirementRequest && (user?.role === "admin" || (canRetire && record.retirementRequest.reviewerId === currentUserId)) && <div className={styles.reviewActions}>
-              <Button type="primary" size="small" onClick={() => openDetail(record.id)}>停用审核</Button>
-            </div>}
-            {record.status === "draft" && getStandardDraftAction(record, user) && <div className={styles.reviewActions} aria-label="草稿操作">
-              <StandardDraftActionButton target={record} action="discard-draft" hasPublished={record.hasPending} onCompleted={() => void fetchData()} />
-            </div>}
-            {(isMyReview(record) || (record.status === "pending_review" && (canDirectPublish || Boolean(currentUserId && record.submittedById === currentUserId)))) && <div className={styles.reviewActions} aria-label="待审操作">
-              {getStandardDraftAction(record, user) === "withdraw" && <StandardDraftActionButton
-                target={record} action="withdraw" hasPublished={record.hasPending} onCompleted={() => void fetchData()} />}
-              {isMyReview(record) && <Button type="primary" size="small" aria-label={`审核标准 ${record.serialNo}`} onClick={() => openDetail(record.id)}>审核</Button>}
-              {canDirectPublish && record.status === "pending_review" && <>
-                <Button size="small" danger aria-label={`管理员驳回 ${record.serialNo}`} onClick={() => setPendingAction({ ...record, action: "reject" })}>驳回</Button>
-                <Button size="small" danger aria-label={`管理员删除待审 ${record.serialNo}`} onClick={() => setPendingAction({ ...record, action: "delete" })}>删除</Button>
-              </>}
-              {record.status === "pending_review" && (canDirectPublish || Boolean(currentUserId && record.submittedById === currentUserId)) && <StandardRemindButton key={`${record.versionNo}:${record.updatedAt}`} standardId={record.id} versionNo={record.versionNo} serialNo={record.serialNo} />}
-            </div>}
-          </div>
-        ),
+        render: (_, record) => rowActions(record),
       },
     ];
     return result.filter(column => activeCategoryObj?.key !== "sanitary_damper" || !("dataIndex" in column && (column.dataIndex === "vehicleModel" || column.dataIndex === "customerPartNo")))
       .map((column) => ({ ...column, shouldCellUpdate: (record, previous) => record !== previous }));
-  }, [rememberRow,filters.serialNo, activeCategoryObj, globalSearch, locateStandard, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
+  }, [isMobile,rememberRow,filters.serialNo, activeCategoryObj, globalSearch, locateStandard, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
     filters.customerPartNo, canEdit, canReview, canRetire, canDirectPublish, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);
 
   const handleSaved = (detail: StandardDetail) => {
@@ -780,11 +799,11 @@ function ProductStandardPageContent() {
         <ResponsiveTable
           columns={columns}
           loading={loading}
-          fitViewport
+          fitViewport={!isMobile}
           bottomScrollbar={false}
-          virtual={virtualTable}
+          virtual={!isMobile && virtualTable}
           listItemHeight={80}
-          components={virtualTable?virtualTableComponents:tableComponents}
+          components={!isMobile && virtualTable?virtualTableComponents:tableComponents}
           locale={{ emptyText: <Empty description="没有匹配的标准" /> }}
           dataSource={filtered}
           rowKey="id"
@@ -808,11 +827,11 @@ function ProductStandardPageContent() {
             },
           })}
           size="small"
-          minWidth={1100}
+          minWidth={isMobile ? 0 : 1100}
           pagination={globalSearch ? {
             current: searchPage, pageSize: STANDARD_SEARCH_PAGE_SIZE, total: standardsScope === authScope ? total : 0,
             showSizeChanger: false, onChange: setSearchPage,
-          } : false}
+          } : isMobile ? { pageSize: 20, simple: true, showSizeChanger: false } : false}
         />
         </StandardRowSelectionProvider>
       </div>

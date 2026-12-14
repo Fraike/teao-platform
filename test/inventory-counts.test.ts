@@ -126,7 +126,10 @@ test('the worker sends one assignment and one deadline reminder and keeps in-app
   const store = createInventoryCountStore(db, { ...opts, readStock: async () => snapshot(), assignee: () => owner });
   const sent: string[] = [];
   let pauseBeforeSend = false;
-  const worker = createInventoryCountWorker(store, { ...opts, send: async (recipient, message, options) => {
+  const failures: string[] = [];
+  const worker = createInventoryCountWorker(store, { ...opts,
+    reportFailure: alert => { if (alert.status === 'failed') failures.push(alert.recipientId ?? ''); },
+    send: async (recipient, message, options) => {
     if (pauseBeforeSend) process.env.TEAO_RELEASE_MAINTENANCE_FILE = directory;
     assert.equal(recipient, 'mock');
     if (!options.shouldSend()) throw Object.assign(new Error(), { code: 'SEND_CANCELLED' });
@@ -156,10 +159,20 @@ test('the worker sends one assignment and one deadline reminder and keeps in-app
   await Promise.all([worker.drain(), worker.drain()]);
   assert.equal(store.pending(owner).total, 1);
   assert.match(sent[0], /已分派/);
+  assert.deepEqual(failures, [owner.id]);
+  assert.match(sent[0], /抽样 20 项 · 截止 2026-12-31/);
+  assert.match(sent[0], /逐项录入实盘数量/);
+  assert.match(sent[0], /https:\/\/teao\.work\/inventory-counts\?task=2026-12/);
+  const task = store.detail(owner, '2026-12');
+  const ready = store.updateDraft(owner, task.month, {
+    version: task.version, counts: Object.fromEntries(task.items.map(item => [item.id, 0])),
+  });
+  assert.equal((await store.submit(owner, task.month, { version: ready.version })).state, 'analysis');
   current = new Date('2026-12-31T01:00:00Z');
   await worker.drain(); await worker.drain();
   assert.equal(sent.length, 2);
   assert.match(sent[1], /今日截止/);
+  assert.match(sent[1], /请逐项填写差异原因和处理说明，再结案/);
   current = new Date('2027-01-08T01:00:00Z');
   await worker.drain(); await worker.drain();
   assert.equal(store.get('2027-01')?.dueOn, '2027-01-31');

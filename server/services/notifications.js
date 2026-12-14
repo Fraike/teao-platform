@@ -1,3 +1,4 @@
+import { listWecomFailures } from "./wecom-delivery-alerts.ts";
 import { initDB, listCategories, listPendingStandardNotifications } from "./standard-store.js";
 import { listPasswordRecoveryRequests, listPendingRegistrations } from "./users.js";
 import { standardNotificationIdentity } from "./standard-notification-identity.js";
@@ -42,8 +43,9 @@ export function listNotificationsPage(user) {
   const changes = listEngineeringPending(user);
   const samples = listSamplePending(user);
   const counts = listInventoryCountPending(user);
-  return { total: total + recoveries.length + registrations.length + changes.total + samples.total + counts.total,
-    data: [...registrations, ...recoveries, ...data, ...changes.data, ...samples.data, ...counts.data].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 20) };
+  const failures = listWecomFailures(user);
+  return { total: total + recoveries.length + registrations.length + changes.total + samples.total + counts.total + failures.total,
+    data: [...registrations, ...recoveries, ...data, ...changes.data, ...samples.data, ...counts.data, ...failures.data].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 20) };
 }
 
 // 保持旧调用方的数组返回值；同样限制为轻量首页。

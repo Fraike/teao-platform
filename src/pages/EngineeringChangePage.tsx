@@ -1,5 +1,6 @@
+import { useIsMobile } from '../lib/useIsMobile';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Segmented, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Empty, Segmented, Space, Spin, Table, Tag, Typography } from 'antd';
 import { BookOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../lib/authStore';
@@ -18,6 +19,7 @@ type Scope = 'pending' | 'mine' | 'all';
 const blankDraft: ChangeDraft = { title: '', content: '', materials: [] };
 
 export function EngineeringChangePage() {
+  const isMobile = useIsMobile();
   const user = useAuthStore(state => state.user);
   const { message, modal } = App.useApp();
   const [params, setParams] = useSearchParams();
@@ -243,7 +245,21 @@ export function EngineeringChangePage() {
         onReminded={next => setDetail(current => current?.change.id === next.change.id &&
           current.change.version <= next.change.version ? next : current)} /> :
       <Card size="small">
-        <Table<ChangeListItem> loading={loading} rowKey="id" pagination={false} dataSource={rows} size="middle" scroll={{ x: scope === 'pending' ? 1036 : 940 }} columns={[
+        {isMobile ? <Spin spinning={loading}>
+          {rows.length ? <div className={styles.stack}>{rows.map(row => <Card size="small" key={row.id}>
+            <div className={styles.listCell}>
+              <Typography.Text strong>{row.title || "未命名草稿"}</Typography.Text>
+              <Typography.Text type="secondary">{row.number} · {row.creatorName || "未知申请人"}</Typography.Text>
+              <ChangeStateTag status={row.status} tasks={row.tasks} closedAt={row.updatedAt} />
+              {row.tasks?.map(task => <Typography.Text key={task.key} type="secondary">
+                {task.assignee || "处理人待核对"}
+              </Typography.Text>)}
+              <Button type={scope === "pending" ? "primary" : "default"} onClick={() => open(row.id)}>
+                {scope === "pending" ? "去处理" : "查看详情"}
+              </Button>
+            </div>
+          </Card>)}</div> : !loading && <Empty description="暂无单据" />}
+        </Spin> : <Table<ChangeListItem> loading={loading} rowKey="id" pagination={false} dataSource={rows} size="middle" scroll={{ x: scope === 'pending' ? 1036 : 940 }} columns={[
           { title: '变更单据', width: 310, render: (_, row) => <div className={styles.listCell}>
             <Button className={styles.listTitle} type="link" onClick={() => open(row.id)}>{row.title || '未命名草稿'}</Button>
             <Typography.Text type="secondary">{row.number}</Typography.Text>
@@ -268,7 +284,7 @@ export function EngineeringChangePage() {
             title: '操作', key: 'operation', width: 96, fixed: 'right' as const,
             render: (_: unknown, row: ChangeListItem) => <Button type="primary" size="small" onClick={() => open(row.id)}>去处理</Button>,
           }] : []),
-        ]} />
+        ]} />}
         <Space className={styles.controls}>
           <Button disabled={loading || page === 1} onClick={() => setPage(value => value - 1)}>上一页</Button>
           <Typography.Text>第 {page} 页</Typography.Text>

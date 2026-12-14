@@ -145,7 +145,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
     } finally { setEncoding(false); }
   }
 
-  return <Modal open title={title + ' · ' + detail.number} width={action === 'editRequest' ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
+  return <Modal className={styles.actionModal} open title={title + ' · ' + detail.number} width={action === 'editRequest' ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
     footer={null} mask={{ closable: !busy && !encoding }} closable={!busy && !encoding} onCancel={onClose}>
     {action === 'editRequest' ? <SampleRequestForm initial={detail} people={options?.sales ?? []} busy={busy} error={error}
       allowSalesOwner={ownRequest} isEditing status={detail.status} onCancel={onClose}

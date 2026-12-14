@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { act, createElement } from 'react';
 import './standard-frontend-dom.ts';
 const { createRoot } = await import('react-dom/client');
-const { ConfigProvider } = await import('antd');
+const { App, ConfigProvider } = await import('antd');
 // jsdom has no CSS transition lifecycle; disable Ant motion while testing request lifecycle.
 const { MemoryRouter } = await import('react-router-dom');
 const { NotificationBell } = await import('../src/components/NotificationBell.tsx');
@@ -124,4 +124,26 @@ test('permission and session changes clear old data and cancel stale responses; 
     await act(async () => pending.at(-1)!.resolve(page(99)));
     assert.equal(document.querySelector('.ant-badge-count'), null);
   } finally { if (!unmounted) await act(async () => root.unmount()); api.get = original; }
+});
+
+test('a delivery failure gives the initiating user one warning and stays in the bell', async t => {
+  const clock = pollingClock(t);
+  const alert = { id: 'wecom_delivery:sample-1', type: 'wecom_delivery', title: '样品寄送企微推送失败',
+    description: '收件人未绑定企微账号', time: '', link: '/samples?sampleId=1', toast: 1 };
+  t.mock.method(api, 'get', async () => ({ ok: true, total: 1, data: [alert] }));
+  localStorage.removeItem('teao:wecom-alerts-seen:' + user.id);
+  setToken('delivery-session'); useAuthStore.setState({ user }); visibility('visible');
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(createElement(ConfigProvider, { theme: { token: { motion: false } } },
+      createElement(App, null, createElement(MemoryRouter, null, createElement(NotificationBell))))));
+    await act(async () => clock.tick(60_000));
+    assert.equal(document.querySelectorAll('.ant-notification-notice').length, 1);
+    assert.match(document.querySelector('.ant-notification-notice')?.textContent ?? '', /未绑定企微账号/);
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="通知"]')!.click());
+    assert.match(document.querySelector('.ant-popover')?.textContent ?? '', /未绑定企微账号/);
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.removeItem('teao:wecom-alerts-seen:' + user.id);
+  }
 });

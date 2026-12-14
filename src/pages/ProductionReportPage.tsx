@@ -1,7 +1,7 @@
 import { useTabPage, useTabState, useTabBusy, useTabInitialEffect, useTabPageAdapter } from "../lib/tabPageContext";
 import { useCallback, useMemo, useRef, } from "react";
 import {
-  Alert, Button, Card, Col, DatePicker, Modal, Row, Space,
+  Alert, Button, Card, Empty, Pagination, Col, DatePicker, Modal, Row, Space,
   Spin, Statistic, Tabs, Tag, Typography, message,
 } from "antd";
 import { EyeOutlined, ReloadOutlined, SendOutlined, WarningOutlined } from "@ant-design/icons";
@@ -233,6 +233,38 @@ export function ProductionReportPage() {
     { title: "备注", dataIndex: "remark", key: "remark", width: 160 },
   ];
 
+  function departmentRecords(department: ProductionDepartment) {
+    const current = records[department];
+    const rows = current?.records ?? [];
+    const loadingRows = recordsLoading && activeTab === department;
+    const pagination = {
+      current: current?.page || 1, pageSize: PAGE_SIZE, total: current?.total || 0,
+      showSizeChanger: false, onChange: (page: number) => void fetchRecords(department, page),
+    };
+    if (!isMobile) return <ResponsiveTable<ProductionReportProduct> bottomScrollbar={false}
+      columns={department === "assembly" ? assemblyColumns : injectionColumns} dataSource={rows}
+      rowKey="id" loading={loadingRows} pagination={pagination} size="small"
+      minWidth={department === "assembly" ? 1400 : 1350} bordered />;
+    return <Spin spinning={loadingRows}>
+      <div className={styles.mobileRows}>{rows.map(row => <Card key={row.id} size="small" title={row.name || row.spec || "生产明细"}>
+        <div>{[row.date, row.line, row.machine, row.shift, row.spec !== row.name ? row.spec : undefined, row.customer].filter(Boolean).join(" · ")}</div>
+        <Space wrap size={8}>
+          {department === "assembly" && <span>计划 {row.planQty}</span>}
+          <span>产量 {row.actualQty}</span><span>不良 {row.defects}</span>
+          {row.qualifiedRate != null && <span>合格率 {formatReportRate(row.qualifiedRate)}</span>}
+          {row.backorder > 0 && <span>欠数 {row.backorder}</span>}
+        </Space>
+        {department === "assembly" && row.achievementRate != null && <div>达成率 {formatReportRate(row.achievementRate)}</div>}
+        {row.batchNo && <div>批号 {row.batchNo}</div>}
+        {row.material && <div>材料 {row.material}</div>}
+        {row.operator && <div>操作员 {row.operator}</div>}
+        {row.remark && <div>备注 {row.remark}</div>}
+      </Card>)}</div>
+      {!rows.length && !loadingRows && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无生产明细" />}
+      <Pagination {...pagination} simple hideOnSinglePage />
+    </Spin>;
+  }
+
   const asm = report?.assembly.summary;
   const inj = report?.injection.summary;
   const noData = report && report.assembly.rawCount === 0 && report.injection.rawCount === 0;
@@ -252,6 +284,8 @@ export function ProductionReportPage() {
       </div>
 
       {!singleDay && <Alert className={styles.notice} type="info" showIcon title="当前为时间段汇总；企微日报仅支持选择同一天后预览和推送。" />}
+      {config && !config.hasWebhook && <Alert className={styles.notice} type="warning" showIcon
+        title="生产日报群机器人未配置，请联系管理员核对企微 Webhook。" />}
       {configError && <Alert className={styles.notice} type="warning" showIcon title={`企微配置读取失败：${configError}`} action={<Button size="small" onClick={() => void fetchConfig()}>重试</Button>} />}
       {reportError && <Alert className={styles.notice} type="error" showIcon title={reportError} action={<Button size="small" onClick={refresh}>重新加载</Button>} />}
       {noData && <Alert className={styles.notice} type="info" showIcon title={`${rangeLabel} 暂无生产记录`} />}
@@ -283,7 +317,7 @@ export function ProductionReportPage() {
                 <Col xs={12} sm={4}><Statistic title="不良数" value={asm?.totalDefects || 0} suffix="PCS" className={asm && asm.totalDefects > 0 ? styles.defectTotal : styles.goodTotal} /></Col>
                 <Col xs={12} sm={4}><Statistic title={`最新欠数${asm?.backorderAsOf ? `（${asm.backorderAsOf}）` : ""}`} value={asm?.latestBackorder || 0} suffix="PCS" className={styles.backorderTotal} /></Col>
               </Row></Card>
-              <ResponsiveTable<ProductionReportProduct> bottomScrollbar={false} columns={assemblyColumns} dataSource={records.assembly?.records || []} rowKey="id" loading={recordsLoading && activeTab === "assembly"} pagination={{ current: records.assembly?.page || 1, pageSize: PAGE_SIZE, total: records.assembly?.total || 0, showSizeChanger: false, onChange: (page) => void fetchRecords("assembly", page) }} size="small" minWidth={1400} bordered />
+              {departmentRecords("assembly")}
             </Tabs.TabPane>
             <Tabs.TabPane tab={`注塑部（${inj?.machines || 0} 台机台 / ${inj?.machineShifts || 0} 个班次）`} key="injection">
               <Card size="small" className={styles.departmentSummary}><Row gutter={[16, 8]}>
@@ -292,7 +326,7 @@ export function ProductionReportPage() {
                 <Col xs={12} sm={6}><Statistic title="合格率" value={formatReportRate(inj?.avgQualifiedRate)} className={rateClass(inj?.avgQualifiedRate)} /></Col>
                 <Col xs={12} sm={6}><Statistic title="不良数" value={inj?.totalDefects || 0} suffix="PCS" className={inj && inj.totalDefects > 0 ? styles.defectTotal : styles.goodTotal} /></Col>
               </Row></Card>
-              <ResponsiveTable<ProductionReportProduct> bottomScrollbar={false} columns={injectionColumns} dataSource={records.injection?.records || []} rowKey="id" loading={recordsLoading && activeTab === "injection"} pagination={{ current: records.injection?.page || 1, pageSize: PAGE_SIZE, total: records.injection?.total || 0, showSizeChanger: false, onChange: (page) => void fetchRecords("injection", page) }} size="small" minWidth={1350} bordered />
+              {departmentRecords("injection")}
             </Tabs.TabPane>
           </Tabs>
         </> : <Card className={styles.emptyCard}><div className={styles.emptyText}>{loading ? "正在获取生产汇总数据..." : `${rangeLabel} 暂无生产数据`}</div>{!loading && <Button type="primary" icon={<ReloadOutlined />} onClick={refresh}>刷新数据</Button>}</Card>}

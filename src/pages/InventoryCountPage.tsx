@@ -1,3 +1,4 @@
+import { useIsMobile } from '../lib/useIsMobile';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Card, DatePicker, Drawer, Input, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
@@ -12,6 +13,7 @@ import { INVENTORY_COUNT_API, inventoryCountError, inventoryCountState } from '.
 import type { InventoryCountState, InventoryCountSummary, InventoryCountTask } from '../types/inventoryCount';
 
 export function InventoryCountPage() {
+  const isMobile = useIsMobile();
   const user = useAuthStore(state => state.user);
   const [params, setParams] = useSearchParams();
   const month = params.get('task');
@@ -74,10 +76,13 @@ export function InventoryCountPage() {
     <InventoryCountToleranceGuide />
     {error && <Alert showIcon type="error" title={error} />}
     <Card size="small">
-      <Table<InventoryCountSummary> rowKey="month" size="small" scroll={{ x: 680 }}
+      <Table<InventoryCountSummary> rowKey="month" size="small" scroll={isMobile ? undefined : { x: 680 }}
         loading={!list && !error} dataSource={list?.rows ?? []} pagination={{
           current: page, total: list?.total ?? 0, pageSize: 30, showSizeChanger: false, onChange: setPage,
-        }} columns={[
+        }} columns={isMobile ? [{ title: '月度盘点', render: (_, row) => <div className={styles.stack}>
+          <Space wrap><Button type="link" onClick={() => show(row.month)}>{row.month}</Button><Tag>{inventoryCountState[row.state]}</Tag></Space>
+          <span>{row.assigneeName} · 截止 {row.dueOn}</span>
+        </div> }] : [
           { title: '盘点月份', dataIndex: 'month', render: (value: string) => <Button type="link" onClick={() => show(value)}>{value}</Button> },
           { title: '负责人', dataIndex: 'assigneeName' },
           { title: '截止日', dataIndex: 'dueOn' },

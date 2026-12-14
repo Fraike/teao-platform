@@ -1,3 +1,4 @@
+import { useIsMobile } from '../lib/useIsMobile';
 import { useTabDispose, useTabPage, useTabState, useTabBusy, useTabInitialEffect, useTabPageAdapter } from "../lib/tabPageContext";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
@@ -82,6 +83,7 @@ const ASSEMBLY_SUMMARY_COLUMNS: ExportColumn[] = [
 ];
 
 export function ProductionEntryPage() {
+  const isMobile = useIsMobile();
   useTabPageAdapter();
   const { container } = useTabPage();
   const [saveQueue] = useTabState("saveQueue", () => createProductionSaveQueue());
@@ -350,11 +352,12 @@ export function ProductionEntryPage() {
           <Button size="middle" onClick={doReset}>重置筛选</Button>
         </div>
         <div className={styles.topActions}>
+          {isMobile && <Button type="primary" icon={<PlusOutlined />} onClick={() => add()}>新增录入</Button>}
           <KingdeeDataRefreshButton />
           <Tooltip title="导出 Excel"><Button size="small" icon={<DownloadOutlined />} onClick={exportExcel} loading={exporting} /></Tooltip>
           {canImport && <Button size="small" icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>导入</Button>}
           <Button size="small" icon={<ReloadOutlined />} onClick={() => { invalidateHistory(); offsetRef.current = 0; fetchData(false); }} />
-          <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => add()}>新增录入</Button>
+          {!isMobile && <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => add()}>新增录入</Button>}
         </div>
       </div>
 
@@ -390,8 +393,22 @@ export function ProductionEntryPage() {
                   }
                   size="small"
                 >
-                  <ProductionDateTable cacheKey={`production:${group.date}`} records={group.records} columns={columns} orderQtySort={orderQtySort}
-                    minWidth={2050} sticky={dailyTableSticky} />
+                  {isMobile ? <div className={styles.mobileRecords}>{group.records.map(record => <Card key={record.id} size="small"
+                    title={record.productName || record.spec || "生产记录"}>
+                    <div>{[record.line, record.customer, record.spec, record.productionBatch].filter(Boolean).join(" · ")}</div>
+                    <Space wrap><span>计划 {record.planQty}</span><span>当天 {record.dailyQty}</span>
+                      <span>累计 {record.cumulativeQty}</span><span>不良 {record.defects}</span></Space>
+                    {record.remark && <div>{record.remark}</div>}
+                    <Space wrap>
+                      <Button size="small" onClick={() => edit(record)}>查看 / 编辑</Button>
+                      <Button size="small" onClick={() => copy(record)}>复制</Button>
+                      <Button size="small" onClick={() => showHistory(record.id)}>历史</Button>
+                      <Popconfirm title="删除？" onConfirm={() => del(record.id)}>
+                        <Button size="small" danger>删除</Button>
+                      </Popconfirm>
+                    </Space>
+                  </Card>)}</div> : <ProductionDateTable cacheKey={`production:${group.date}`} records={group.records}
+                    columns={columns} orderQtySort={orderQtySort} minWidth={2050} sticky={dailyTableSticky} />}
                 </Card>
               ))}
               {hasMore && (

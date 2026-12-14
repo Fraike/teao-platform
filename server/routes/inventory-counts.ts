@@ -1,3 +1,4 @@
+import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -32,7 +33,7 @@ function respond(action: (req: CountRequest) => unknown) {
 
 type Send = (recipient: string, message: string, options: { shouldSend: () => boolean }) => Promise<unknown>;
 export function createInventoryCountWorker(store: ReturnType<typeof createInventoryCountStore>, {
-  lookup = getUserById, restDay = (day: string) => isRestDay(day, readConfig()), now = () => new Date(),
+  reportFailure = undefined as typeof recordWecomFailure | undefined, lookup = getUserById, restDay = (day: string) => isRestDay(day, readConfig()), now = () => new Date(),
   send = ((id, message, options) => sendWecomAppText(id, message, options, 'inventoryCount')) as Send,
 } = {}) {
   let running = false;
@@ -50,6 +51,13 @@ export function createInventoryCountWorker(store: ReturnType<typeof createInvent
         if (isReleaseMaintenance()) return;
         store.queueDue(today);
       }
+      for (const pending of store.recoverNotices(new Date(time.getTime() - 5 * 60_000).toISOString())) {
+        const task = store.get(pending.month);
+        if (task && store.noticeIsCurrent(pending)) reportFailure?.({
+          key: `inventory:${pending.month}:${pending.kind}`, module: '库存盘点', subject: task.month,
+          link: INVENTORY_COUNT_PATH + '?task=' + task.month, recipientId: task.assigneeId, status: 'uncertain',
+        });
+      }
       for (let i = 0; i < 20; i++) {
         if (isReleaseMaintenance()) break;
         const pending = store.takeNotice();
@@ -61,6 +69,7 @@ export function createInventoryCountWorker(store: ReturnType<typeof createInvent
           return store.noticeIsCurrent(pending) && inventoryCountEligible(current) && current?.wecomUserid === user?.wecomUserid;
         };
         let outcome = 'cancelled';
+        let failure: unknown;
         if (task && eligible()) {
           outcome = 'unbound';
           if (user?.wecomUserid) {
@@ -68,8 +77,15 @@ export function createInventoryCountWorker(store: ReturnType<typeof createInvent
             const title = pending.kind.startsWith('due') ? '库存盘点今日截止' :
               pending.kind.startsWith('reassigned') ? '库存盘点已改派给你' : '本月库存盘点已分派';
             try {
-              await send(user.wecomUserid, title + '\n' + task.month + ' · 截止 ' + task.dueOn +
-                '\nhttps://teao.work' + INVENTORY_COUNT_PATH + '?task=' + task.month, {
+              const step = task.state === 'analysis'
+                ? `还有本轮超差条目待分析（盘盈 ${task.surplus} 项、盘亏 ${task.shortage} 项）。请逐项填写差异原因和处理说明，再结案。`
+                : '请到仓库逐项录入实盘数量。全部填完后整单提交，系统将读取金蝶实存对账。';
+              await send(user.wecomUserid, [
+                `【${title}】`,
+                `${task.month} · 抽样 ${task.items.length} 项 · 截止 ${task.dueOn}`,
+                `待做事项：${step}`,
+                `处理入口：https://teao.work${INVENTORY_COUNT_PATH}?task=${task.month}`,
+              ].join('\n'), {
                   shouldSend: () => {
                     paused = isReleaseMaintenance();
                     return !paused && Boolean(eligible());
@@ -77,6 +93,7 @@ export function createInventoryCountWorker(store: ReturnType<typeof createInvent
                 });
               outcome = 'sent';
             } catch (error) {
+              failure = error;
               outcome = appNotificationStatus(error);
               if (paused && outcome === 'cancelled') {
                 store.finishNotice(pending, 'pending');
@@ -86,6 +103,9 @@ export function createInventoryCountWorker(store: ReturnType<typeof createInvent
           }
         }
         store.finishNotice(pending, outcome);
+        if (task) reportFailure?.({ key: `inventory:${pending.month}:${pending.kind}`, module: '库存盘点',
+          subject: task.month, link: INVENTORY_COUNT_PATH + '?task=' + task.month,
+          recipientId: task.assigneeId, status: outcome, error: failure });
       }
     } finally { running = false; }
   }
@@ -106,7 +126,7 @@ export function registerInventoryCountRoutes(app: Express) {
   };
   const readStock = (mode: "sample" | "compare") => readStockSnapshot({ forInventoryCount: true, activeMaterialsOnly: mode === "sample" });
   const store = createInventoryCountStore(db, { restDay, assignee, lookup: getUserById, readStock });
-  const worker = createInventoryCountWorker(store, { restDay });
+  const worker = createInventoryCountWorker(store, { restDay, reportFailure: recordWecomFailure });
   registerInventoryCountPending(store.pending);
   app.use(base, jwtAuth, requirePermission(INVENTORY_COUNT_PERMISSION), (_req: Request, res: Response, next: () => void) => {
     res.set('Cache-Control', 'private, no-store'); next();

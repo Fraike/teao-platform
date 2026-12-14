@@ -8,3 +8,6 @@
 .toleranceBands dd { margin: 0; font-weight: 600; }
 .actions { justify-content: flex-end; }
 .analysisField { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+
+.mobileItem { overflow-wrap: anywhere; }
+.mobileItem :global(.ant-input-number) { width: min(100%, 160px); }

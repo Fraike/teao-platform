@@ -1,3 +1,5 @@
+import { useIsMobile } from '../../lib/useIsMobile';
+import styles from './EntryDrawer.module.css';
 import {normalizeAssemblyLine} from '../../../server/shared/assembly-lines';
 import { useTabPage, useTabState, useTabBusy, useTabForm, useTabInitialEffect, } from "../../lib/tabPageContext";
 import { useEffect, useCallback } from "react";
@@ -65,6 +67,7 @@ interface FormValues {
 }
 
 export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: EntryDrawerProps) {
+  const isMobile = useIsMobile();
   const { container } = useTabPage();
   const [form] = Form.useForm<FormValues>();
   const [loading, setLoading] = useTabState("drawer.loading", false);
@@ -248,7 +251,7 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
       title={isEdit ? "编辑生产记录" : isCopy ? "复制生产记录（今日）" : "新增生产记录"}
       open={open}
       onCancel={() => onClose(false)}
-      width={820}
+      width={isMobile ? "100%" : 820}
       footer={
         <Space>
           <Button onClick={() => onClose(false)}>取消</Button>
@@ -256,15 +259,15 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
         </Space>
       }
     >
-      <Form form={form} layout="vertical" size="middle" style={{ maxHeight: "65vh", overflowY: "auto", paddingRight: 8 }}>
+      <Form form={form} layout="vertical" size="middle" className={styles.entryForm}>
         {/* 基本信息 — 2列 */}
         <Row gutter={16}>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="日期" name="date" rules={[{ required: true, message: "必填" }]}>
               <DatePicker style={{ width: "100%" }} format="YYYY-MM-DD" />
             </Form.Item>
           </Col>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="产线" name="line" rules={[{ required: true, message: "必填" }]}>
               <Select
                 showSearch optionFilterProp="label"
@@ -274,7 +277,7 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
               />
             </Form.Item>
           </Col>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="工作时间（小时）" name="workHours">
               <InputNumber style={{ width: "100%" }} min={0} max={24} />
             </Form.Item>
@@ -282,7 +285,7 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
         </Row>
 
         <Row gutter={16}>
-          <Col span={12}>
+          <Col xs={24} sm={12}>
             <Form.Item label="品名" name="productName" rules={[{ required: true, message: "必填" }]}>
               <ProductionProductSelect placeholder="搜索并选择商品（成品）"
                 loading={!dataLoaded}
@@ -290,7 +293,7 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
                 onProductClear={handleProductClear} onProductSelect={handleProductSelect} />
             </Form.Item>
           </Col>
-          <Col span={12}>
+          <Col xs={24} sm={12}>
             <Form.Item label="客户" name="customer" rules={[{ required: true, message: "必填" }]}>
               <Select showSearch placeholder="搜索并选择客户"
                 loading={!dataLoaded}
@@ -301,12 +304,12 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
         </Row>
 
         <Row gutter={16}>
-          <Col span={12}>
+          <Col xs={24} sm={12}>
             <Form.Item label="规格" name="spec">
               <Input disabled placeholder="选品名后自动带入" />
             </Form.Item>
           </Col>
-          <Col span={12}>
+          <Col xs={24} sm={12}>
             <Form.Item label="生产批号" name="productionBatch">
               <Input />
             </Form.Item>
@@ -320,17 +323,17 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
         <Divider style={{ margin: "12px 0" }}>生产数据</Divider>
 
         <Row gutter={16}>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="订单数量" name="orderQty">
               <InputNumber style={{ width: "100%" }} min={0} />
             </Form.Item>
           </Col>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="计划生产数量" name="planQty">
               <InputNumber style={{ width: "100%" }} min={0} />
             </Form.Item>
           </Col>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="当天生产数量 *" name="dailyQty" rules={[{ required: true, message: "必填" }]}>
               <InputNumber style={{ width: "100%" }} min={0} />
             </Form.Item>
@@ -338,17 +341,17 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
         </Row>
 
         <Row gutter={16}>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="累计生产数量" name="cumulativeQty">
               <InputNumber style={{ width: "100%" }} min={0} />
             </Form.Item>
           </Col>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             <Form.Item label="不良数" name="defects">
               <InputNumber style={{ width: "100%" }} min={0} />
             </Form.Item>
           </Col>
-          <Col span={8}>
+          <Col xs={24} sm={8}>
             {/* 计算预览 */}
             <div style={{ background: "#fafafa", borderRadius: 6, padding: "8px 12px", fontSize: 12, lineHeight: "22px" }}>
               <div>达成率: <b style={{ color: (achievementRate ?? 0) >= 1 ? "#52c41a" : "#ff4d4f" }}>{achievementRate != null ? `${(achievementRate * 100).toFixed(0)}%` : "-"}</b></div>
@@ -362,7 +365,7 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
 
         <Row gutter={[12, 0]}>
           {PROCESS_FIELDS.map(({ key, label }) => (
-            <Col span={8} key={key}>
+            <Col xs={24} sm={8} key={key}>
               <Form.Item label={label} name={key as keyof FormValues}>
                 <Select mode="tags" showSearch placeholder={`选${label}`}
                   loading={!dataLoaded}
@@ -379,12 +382,12 @@ export function EntryDrawer({ open, record, copyFrom, defaultDate, onClose }: En
         <Divider style={{ margin: "12px 0" }}>其他</Divider>
 
         <Row gutter={16}>
-          <Col span={12}>
+          <Col xs={24} sm={12}>
             <Form.Item label="填表人" name="filler">
               <Input disabled placeholder={currentUser?.name || currentUser?.username || ""} />
             </Form.Item>
           </Col>
-          <Col span={12}>
+          <Col xs={24} sm={12}>
             <Form.Item label="备注" name="remark">
               <Input.TextArea rows={2} placeholder="可选填" />
             </Form.Item>

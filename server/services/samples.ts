@@ -121,6 +121,12 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     return sample;
   }
 
+  function notificationActor(id: string, generation: string) {
+    const record = read.get(id) as { body: string } | undefined;
+    const sample = record && JSON.parse(record.body) as Sample;
+    return sample?.history.find(entry => entry.version === Number(generation.split(':')[1]))?.actorId;
+  }
+
   function configuration(): SampleConfig | null {
     const value = db.prepare('SELECT body FROM sample_config WHERE id=1').get() as { body: string } | undefined;
     return value ? JSON.parse(value.body) as SampleConfig : null;
@@ -331,7 +337,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
   }
 
   return {
-    create, registerShipment, act, detail, list, options, configuration, configure, tasks, getDraft, saveDraft,
+    create, registerShipment, act, detail, list, options, configuration, configure, tasks, notificationActor, getDraft, saveDraft,
     pending: (actor: SampleActor) => tasks.pending(actor, now()),
     attachment(actor: SampleActor, id: string, fileId: string) {
       const sample = load(actor, id);

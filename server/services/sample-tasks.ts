@@ -104,7 +104,7 @@ export function createSampleTasks(db: Database.Database) {
       db.prepare("UPDATE sample_messages SET status=? WHERE id=? AND status='sending'").run(status, id);
     },
     recover(before: string) {
-      db.prepare("UPDATE sample_messages SET status='uncertain' WHERE status='sending' AND attemptedAt<?").run(before);
+      return db.prepare("UPDATE sample_messages SET status='uncertain' WHERE status='sending' AND attemptedAt<? RETURNING *").all(before) as SampleMessage[];
     },
   };
 }

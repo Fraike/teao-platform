@@ -164,6 +164,7 @@ export function ChangeFlow({ preview, detail, viewDeliveries, onReminded }: {
         <summary>企微投递记录</summary>
         {deliveries.length ? <ul>{orderedDeliveries.map((row, index) => <li key={index}>
           <strong>{changeDeliveryStatuses[row.status] ?? row.status}</strong>
+          {row.failureReason && <span>{row.failureReason}</span>}
           <small>{changeTime(row.at)} · {name(row.userId)}</small>
           <div>{fromSubmission(row) && <Tag color="processing">本次提交</Tag>}{row.event === 'cc' ? '抄送' : row.event === 'remind' ? '手动催办' : changeAction[row.event as ChangeAction] ?? row.event}</div>
         </li>)}</ul> : <Typography.Text type="secondary">暂无企微投递记录</Typography.Text>}

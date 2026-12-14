@@ -1,0 +1,5 @@
+.entryForm { max-height: 65vh; overflow-y: auto; padding-inline-end: 8px; }
+
+@media (max-width: 767px) {
+  .entryForm { max-height: none; overflow: visible; padding-inline-end: 0; }
+}

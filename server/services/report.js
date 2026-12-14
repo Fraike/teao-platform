@@ -218,17 +218,20 @@ export function buildWecomContent(date, assembly, injection) {
   if (!assembly.rawCount) anomalies.push("装配部无记录，待补充");
   if (!injection.rawCount) anomalies.push("注塑部无记录，待补充");
 
-  lines.push("### 📋 昨日总结");
+  lines.push("### 📋 当日总结");
   if (anomalies.length > 0) {
     lines.push(`> ⚠️ 发现 ${anomalies.length} 项异常：`);
     for (const a of anomalies) lines.push(`> - ${a}`);
   } else {
-    lines.push("> ✅ 昨日生产正常，无异常");
+    lines.push("> ✅ 当日生产正常，无异常");
   }
   lines.push("");
 
   lines.push(`> 数据来源：内部平台 · ${new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`);
-  lines.push(`> 详情查阅：[teao.work/production-report](https://teao.work/production-report)`);
+  lines.push(anomalies.length
+    ? `> 请相关部门打开汇总，选择 ${date}，核对上述异常对应的产线、机台或缺报记录。`
+    : `> 可打开汇总并选择 ${date}，查看各部门产量和质量明细。`);
+  lines.push("> 查看入口：[查看生产日报](https://teao.work/production-report)");
 
   return lines.join("\n");
 }
@@ -239,12 +242,13 @@ export function buildEmptyContent(date) {
     "",
     "> ⚠️ **暂无生产数据**",
     "> ",
-    "> 装配部和注塑部昨日均无生产记录。",
+    `> 缺报日期：${date}。装配部和注塑部均无生产记录。`,
     "> 数据来源：内部平台",
-    "> 请相关人员及时前往生产日报录入页面补充数据！",
+    `> 装配部：请按 ${date} 补填产线、型号、计划量、实际产量和不良数后保存。`,
+    "> 注塑部：请通过平台的「注塑部生产日报」入口补录同一天的数据。",
     "> ",
     `> 推送时间：${new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`,
-    "> 录入入口：[teao.work/production-entry](https://teao.work/production-entry)",
+    "> 录入入口：[补录装配日报](https://teao.work/production-entry)",
   ].join("\n");
 }
 
