@@ -148,8 +148,10 @@ export function ChangeFlow({ preview, detail, viewDeliveries, onReminded }: {
         target={target} onReminded={onReminded} />;
     })}
     {past?.map(round => <details className={styles.flowHistory} key={round.number}>
-      <summary>第 {round.number} 轮会签 · {changeTime(round.at)}</summary>
-      {nodeList([...qualityNodes(round, name), ...reviewerNodes(round, name, new Set())])}
+      <summary>第 {round.number} 轮{round.withdrawal ? '评估已撤回' : '会签'} · {changeTime(round.at)}</summary>
+      {round.withdrawal ? <div className={styles.contentText}>
+        {name(round.withdrawal.actor)} · {changeTime(round.withdrawal.at)} · {round.withdrawal.note}
+      </div> : nodeList([...qualityNodes(round, name), ...reviewerNodes(round, name, new Set())])}
     </details>)}
     {change && <div className={styles.flowRecords}>
       <details className={styles.flowHistory}>

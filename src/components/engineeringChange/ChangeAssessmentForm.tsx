@@ -123,6 +123,9 @@ export function ChangeAssessmentForm({ change, form }: Props) {
                     </Form.Item> : <Form.Item key="stock" name={[field.name, 'stock']} label="库存数量" rules={[{ required: true }]}>
                       <Input inputMode="decimal" onChange={() => clearReference(index, true)} />
                     </Form.Item>}
+                    {line?.semi !== undefined && <Form.Item name={[field.name, 'semi']} label="已入库半成品数" rules={[{ required: true }]}>
+                      <Input inputMode="decimal" />
+                    </Form.Item>}
                     <Form.Item name={[field.name, 'sourceKind']} label="数量来源" rules={[{ required: true }]}
                       extra={line?.checkedAt && `查询时间 ${changeTime(line.checkedAt)}`}>
                       <Select options={selectOptions(quantitySources)} placeholder="选择实际来源" onChange={() => clearReference(index, false)} />

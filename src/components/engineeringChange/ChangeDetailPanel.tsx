@@ -61,7 +61,7 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
   const availableActions = actions.filter(action => action !== 'save' && action !== 'submit' &&
     (!canAssess || (action !== 'assess' && action !== 'return')));
   const pastRounds = past.length > 0 && <Collapse items={[...past].reverse().map(round => ({
-    key: String(round.number), label: `第 ${round.number} 轮评估与会签 · ${changeTime(round.at)}`,
+    key: String(round.number), label: `第 ${round.number} 轮${round.withdrawal ? '评估已撤回' : '评估与会签'} · ${changeTime(round.at)}`,
     children: <ChangeRoundPanel round={round} changeId={change.id} people={people} history />,
   }))} />;
 
@@ -75,7 +75,7 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
   const actionBar = availableActions.length > 0 && <footer className={styles.detailFooter} aria-label="单据办理">
       {availableActions.map(action => <Button key={action}
         type={['approve', 'confirm', 'record', 'recordAndVerify', 'fileScrapRequest'].includes(action) ? 'primary' : 'default'}
-        danger={action === 'withdraw'} disabled={busy} onClick={() => onAction(action)}>{changeAction[action]}</Button>)}
+        danger={action === 'withdraw' || action === 'withdrawAssessment'} disabled={busy} onClick={() => onAction(action)}>{changeAction[action]}</Button>)}
     </footer>;
 
   return <div className={styles.flowLayout}><Space orientation="vertical" className={styles.stack} size="middle">

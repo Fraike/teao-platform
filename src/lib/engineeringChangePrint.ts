@@ -11,7 +11,7 @@ function rows(title: string, values: string[]) {
 }
 
 function roundText(round: ChangeRound, name: (id: string) => string, currentContent: string) {
-  const progress = `已通过 ${round.reviewers.filter(row => row.decision === 'approved').length}/${round.reviewers.length}`;
+  const progress = round.withdrawal ? '评估已撤回' : `已通过 ${round.reviewers.filter(row => row.decision === 'approved').length}/${round.reviewers.length}`;
   const materials = roundAffectedMaterials(round);
   return rows(`第 ${round.number} 轮 PMC 评估与会签 · ${progress}`, [
     ...(applicationContent(round.draft) !== currentContent ? [applicationContent(round.draft)] : []),
@@ -23,7 +23,8 @@ function roundText(round: ChangeRound, name: (id: string) => string, currentCont
       allocationSource(line), line.checkedAt && `核对时间 ${changeTime(line.checkedAt)}`, line.disposition].filter(Boolean).join(' · ')),
     ...(round.scrapRequest ? [[`报废申请单 ${round.scrapRequest.file.name}`, name(round.scrapRequest.userId),
       changeTime(round.scrapRequest.at)].join(' · ')] : []),
-    ...round.reviewers.map(row => [row.name, name(row.userId),
+    ...round.withdrawal ? [[name(round.withdrawal.actor), changeTime(round.withdrawal.at), round.withdrawal.note].join(' · ')] :
+      round.reviewers.map(row => [row.name, name(row.userId),
       row.decision === 'approved' ? '已通过' : row.decision === 'returned' ? '已退回' : '未审批',
       row.at && changeTime(row.at), row.note].filter(Boolean).join(' · ')),
   ]);

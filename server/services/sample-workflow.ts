@@ -22,7 +22,7 @@ export const sampleEngineer = (user?: SampleActor | null) =>
 export const sampleAccess = (user: SampleActor) => user.status === 'active' && hasSampleAccess(user);
 export const sampleAdmin = (user?: SampleActor | null) => user?.status === 'active' && user.role === 'admin';
 export const canReadSampleBusiness = (user: SampleActor) => sampleAdmin(user) || sampleSales(user);
-export const personName = (actor?: SampleActor | null) => actor?.name || actor?.username || actor?.id;
+export const personName = (actor?: SampleActor | null) => actor?.name?.trim() || actor?.username || actor?.id;
 export const canTakeOverSampleReview = (sample: Sample, user?: SampleActor | null): user is SampleActor =>
   Boolean(user && (sampleEngineer(user) || sampleAdmin(user)) && user.id !== sample.makerId && user.id !== sample.reviewerId);
 

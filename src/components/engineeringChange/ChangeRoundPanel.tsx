@@ -55,7 +55,9 @@ export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
       </Typography.Paragraph>
       <ChangeAttachmentList changeId={changeId} files={[round.scrapRequest.file]} />
     </section>}
-    {round.reviewers.map(row => <div key={row.name} className={styles.reviewer}>
+    {round.withdrawal ? <Typography.Paragraph className={styles.contentText}>
+      撤回评估 · {people[round.withdrawal.actor] ?? round.withdrawal.actor} · {changeTime(round.withdrawal.at)} · {round.withdrawal.note}
+    </Typography.Paragraph> : round.reviewers.map(row => <div key={row.name} className={styles.reviewer}>
       <Tag color={row.decision === 'approved' ? 'success' : row.decision === 'returned' ? 'error' : 'default'}>
         {row.decision === 'approved' ? '已通过' : row.decision === 'returned' ? '已退回' : '未审批'}
       </Tag>

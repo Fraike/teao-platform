@@ -210,7 +210,13 @@ export function actions(change: EngineeringChange, actor: Actor): ChangeAction[]
       }
       return [...result, ...admin];
     }
-    case 'quality': return mine ? ['fileScrapRequest', ...admin] : admin;
+    case 'quality': {
+      const result: ChangeAction[] = mine ? ['fileScrapRequest'] : [];
+      if (change.assignment?.pmc === actor.id && !latestRound(change).scrapRequest) {
+        result.push('withdrawAssessment');
+      }
+      return [...result, ...admin];
+    }
     case 'review': return mine ? ['approve', 'return', ...admin] : admin;
     case 'scrap': return mine ? ['record', ...admin] : admin;
     case 'verify': {

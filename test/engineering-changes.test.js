@@ -595,3 +595,65 @@ test('compact assessment accepts both other options and an omitted half-finished
   assert.equal(line.source, '');
   db.close();
 });
+
+test('only the assessing PMC can recall an unfiled assessment and resubmit with more materials', () => {
+  const { store, act } = fixture(undefined, true, false, false);
+  const waiting = assess(act, '3');
+  const note = '遗漏半成品';
+  assert.deepEqual(store.detail(pmc, waiting.id).actions, ['withdrawAssessment']);
+  for (const actor of [eng, admin, qa, prod]) {
+    assert.throws(() => act(actor, 'withdrawAssessment', { note }), { status: 403 });
+  }
+  assert.throws(() => act(pmc, 'withdrawAssessment', { note: '  ' }), { status: 400 });
+  const recalled = act(pmc, 'withdrawAssessment', { note });
+  assert.equal(recalled.status, 'assessment');
+  assert.equal(store.pending(pmc).total, 1);
+  assert.equal(store.pending(qa).total, 0);
+  const original = recalled.rounds[0];
+  assert.deepEqual(original.lines, waiting.rounds[0].lines);
+  assert.deepEqual(original.withdrawal, { actor: pmc.id, at: recalled.updatedAt, note });
+  assert.throws(() => store.act(qa, waiting.id, { action: 'fileScrapRequest', version: waiting.version,
+    scrapRequest: proof.kingdeeScrapEvidence }), { status: 409 });
+
+  const updated = act(pmc, 'assess', {
+    materials: [engineeringMaterial, { ...engineeringMaterial, id: 'm2', code: 'M02' }],
+    lines: [...original.lines, { ...original.lines[0], materialId: 'm2' }],
+    scrapDepartment: '注塑部', note: original.note,
+  });
+  assert.equal(updated.status, 'quality');
+  assert.equal(updated.rounds[1].lines.length, 2);
+  assert.equal(store.pending(prod).total, 1);
+  assert.equal(store.pending(pmc).total, 0);
+  act(prod, 'fileScrapRequest', { scrapRequest: proof.kingdeeScrapEvidence });
+  assert.throws(() => store.act(pmc, updated.id, { action: 'withdrawAssessment', version: updated.version, note }), { status: 409 });
+  assert.throws(() => act(pmc, 'withdrawAssessment', { note }), { status: 403 });
+});
+
+test('recall notifies the reassigned filer once and cancels stale notices after reassessment', async () => {
+  const { createChangeNotificationWorker } = await import('../server/services/engineering-change-notifications.ts');
+  const lookup = id => ({ id, status: 'active', permissions: ['engineering_change'], wecomUserid: id });
+  const { store, act } = fixture(lookup, false, true, false);
+  store.configure(admin, { origin: 'https://platform.example', pmc: 'pmc', warehouse: 'wh',
+    departments: [{ name: '品质', userId: 'qa' }, { name: '生产', userId: 'prod' }] });
+  const sent = [];
+  const worker = createChangeNotificationWorker(store, lookup, async (id, content, options) => {
+    assert.ok(options.shouldSend());
+    sent.push({ id, content });
+  });
+  assess(act, '3');
+  act(admin, 'reassign', { task: 'quality', userId: wh.id, note: '改派开单' });
+  act(pmc, 'withdrawAssessment', { note: '遗漏物料' });
+  await worker.drain();
+  await worker.drain();
+  assert.deepEqual(sent.map(row => row.id).sort(), ['pmc', 'wh']);
+  assert.match(sent.find(row => row.id === 'wh').content, /请暂停开单/);
+  assess(act, '4');
+  act(pmc, 'withdrawAssessment', { note: '核对库存' });
+  const review = assess(act, '0');
+  assert.equal(review.status, 'review');
+  assert.equal(review.history.filter(row => row.action === 'withdrawAssessment').length, 2);
+  assert.equal(review.rounds.length, 3);
+  await worker.drain();
+  assert.equal(sent.filter(row => row.content.includes('暂停开单')).length, 1);
+  assert.equal(sent.filter(row => row.content.includes('待开具报废申请单')).length, 0);
+});

@@ -85,7 +85,7 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
   const initial = recording
     ? { lines: rows.map(row => ({ line: row.index, quantity: '' })), evidence: change.correction ? change.records.at(-1)?.evidence : '' }
     : action === 'return' ? { target: change.status === 'assessment' ? 'engineering' : 'pmc' } : {};
-  const needsNote = hasDifference || ['return', 'difference', 'correct', 'reassign'].includes(action);
+  const needsNote = hasDifference || ['return', 'difference', 'correct', 'reassign', 'withdrawAssessment'].includes(action);
   const okText = filing ? '提交会签' : action === 'approve' ? '确认通过' : combined ? '提交报废' : changeAction[action];
 
   return <Modal open title={changeAction[action]} width={recording || legacyProof ? 900 : 600}
@@ -136,6 +136,8 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
         </Form.Item>
       </>}
       {action === 'discard' && <Alert type="warning" showIcon title="放弃后不能继续编辑，本单原有审批和操作记录会保留。" />}
+      {action === 'withdrawAssessment' && <Alert type="warning" showIcon title="确认撤回本轮评估？"
+        description="系统将取消开单待办并通知开单人暂停开单。原评估明细会带回，补充物料后请重新提交。" />}
       {action === 'withdraw' && <Alert type="warning" showIcon title="确认撤回这笔申请？"
         description="撤回后单据回到草稿，当前 PMC 待办将取消。你可以修改后重新提交，也可以放弃草稿。" />}
       {action === 'confirm' && <Alert type="info" showIcon title="请核对报废凭证、实际数量和适用批次。确认后结案。" />}
@@ -145,7 +147,8 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
         <ChangeEvidenceInput name="kingdeeScrapEvidence" label="金蝶报废记录" required={needsEvidence} />
       </div>}
       {needsNote && <Form.Item name="note" preserve={false}
-        label={hasDifference || action === 'difference' ? '数量差异原因' : action === 'return' ? '退回原因' : '原因'}
+        label={hasDifference || action === 'difference' ? '数量差异原因' : action === 'return' ? '退回原因' :
+          action === 'withdrawAssessment' ? '撤回原因' : '原因'}
         extra={hasDifference ? '提交后退回 PMC 重新评估，本次实际数量和凭证会保留。' : undefined}
         rules={[{ required: true, whitespace: true }]}>
         <Input.TextArea rows={3} maxLength={2000} />

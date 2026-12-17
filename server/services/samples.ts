@@ -169,9 +169,13 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
   function insertSample(sample: Sample, actor: SampleActor, action: 'create' | 'engineeringRegister', note?: string) {
     const seq = db.prepare("INSERT INTO samples (id, body) VALUES (?, '{}')").run(sample.id).lastInsertRowid;
     sample.number = 'YP-' + formatShanghaiDate(new Date(sample.createdAt)).replaceAll('-', '') + '-' + String(seq).padStart(4, '0');
-    sample.history.push({ action, actorId: actor.id, actorName: personName(actor) ?? actor.id,
+    sample.history.push({ action, actorId: actor.id, actorName: signatureName(actor),
       version: 1, round: 1, at: sample.createdAt, note });
     write.run(JSON.stringify(sample), sample.id);
+  }
+
+  function signatureName(actor: SampleActor) {
+    return lookup(actor.id)?.name?.trim() || personName(actor) || actor.id;
   }
 
   const registerShipment = db.transaction((actor: SampleActor, input: unknown) => {
@@ -238,7 +242,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     if (action === 'finishProduction') sample.attachments.push(...attachments.add(id, sample.round, body.uploads));
     const changes = historyChanges(before, sample);
     const version = ++sample.version;
-    sample.history.push({ action, actorId: actor.id, actorName: personName(actor) ?? actor.id, at, version,
+    sample.history.push({ action, actorId: actor.id, actorName: signatureName(actor), at, version,
       round: outcome.round, note: outcome.note, signature: outcome.signature, followUp: outcome.followUp,
       fields: Object.keys(changes.after), changes });
     write.run(JSON.stringify(sample), id);
@@ -251,6 +255,19 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const engineering = engineeringView(actor);
     const task = sampleTask(sample);
     const { business, recipient, history, attachments: files, ...common } = sample;
+    const accounts = new Map<string, ReturnType<SampleLookup>>();
+    function account(userId: string) {
+      if (!accounts.has(userId)) accounts.set(userId, lookup(userId));
+      return accounts.get(userId);
+    }
+    const visibleHistory = sampleHistory(actor, history).map(entry => {
+      const user = account(entry.actorId);
+      const realName = user?.name?.trim();
+      if (realName && (!entry.actorName || entry.actorName === entry.actorId || entry.actorName === user?.username)) {
+        return { ...entry, actorName: realName };
+      }
+      return entry;
+    });
     const actions = actionsFor(sample, actor);
     const reviewCandidates = actions.includes('reassignReview')
       ? staff().filter(user => canTakeOverSampleReview(sample, user))
@@ -258,14 +275,14 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
         .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'))
       : [];
     const people = [...new Set([sample.creatorId, sample.intakeId, sample.salesId, sample.makerId, sample.inspectorId, sample.reviewerId])]
-      .flatMap(userId => userId ? [{ id: userId, name: personName(lookup(userId)) ?? userId }] : []);
+      .flatMap(userId => userId ? [{ id: userId, name: personName(account(userId)) ?? userId }] : []);
     return {
       ...common, items: engineering ? sample.items : sampleItems(sample.items, false),
       recipient: canReadSampleBusiness(actor) ? recipient : sharedRecipient(recipient),
-      ...(canReadSampleBusiness(actor) ? { business, followUps: followUpRecords(history) } : {}),
-      owner: task ? personName(lookup(task.userId)) ?? task.userId : undefined,
+      ...(canReadSampleBusiness(actor) ? { business, followUps: followUpRecords(visibleHistory) } : {}),
+      owner: task ? personName(account(task.userId)) ?? task.userId : undefined,
       overdue: Boolean(task?.dueOn && task.dueOn < formatShanghaiDate(now())),
-      history: sampleHistory(actor, history), attachments: engineering ? files : [],
+      history: visibleHistory, attachments: engineering ? files : [],
       actions, people, reviewCandidates,
       ...(sampleAdmin(actor) ? { reassignTargets: reassignableSampleRoles(sample.status) } : {}),
     };

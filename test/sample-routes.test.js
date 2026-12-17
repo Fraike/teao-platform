@@ -70,6 +70,7 @@ test('sample routes honor live permissions and project private fields through th
   assert.deepEqual(stored.recipient, {});
   assert.deepEqual(stored.actions, []);
   assert.equal(stored.history[0].actorId, 'engineer');
+  assert.equal(stored.history[0].actorName, named.engineer);
   assert.equal(stored.history[0].note, '工程记录');
   assert.equal(stored.history[0].signature, undefined);
   for (const view of ['sales', 'engineering']) {
@@ -130,6 +131,20 @@ test('sample routes honor live permissions and project private fields through th
   const actions = base + '/' + id + '/actions';
   const finished = await call('engineer', actions, 'POST', { action: 'finishProduction', version: 1, confirm: true, items: [{ quantity: 1 }] });
   assert.equal(finished.status, 200);
+  assert.equal(finished.data.data.history.at(-1).actorName, named.engineer);
+  assert.equal(finished.data.data.owner, named.reviewer);
+  const waiting = (await call('engineer', base + '?view=engineering')).data.data.rows.find(row => row.id === id);
+  assert.equal(waiting.owner, named.reviewer);
+  const readSample = () => JSON.parse(db.prepare('SELECT body FROM samples WHERE id=?').get(id).body);
+  const legacy = readSample();
+  assert.equal(legacy.history.at(-1).actorName, named.engineer);
+  legacy.history.at(-1).actorName = 'engineer';
+  db.prepare('UPDATE samples SET body=? WHERE id=?').run(JSON.stringify(legacy), id);
+  const displayed = (await call('sales', base + '/' + id)).data.data.history.at(-1);
+  assert.equal(displayed.actorName, named.engineer);
+  assert.equal(displayed.signature, 'production');
+  assert.equal(displayed.at, legacy.history.at(-1).at);
+  assert.equal(readSample().history.at(-1).actorName, 'engineer');
   const { version: reviewVersion, reviewCandidates } = finished.data.data;
   assert.ok(reviewCandidates.some(person => person.id === 'otherEngineer'));
   assert.ok(reviewCandidates.some(person => person.id === 'admin'));

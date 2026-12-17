@@ -241,6 +241,11 @@ export function applyAction(change: EngineeringChange, actor: Actor, body: Recor
       change.status = change.status === 'assessment' || body.target === 'engineering' ? 'draft' : 'assessment';
       return row ? `${row.name} · ${note}` : note;
     }
+    case 'withdrawAssessment':
+      if (!note) fail(400, '请填写撤回原因');
+      latestRound(change).withdrawal = { actor: actor.id, at: now, note };
+      toAssessment(change);
+      break;
     case 'withdraw': change.status = 'draft'; break;
     case 'discard': change.status = 'discarded'; break;
     case 'record': registerScrap(change, actor, body, now); break;

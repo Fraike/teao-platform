@@ -89,7 +89,7 @@ export interface ChangeConfig {
 }
 
 export type ChangeStatus = 'draft' | 'assessment' | 'quality' | 'review' | 'scrap' | 'verify' | 'closed' | 'discarded';
-export type ChangeAction = 'save' | 'submit' | 'withdraw' | 'assess' | 'fileScrapRequest' | 'approve' | 'return' | 'record' | 'recordAndVerify' | 'confirm' | 'difference' | 'correct' | 'reassign' | 'discard';
+export type ChangeAction = 'save' | 'submit' | 'withdraw' | 'withdrawAssessment' | 'assess' | 'fileScrapRequest' | 'approve' | 'return' | 'record' | 'recordAndVerify' | 'confirm' | 'difference' | 'correct' | 'reassign' | 'discard';
 
 export interface ChangeScrapDepartmentOption {
   name: string;
@@ -113,6 +113,7 @@ export interface ChangeRound {
   affectedMaterials?: ChangeMaterial[];
   scrapDepartment?: string;
   qualityUserId?: string;
+  withdrawal?: { actor: string; at: string; note: string };
   scrapRequest?: ChangeScrapRequest;
   draft: ChangeDraft;
   reviewers: { name: string; userId: string; decision?: 'approved' | 'returned'; note?: string; at?: string }[];

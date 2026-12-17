@@ -1,7 +1,16 @@
-.entry { flex-shrink: 0; padding: 8px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
-.entry .entryButton { width: 100%; display: flex; justify-content: flex-start; align-items: center; color: #cbd5e1; }
+.entry { display: flex; align-items: center; flex-shrink: 0; padding: 8px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.entry .entryButton { flex: 1; min-width: 0; padding-inline: 6px; display: flex; justify-content: flex-start; align-items: center; color: #cbd5e1; }
 .entry .entryButton:hover { color: #fff !important; background: rgba(255, 255, 255, 0.08) !important; }
-.entry .collapsed { justify-content: center; }
+.compactEntry { composes: entry; flex-direction: column; }
+.entry .collapsed { justify-content: center; width: 100%; }
+.entry .version { color: #b8cce3; font-size: 12px; padding-inline: 4px; }
+.entry .version:hover { color: white !important; background: rgba(255, 255, 255, 0.08) !important; }
+.release { padding-block: 12px; }
+.release + .release { border-top: 1px solid #e5e7eb; }
+.release h5 { margin: 0; }
+.releaseGroup { margin-top: 16px; }
+.releaseGroup ul { padding-left: 20px; margin: 4px 0 0; }
+.releaseGroup li + li { margin-top: 4px; }
 .context { padding: 10px 12px; margin-bottom: 20px; background: #f5f7fa; border-radius: 6px; color: #334155; overflow-wrap: anywhere; }
 .context span { color: #64748b; margin-left: 8px; font-size: 12px; }
 .listToolbar { margin-bottom: 12px; }

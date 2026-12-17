@@ -138,11 +138,21 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const create = createTransaction.immediate;
 
+  function queueFilingPause(change: EngineeringChange, userId: string, actorId: string) {
+    const generation = String(change.rounds.length);
+    const key = JSON.stringify([change.id, generation, 'pauseFiling', userId]);
+    const content = `【工程变更评估已撤回】\n${change.number} · ${change.title}\n该工程变更已由 PMC 撤回重新评估，请暂停开单。`;
+    db.prepare(`INSERT INTO engineering_change_messages (key,changeId,userId,task,generation,event,content,status,at,actorId)
+      VALUES(?, ?, ?, 'pauseFiling', ?, 'withdrawAssessment', ?, 'queued', ?, ?)`)
+      .run(key, change.id, userId, generation, content, change.updatedAt, actorId);
+  }
+
   function syncTasks(change: EngineeringChange, event: string, note: string, actorId: string) {
     const previous = db.prepare('SELECT task AS key, userId FROM engineering_change_tasks WHERE changeId=?').all(change.id) as ChangeTask[];
     const next = tasks(change);
     for (const old of previous) {
       if (!next.some(task => task.key === old.key && task.userId === old.userId)) {
+        if (event === 'withdrawAssessment' && old.key === 'quality') queueFilingPause(change, old.userId, actorId);
         db.prepare('DELETE FROM engineering_change_tasks WHERE changeId=? AND task=?').run(change.id, old.key);
       }
     }
@@ -334,6 +344,11 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   const claimMessage = claimTransaction.immediate;
 
   function messageCurrent(message: ChangeMessage) {
+    if (message.task === 'pauseFiling') {
+      const change = load(message.changeId);
+      return change?.status === 'assessment' && String(change.rounds.length) === message.generation &&
+        change.rounds.at(-1)?.qualityUserId === message.userId;
+    }
     if (message.task === 'cc') {
       const change = load(message.changeId);
       return Boolean(change && change.status !== 'discarded' && changeCcRecipients(change).some(row =>

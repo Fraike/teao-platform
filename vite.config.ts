@@ -12,6 +12,11 @@ const sampleOcrLanguages = new Map(['chi_sim', 'eng'].map(code => [
 ]))
 
 export default defineConfig(({ command, mode }) => {
+  const project = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+  const releases = JSON.parse(readFileSync(new URL('./src/platformReleases.json', import.meta.url), 'utf8'))
+  if (releases[0]?.version !== project.version) {
+    throw new Error('版本更新记录首项须与 package.json 的版本号一致')
+  }
   const env = loadEnv(mode, process.cwd(), ['VITE_', 'SENTRY_'])
   const monitored = command === 'build' && Boolean(env.VITE_SENTRY_DSN?.trim())
   const release = env.VITE_APP_RELEASE?.trim()

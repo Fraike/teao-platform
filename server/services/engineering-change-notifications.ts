@@ -54,7 +54,7 @@ export function createChangeNotificationWorker(store: Store, lookup: LookupUser,
             const step = nextStep(message.task, message.content);
             const link = new URL(changeLink(message.changeId), origin);
             await send(binding, [message.content, step && `${message.task === 'cc' ? '查看说明' : '待做事项'}：${step}`,
-              `${message.task === 'cc' ? '查看入口' : '处理入口'}：${link}`].filter(Boolean).join('\n'), {
+              `${message.task === 'cc' || message.task === 'pauseFiling' ? '查看入口' : '处理入口'}：${link}`].filter(Boolean).join('\n'), {
               shouldSend: () => {
                 const latest = lookup(message.userId);
                 return stillCurrent() && latest?.status === 'active' && canAccessEngineeringChanges(latest) && latest.wecomUserid === binding && store.config()?.origin === origin;
