@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { Button, Modal, Tooltip, Typography } from "antd";
+import { Button, Collapse, Modal, Tag, Tooltip } from "antd";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { useLocation } from "react-router-dom";
 import { useAuthStore } from "../../lib/authStore";
@@ -29,15 +29,15 @@ export function FeedbackEntry({ collapsed }: { collapsed: boolean }) {
     </Tooltip>
     <Button type="text" className={styles.version} aria-label={`查看版本更新记录 ${currentVersion}`}
       onClick={() => setShowReleases(true)}>{currentVersion}</Button>
-    <Modal title="版本更新记录" open={showReleases} footer={null} onCancel={() => setShowReleases(false)}>
-      {releases.map(release => <section key={release.version} className={styles.release}>
-        <Typography.Title level={5}>{versionLabel(release.version)} · {release.title}</Typography.Title>
-        <Typography.Text type="secondary">{release.date}</Typography.Text>
-        {release.groups.map(group => <div key={group.label} className={styles.releaseGroup}>
-          <Typography.Text strong>{group.label}</Typography.Text>
-          <ul>{group.items.map(item => <li key={item}>{item}</li>)}</ul>
-        </div>)}
-      </section>)}
+    <Modal destroyOnHidden title="版本更新记录" open={showReleases} footer={null} onCancel={() => setShowReleases(false)}>
+      <Collapse ghost destroyOnHidden defaultActiveKey={[releases[0].version]} items={releases.map((release, index) => ({
+        key: release.version,
+        label: <span className={styles.release}><strong>{versionLabel(release.version)}</strong>
+          {index === 0 && <Tag color="green">当前版本</Tag>}
+          <time dateTime={release.date}>{release.date}</time>
+        </span>,
+        children: <ul className={styles.releaseList}>{release.items.map(item => <li key={item}>{item}</li>)}</ul>,
+      }))} />
     </Modal>
     {mounted && <Suspense fallback={null}><FeedbackDrawer key={user.id} open={open} onClose={() => setOpen(false)}
       pagePath={location.pathname} pageTitle={getNavigationItem(location.pathname)?.title || "当前页面"} /></Suspense>}

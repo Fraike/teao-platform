@@ -17,7 +17,7 @@ import { useIsMobile } from "../lib/useIsMobile";
 import type {
   ProductionDepartment, ProductionPreviewView, ProductionReportConfig,
   ProductionReportData, ProductionReportPreview, ProductionReportProduct,
-  ProductionReportRecords, ProductionReportTicket,
+  ProductionReportRecords, ProductionReportTicket, ReportDeliveryCheck, ReportSendConfirmation,
 } from "../types/productionReport";
 import styles from "./ProductionReportPage.module.css";
 
@@ -45,7 +45,7 @@ export function ProductionReportPage() {
   const [operation, setOperation] = useTabState<"send" | null>("operation", null);
   const [preview, setPreview] = useTabState<ProductionPreviewView | null>("preview", null);
   const [previewLoading, setPreviewLoading] = useTabState("previewLoading", false);
-  const [repeatConfirmation, setRepeatConfirmation] = useTabState<ProductionReportTicket | null>("repeatConfirmation", null);
+  const [repeatConfirmation, setRepeatConfirmation] = useTabState<ReportSendConfirmation | null>("repeatConfirmation", null);
   const [activeTab, setActiveTab] = useTabState<ProductionDepartment>("activeTab", "assembly");
   const operationRef = useRef<ProductionReportTicket | null>(null);
   const previewRequestRef = useRef<ProductionReportTicket | null>(null);
@@ -174,7 +174,8 @@ export function ProductionReportPage() {
     }
   };
 
-  const handleSend = async (confirmation?: ProductionReportTicket) => {
+  const check = repeatConfirmation?.check;
+  const handleSend = async (confirmation?: ReportSendConfirmation, received?: boolean) => {
     if (!singleDay || operationRef.current || loading || previewLoading) return;
     const confirmed = confirmation ? getConfirmedSendRequest(coordinator, confirmation) : null;
     if (confirmation && !confirmed) {
@@ -186,8 +187,15 @@ export function ProductionReportPage() {
     setOperation("send");
     setRepeatConfirmation(null);
     try {
-      const data = await api.post<{ status: "sent"; message: string }>(confirmed?.url ?? `/api/production/send?date=${encodeURIComponent(ticket.dateFrom)}`, confirmed?.body ?? {});
-      if (coordinator.isCurrent(ticket)) message.success(data.message || "已推送到企业微信群");
+      const verification = confirmation?.check;
+      const body = verification
+        ? { verification: { attempt: verification.attempt, part: verification.part, received } }
+        : { ...confirmed?.body, checkDelivery: true };
+      const data = await api.post<{ status: "sent"; message: string } | ReportDeliveryCheck>(
+        confirmed?.url ?? `/api/production/send?date=${encodeURIComponent(ticket.dateFrom)}`, body);
+      if (!coordinator.isCurrent(ticket)) return;
+      if (data.status === "verify") setRepeatConfirmation({ ...ticket, check: data });
+      else message.success(data.message);
     } catch (error) {
       if (!coordinator.isCurrent(ticket)) return;
       if (requiresRepeatConfirmation(error)) setRepeatConfirmation(ticket);
@@ -294,7 +302,21 @@ export function ProductionReportPage() {
       <Modal getContainer={container ?? undefined} open={preview !== null} title="生产日报消息预览" onCancel={closePreview} footer={<Button onClick={closePreview}>关闭</Button>} width={760}>
         {preview && <><p>日期：{preview.ticket.dateFrom}</p>{preview.error && <Alert type="error" showIcon title={preview.error} />}{previewLoading && <Spin />}{preview.data && !preview.data.hasData && <Alert type="info" showIcon title="该日期暂无生产记录" />}{preview.data && <pre className={styles.previewContent}>{preview.data.content}</pre>}</>}
       </Modal>
-      <Modal getContainer={container ?? undefined} open={repeatConfirmation !== null} title="确认重复推送" okText="确认重发" cancelText="取消" onOk={() => repeatConfirmation && void handleSend(repeatConfirmation)} onCancel={() => setRepeatConfirmation(null)} okButtonProps={{ disabled: busy }} mask={{closable:false}}>
+      <Modal getContainer={container ?? undefined} open={Boolean(check)} title="核对企微群消息"
+        onCancel={() => setRepeatConfirmation(null)} mask={{ closable: false }}
+        footer={<Space wrap>
+          <Button onClick={() => setRepeatConfirmation(null)}>暂不处理</Button>
+          <Button disabled={busy} onClick={() => repeatConfirmation && void handleSend(repeatConfirmation, false)}>
+            确认未收到，补发
+          </Button>
+          <Button type="primary" disabled={busy} onClick={() => repeatConfirmation && void handleSend(repeatConfirmation, true)}>
+            {check?.part === check?.total ? "已收到，结束推送" : "已收到，继续下一段"}
+          </Button>
+        </Space>}>
+        <p>{repeatConfirmation?.dateFrom} 日报第 <strong>{check?.part}/{check?.total}</strong> 段送达结果不确定。
+          请先在企业微信群核对日期和段号。无法确认时请选择“暂不处理”。</p>
+      </Modal>
+      <Modal getContainer={container ?? undefined} open={repeatConfirmation !== null && !check} title="确认重复推送" okText="确认重发" cancelText="取消" onOk={() => repeatConfirmation && void handleSend(repeatConfirmation)} onCancel={() => setRepeatConfirmation(null)} okButtonProps={{ disabled: busy }} mask={{closable:false}}>
         <p>{repeatConfirmation?.dateFrom} 的日报可能已经发送，请先核查企业微信群，再确认是否重发。</p>
       </Modal>
 

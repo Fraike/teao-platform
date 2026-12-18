@@ -91,7 +91,10 @@ export function registerProductionRoutes(app) {
       if (req.body?.confirmRepeat !== undefined && typeof req.body.confirmRepeat !== "boolean") {
         return res.status(400).json({ error: "confirmRepeat 必须是布尔值" });
       }
-      res.json(await sendProductionReport(requestDate(req), { confirmRepeat: req.body?.confirmRepeat === true, actor: requestActor(req) }));
+      res.json(await sendProductionReport(requestDate(req), {
+        confirmRepeat: req.body?.confirmRepeat === true, actor: requestActor(req),
+        checkDelivery: req.body?.checkDelivery === true, verification: req.body?.verification,
+      }));
     } catch (err) {
       respondError(res, err);
     }

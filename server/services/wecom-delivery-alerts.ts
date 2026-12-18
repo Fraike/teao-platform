@@ -21,14 +21,18 @@ export function wecomFailureReason(status: string, error?: unknown) {
   const suffix = wecomCode === undefined ? '' : `（企微错误码 ${wecomCode}）`;
   if (status === 'group_unverified') return '请管理员核实产品标准公告机器人指向特澳内部群，确认配置后补发结案公告。';
   if (status === 'unbound' || code === 'RECIPIENT_UNBOUND') return '收件人未绑定有效的企微账号，请在用户管理核对绑定。';
-  if (status === 'not_configured' || code === 'APP_NOT_CONFIGURED') return '企微应用未配置，请联系管理员核对企业和应用配置。';
   if (code === 'WEBHOOK_NOT_CONFIGURED') return '生产日报群机器人未配置，请联系管理员核对生产日报的企微 Webhook。';
+  if (status === 'not_configured' || code === 'APP_NOT_CONFIGURED') return '企微应用未配置，请联系管理员核对企业和应用配置。';
   if (status === 'permission_missing') return '收件人缺少工程变更权限，请核对账号权限。';
   if (status === 'link_unconfigured') return '工程变更未配置站点地址，请在系统设置核对企微处理入口。';
   if (status === 'inactive') return '收件人账号已停用，请核对账号状态或改派待办。';
+  if (code === 'SEND_RESULT_UNCERTAIN' && error instanceof Error && 'reportNetworkFailure' in error) {
+    return '生产日报请求超时或未收到有效响应，请检查网络并核对群消息，确认未送达后再补发。';
+  }
   if (['unknown', 'uncertain'].includes(status) || code === 'SEND_RESULT_UNCERTAIN') {
     return '送达结果不确定，请先在企业微信核查是否已收到，再决定是否重发。';
   }
+  if (wecomCode === 40058) return '企微拒绝了消息参数，请检查消息格式和字节长度。' + suffix;
   if (wecomCode === 60020) return '企业微信拒绝当前服务器 IP，请核对应用可信 IP。' + suffix;
   if (wecomCode === 81013 || wecomCode === 60111 || (error instanceof Error && 'invalidRecipient' in error && error.invalidRecipient)) return '企业微信无法投递给该成员，请核对账号绑定和应用可见范围。' + suffix;
   if (code === 'TOKEN_FAILED') return '获取企微应用凭据失败，请核对企业、应用凭据及网络。' + suffix;

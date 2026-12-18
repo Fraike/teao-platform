@@ -28,12 +28,10 @@
 .values { white-space: pre-wrap; overflow-wrap: anywhere; }
 .approvalContent { max-width: min(420px, 76vw); max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
 .customerName { display: block; white-space: normal; overflow-wrap: anywhere; }
-.modelSummary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.specQuantity { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.specQuantity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px; gap: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .specQuantity > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.shipmentItems { list-style: none; padding: 0; margin: 0; }
+.shipmentItems { white-space: normal; overflow-wrap: anywhere; list-style: none; padding: 0; margin: 0; }
 .shipmentItems > li + li { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--ant-color-border-secondary, #e7ebf0); }
-.shipmentModel { display: block; font-size: 12px; }
 .submitError { margin-bottom: 12px; }
 @media (max-width: 575px) {
   .grid { grid-template-columns: 1fr; }

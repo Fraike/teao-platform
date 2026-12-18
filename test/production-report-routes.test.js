@@ -95,6 +95,18 @@ try {
   assert.equal(repeated.body.code, "REPEAT_CONFIRMATION_REQUIRED");
   assert.equal((await request("/send?date=2026-09-15", { confirmRepeat: "true" })).status, 400);
   assert.equal((await request("/send?date=2026-09-15", { confirmRepeat: true })).body.status, "sent");
+  const deliveryPath = "/send?date=2026-09-16";
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("timeout"); };
+  assert.equal((await request(deliveryPath, {})).body.code, "SEND_RESULT_UNCERTAIN");
+  assert.equal((await request(deliveryPath, { confirmRepeat: true })).body.code, "REPORT_VERIFICATION_REQUIRED");
+  const check = (await request(deliveryPath, { checkDelivery: true })).body;
+  assert.equal(check.status, "verify");
+  const verification = { attempt: check.attempt, part: check.part, received: true };
+  assert.equal((await request(deliveryPath, { verification })).body.status, "sent");
+  assert.equal((await request(deliveryPath, { verification })).body.code, "STALE_REPORT_VERIFICATION");
+  assert.equal(calls, 1);
+  globalThis.fetch = async () => Response.json({ errcode: 0 });
   for (const date of ["../../history", "2026-02-30", "2026-99-01"]) {
     assert.equal((await request(`/report?date=${encodeURIComponent(date)}`)).status, 400);
   }

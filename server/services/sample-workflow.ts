@@ -118,9 +118,30 @@ function checkReady(items: SampleItem[], unassignedTorque?: string) {
   if (items.some(item => !item.quantity)) fail(400, '请为每项填写数量');
 }
 
-function productionSpec(item: SampleItem) {
-  const { model, requestedTorque, torqueSource, spec, quantity, actualModel, partNo, productId, material } = item;
-  return JSON.stringify({ model, requestedTorque, torqueSource, spec, quantity, actualModel, partNo, productId, material });
+function signedItems(previous: SampleItem[], submitted: unknown) {
+  if (!Array.isArray(submitted) || submitted.length !== previous.length) fail(400, '请填写当前样品的制作结果');
+  const rows = submitted.map((value, index) => {
+    const old = previous[index];
+    const input = obj(value);
+    const changed = typeof input.model === 'string' && input.model.trim() !== old.model;
+    if (!changed) return { ...old, ...input };
+    // Carry over only the customer's request. Measurements must come from this signing.
+    const { requestedTorque, spec, quantity, torqueSource } = old;
+    return { requestedTorque, spec, quantity, torqueSource, ...input };
+  });
+  return sampleItems(rows, true).map((item, index) => {
+    const old = previous[index];
+    for (const key of ['productId', 'partNo', 'actualModel', 'material'] as const) {
+      if (item[key] !== old[key] && (item.model === old.model || item[key] !== undefined)) fail(400, '制作签字时不能直接修改商品绑定、料号或物料');
+    }
+    const changed = item.model !== old.model;
+    return {
+      ...item, productName: old.productName, productNumber: old.productNumber,
+      torqueSource: item.requestedTorque === old.requestedTorque ? old.torqueSource : undefined,
+      ...(changed && { productId: undefined, productName: undefined, productNumber: undefined,
+        partNo: undefined, actualModel: undefined, material: undefined }),
+    };
+  });
 }
 
 export function reassignableSampleRoles(status: SampleStatus): SampleAssignment[] {
@@ -173,12 +194,17 @@ function reviseLots(sample: Sample, previous: SampleItem[], config: SampleConfig
   if (['pending_inspection', 'pending_review', 'pending_shipment', 'in_production'].includes(sample.status)) {
     resetRound(sample, config, lookup);
   }
+  reconcileLots(sample, previous);
+}
+
+function reconcileLots(sample: Sample, previous: SampleItem[], fixedRows = false) {
   const available = new Set(sample.items.map((_, index) => index));
   const retained = (sample.lots ?? []).filter(lot => {
     if (lot.index === undefined) return true;
     const prior = previous[lot.index];
-    const next = [...available].find(i => demand(sample.items[i]) === demand(prior)) ??
-      [...available].find(i => productionIdentity(sample.items[i]) === productionIdentity(prior));
+    const candidates = fixedRows ? [lot.index] : [...available];
+    const next = candidates.find(i => demand(sample.items[i]) === demand(prior)) ??
+      candidates.find(i => productionIdentity(sample.items[i]) === productionIdentity(prior));
     if (next === undefined) {
       delete lot.index;
       return lot.produced > 0;
@@ -285,27 +311,19 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
       break;
     case 'finishProduction': {
       if (body.confirm !== true) fail(400, '请确认由本人制作签字');
-      const submitted = body.items ?? sample.items;
-      if (!Array.isArray(submitted) || submitted.length !== sample.items.length) fail(400, '请填写当前样品的制作结果');
-      const items = sampleItems(submitted.map((item, index) => ({ ...sample.items[index], ...obj(item) })), true);
-      const expected = sample.items.map((item, index) => productionSpec({
-        ...item, quantity: item.quantity ?? items[index].quantity,
-      }));
-      if (JSON.stringify(items.map(productionSpec)) !== JSON.stringify(expected)) {
-        fail(400, '完工签字只能记录制作结果和补填空白数量');
-      }
+      const previous = sample.items;
+      const items = signedItems(previous, body.items ?? previous);
       checkReady(items, sample.unassignedTorque);
       if (items.some(item => !item.categoryKey)) fail(400, '请为每项样品选择产品分类');
       sample.lots = sampleLots(sample);
+      sample.items = items;
+      reconcileLots(sample, previous, true);
       for (const lot of sample.lots) {
         if (lot.index === undefined) continue;
         lot.quantity = items[lot.index].quantity!;
         lot.produced = Math.max(lot.produced, lot.quantity + lot.scrapped);
         if (!Number.isSafeInteger(lot.produced)) fail(400, '累计制作数量过大');
       }
-      sample.items = items.map((item, index) => ({
-        ...item, productName: sample.items[index].productName, productNumber: sample.items[index].productNumber,
-      }));
       sample.reviewerId = selectSampleReviewer(sample, config, lookup);
       sample.status = 'pending_review';
       signature = 'production';

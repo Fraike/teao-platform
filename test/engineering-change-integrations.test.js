@@ -34,7 +34,7 @@ test('worker checks direct recipients and records failures without losing in-app
   const accounts = new Map([
     ['pmc', 'pmc-binding'], ['wh', 'wh-binding'], ['qa', 'qa-binding'], ['qa2', 'qa2-binding'], ['prod', ''],
   ]);
-  const lookup = id => ({ id, status: 'active', permissions: ['engineering_change'], wecomUserid: accounts.get(id) ?? '' });
+  const lookup = id => ({ id, name: ({ qa: '原会签人', qa2: '新会签人' })[id], status: 'active', permissions: ['engineering_change'], wecomUserid: accounts.get(id) ?? '' });
   const store = createEngineeringChangeStore(db, lookup);
   const admin = { id: 'admin', role: 'admin' };
   const engineer = { id: 'eng', permissions: ['engineering_submit'] };
@@ -68,9 +68,12 @@ test('worker checks direct recipients and records failures without losing in-app
   await worker.drain();
   await worker.drain();
   assert.deepEqual(sent.map(row => row.binding), ['pmc-binding', 'qa2-binding']);
-  assert(sent[1].content.includes('原审批人休假'));
+  assert.match(sent[1].content, /原会签人 → 新会签人｜原审批人休假/);
   assert.match(sent[1].content, /通过或填写原因退回/);
   const detail = store.detail(qa2, doc.id);
+  assert.match(detail.change.history.at(-1).note, /原会签人 → 新会签人/);
+  assert.match(store.get(admin, doc.id).history.at(-1).note, /qa → qa2/);
+  assert.equal(detail.people.qa, '原会签人');
   assert.equal(detail.deliveries.find(row => row.userId === 'qa').status, 'cancelled');
   assert.equal(detail.deliveries.find(row => row.userId === 'qa2').status, 'failed');
   assert.match(detail.deliveries.find(row => row.userId === 'qa2').failureReason, /可信 IP.*60020/);
@@ -99,7 +102,9 @@ test('material association ranks exact internal numbers and searches finished an
 
 test('manual reminders use the current task generation and share the cooldown across operators', async () => {
   const db = new Database(':memory:');
-  const lookup = id => ({ id, status: 'active', permissions: ['engineering_change'], wecomUserid: id + '-binding' });
+  const names = { eng: '王文涛', pmc: '评估同事' };
+  const lookup = id => ({ id, name: names[id], username: id === 'eng' ? 'wwt' : id, status: 'active',
+    permissions: ['engineering_change'], wecomUserid: id + '-binding' });
   const store = createEngineeringChangeStore(db, lookup);
   const engineer = { id: 'eng', permissions: ['engineering_submit'] };
   const admin = { id: 'admin', role: 'admin' };
@@ -128,6 +133,9 @@ test('manual reminders use the current task generation and share the cooldown ac
   assert.equal(requests.length, 2);
   assert.equal(requests[1].binding, 'pmc-binding');
   assert.match(requests[1].content, /工程变更催办/);
+  assert.match(requests[1].content, /当前节点：.+\n待处理人：评估同事\n催办人：王文涛/);
+  assert.match(store.pending(pmc).data[0].description, /待处理人：评估同事/);
+  assert.equal(doc.history[0].name, '王文涛');
   assert.match(requests[1].content, /填写处置计划/);
   assert(requests[1].content.includes(doc.number));
   const after = store.detail(engineer, doc.id);

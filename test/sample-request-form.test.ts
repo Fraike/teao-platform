@@ -77,7 +77,8 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.ok(customerCell && !customerCell.classList.contains('ant-table-cell-ellipsis'));
     assert.match(document.body.textContent ?? '', /2026-12-03/);
     assert.doesNotMatch(document.body.textContent ?? '', /2026-12-09/);
-    const rows = [...document.querySelectorAll('td li')].map(node => node.textContent);
+    assert.equal(button('SAMPLE-2')?.closest('tr')?.querySelector('li')?.textContent, 'T013B');
+    const rows = [...button('SAMPLE-1')!.closest('tr')!.querySelectorAll('td li')].map(node => node.textContent);
     assert.deepEqual(rows, ['T013B650 gf·cm10', 'T013B750 gf·cm20']);
     assert.ok(button('复寄'));
     await act(async () => button('制作完成并签字')!.click());
@@ -360,11 +361,15 @@ test('engineering can confirm separate catalog variants for two rows with the sa
 
 test('the maker can fill a missing quantity and sign with no catalog product or note', async () => {
   const root = createRoot(document.getElementById('root')!);
+  const load = samplesApi.catalog;
+  samplesApi.catalog = async () => ({ data: [{ id: 'p15', name: '齿轮', internalNumber: '015', model: 'T015',
+    standards: [{ model: 'T015' }], categoryId: PRODUCT_CATEGORY_IDS.gear, category: '齿轮阻尼器',
+    group: 'finished', productionAvailable: true }] }) as ProductListResponse;
   const detail: SampleDetail = {
     id: 'sample', number: 'S001', createdAt: '2026-12-01T00:00:00Z', status: 'pending_production',
     round: 1, version: 2, creatorId: 'sales', makerId: 'eng', overdue: false, recipient: {},
     actions: ['finishProduction'], people: [], reviewCandidates: [], attachments: [], history: [],
-    items: [{ model: 'RD-T013B', categoryKey: 'gear_damper', requestedTorque: '750 gf·cm' }, { categoryKey: 'rack_damper', model: 'RD-T013B', quantity: 10 }],
+    items: [{ model: 'RD-T013B', categoryKey: 'gear_damper', requestedTorque: '750 gf·cm' }, { categoryKey: 'rack_damper', model: 'RD-T013B', quantity: 10, actualTorque: '700', oilType: 'A', weldTime: '1.2' }],
   };
   const submissions: Record<string, unknown>[] = [];
   try {
@@ -376,10 +381,17 @@ test('the maker can fill a missing quantity and sign with no catalog product or 
       setFieldValue('items_0_actualTorque', '700-800');
       setFieldValue('items_0_oilAmount', '0.21g');
       setFieldValue('items_0_quantity', '30');
+      setFieldValue('items_1_quantity', '12');
+      setFieldValue('items_1_spec', '黑色');
+      setFieldValue('items_1_requestedTorque', '600');
     });
+    await act(async () => document.getElementById('items_1_model')!.focus());
+    const option = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(o => o.textContent === 'RD-T015');
+    assert.ok(option);
+    await act(async () => option.click());
     const dialog = document.querySelector('[role="dialog"]');
     assert.doesNotMatch(dialog?.textContent ?? '', /确认制作商品|料号|物料信息|需求规格|制作型号/);
-    assert.equal(document.querySelector<HTMLInputElement>('#items_1_quantity')?.readOnly, true);
+    assert.equal(document.querySelector<HTMLInputElement>('#items_1_quantity')?.readOnly, false);
     await act(async () => document.querySelector<HTMLInputElement>('#confirm')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
     assert.equal(submissions.length, 1);
@@ -389,8 +401,17 @@ test('the maker can fill a missing quantity and sign with no catalog product or 
     assert.equal(items[0].quantity, 30);
     assert.equal(items[0].actualTorque, '700-800');
     assert.equal(items[0].oilAmount, '0.21g');
+    assert.equal(items[1].model, 'RD-T015');
+    assert.equal(items[1].actualTorque, '');
+    assert.equal(items[1].oilType, '');
+    assert.equal(items[1].weldTime, '');
+    assert.equal(items[1].categoryKey, 'gear_damper');
+    assert.equal(items[1].quantity, 12);
+    assert.equal(items[1].spec, '黑色');
+    assert.equal(items[1].requestedTorque, '600 gf·cm');
     assert.equal(note, undefined);
   } finally {
+    samplesApi.catalog = load;
     await act(async () => root.unmount());
   }
 });

@@ -130,3 +130,6 @@ export interface ProductionPreviewView {
   data: ProductionReportPreview | null;
   error: string | null;
 }
+
+export type ReportDeliveryCheck = { status: "verify"; attempt: number; part: number; total: number };
+export type ReportSendConfirmation = ProductionReportTicket & { check?: ReportDeliveryCheck };

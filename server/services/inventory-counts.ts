@@ -11,7 +11,21 @@ export interface CountActor { id: string; name?: string; username?: string; stat
 export const inventoryCountEligible = (user?: CountActor | null) => user?.status === 'active' &&
   (user.role === 'admin' || user.permissions?.includes(INVENTORY_COUNT_PERMISSION));
 interface Notice { month: string; kind: string }
-const countPersonName = (actor: CountActor) => actor.name || actor.username || actor.id;
+const countPersonName = (actor: CountActor) => actor.name?.trim() || actor.username || actor.id;
+
+// Older records only stored a label. Leave ambiguous labels and system events untouched.
+export function countDisplayHistory(task: InventoryCountTask, accounts: CountActor[]) {
+  const labels = new Map<string, string | null>();
+  for (const user of accounts) {
+    const name = countPersonName(user);
+    for (const label of [user.id, user.username, name]) {
+      if (label) labels.set(label, labels.has(label) && labels.get(label) !== name ? null : name);
+    }
+  }
+  return { ...task, history: task.history.map(row => row.actor === '系统' || row.actorId ? row :
+    { ...row, actor: labels.get(row.actor) || row.actor }) };
+}
+
 interface CountOptions {
   readStock: (mode: "sample" | "compare") => Promise<StockSnapshot>;
   lookup: (id: string) => CountActor | null | undefined;
@@ -45,8 +59,10 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
   const defaultAssignee = (config = settings()) => config?.assigneeId ? lookup(config.assigneeId) : assignee();
   const attempt = () => db.prepare('SELECT at,error FROM inventory_count_attempts WHERE month=?').get(monthNow()) as
     { at: string; error: string } | undefined;
-  const addEvent = (task: InventoryCountTask, actor: CountActor, action: string) =>
-    task.history.push({ at: now().toISOString(), actor: actor.name || actor.username || actor.id, action });
+  const addEvent = (task: InventoryCountTask, actor: CountActor, action: string) => {
+    const name = lookup(actor.id)?.name?.trim() || countPersonName(actor);
+    task.history.push({ at: now().toISOString(), actorId: actor.id, actor: name, action });
+  };
 
   function configure(actor: CountActor, input: unknown) {
     if (actor.role !== 'admin') fail(403, '无权配置库存盘点');

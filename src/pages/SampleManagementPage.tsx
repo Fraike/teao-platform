@@ -37,8 +37,14 @@ function columns(view: SampleView, open: (id: string) => void): NonNullable<Tabl
       <Button type="link" size="small" onClick={() => open(row.id)}>{row.number}</Button> },
     { title: '客户', dataIndex: 'customer', width: 260,
       render: value => <span className={styles.customerName}>{value || '—'}</span> },
-    { title: '型号', dataIndex: 'models', width: 145, render: (models: string[]) =>
-      <span className={styles.modelSummary} title={models.join('、')}>{models.join('、')}</span> },
+    { title: <div className={styles.specQuantity}><span>型号</span><span>需求扭矩</span><span>数量</span></div>,
+      key: 'specQuantity', width: 375, render: (_, row) =>
+        <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
+          <li className={styles.specQuantity} key={index}>
+            <span>{item.model || '—'}</span>
+            <span>{item.requestedTorque || (row.historical ? item.spec : undefined) || '—'}</span>
+            <span>{item.quantity ?? '—'}</span>
+          </li>) : row.models.map((model, index) => <li key={index}>{model}</li>)}</ul> },
     { title: '状态', key: 'status', width: 124, render: (_, row) => <Space size={3} wrap>
       <Tag color={row.historical ? undefined : row.status === 'shipped' || row.status === 'completed' ? 'green' : 'blue'}>
         {row.historical ? '历史已结束' : sampleStatusLabel(row.status, row.engineeringRegistration)}
@@ -50,17 +56,6 @@ function columns(view: SampleView, open: (id: string) => void): NonNullable<Tabl
       render: value => value || '—' },
     { title: '实际送样日期', dataIndex: 'shippedOn', width: 132, render: value => value || '—' },
     ...(view === 'sales' ? [{ title: '客户项目号', dataIndex: 'project', width: 112, ellipsis: true, responsive: ['xl' as const] }] : []),
-    { title: <div className={styles.specQuantity}><span>需求扭矩</span><span>数量</span></div>,
-      key: 'specQuantity', width: 230, render: (_, row) => row.itemSummaries?.length
-        ? <ul className={styles.shipmentItems}>{row.itemSummaries.map((item, index) =>
-          <li className={styles.specQuantity} key={index}>
-            <span>
-              {row.itemSummaries.length > 1 && item.model && <Typography.Text type="secondary" className={styles.shipmentModel}>{item.model}</Typography.Text>}
-              {item.requestedTorque || (row.historical ? item.spec : undefined) || '—'}
-            </span>
-            <span>{item.quantity ?? '—'}</span>
-          </li>)}</ul>
-        : '—' },
   ];
 }
 
@@ -454,7 +449,7 @@ export function SampleManagementPage() {
               <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
                 <li key={index}>{[item.model, item.requestedTorque || (row.historical ? item.spec : undefined),
                   item.quantity == null ? undefined : `数量 ${item.quantity}`].filter(Boolean).join(" · ")}</li>) :
-                <li>{row.models.join("、")}</li>}</ul>
+                row.models.map((model, index) => <li key={index}>{model}</li>)}</ul>
               {rowActions(row)}
             </Card>)}</div>}
           <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />

@@ -5,12 +5,11 @@
 .entry .collapsed { justify-content: center; width: 100%; }
 .entry .version { color: #b8cce3; font-size: 12px; padding-inline: 4px; }
 .entry .version:hover { color: white !important; background: rgba(255, 255, 255, 0.08) !important; }
-.release { padding-block: 12px; }
-.release + .release { border-top: 1px solid #e5e7eb; }
-.release h5 { margin: 0; }
-.releaseGroup { margin-top: 16px; }
-.releaseGroup ul { padding-left: 20px; margin: 4px 0 0; }
-.releaseGroup li + li { margin-top: 4px; }
+.release { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.release time { margin-left: auto; font-size: 12px; color: #64748b; }
+.releaseList { margin: 0 0 0 10px; padding-left: 18px; line-height: 1.65; }
+.releaseList li + li { margin-top: 4px; }
+.releaseList li::marker { color: #1677ff; }
 .context { padding: 10px 12px; margin-bottom: 20px; background: #f5f7fa; border-radius: 6px; color: #334155; overflow-wrap: anywhere; }
 .context span { color: #64748b; margin-left: 8px; font-size: 12px; }
 .listToolbar { margin-bottom: 12px; }

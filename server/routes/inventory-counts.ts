@@ -12,7 +12,7 @@ import { readStockSnapshot } from '../services/assembly-scheduling-sync.ts';
 import { fail } from '../services/engineering-change-rules.ts';
 import { registerInventoryCountPending } from '../services/notifications.js';
 import { createInventoryCountStore, inventoryCountEligible } from '../services/inventory-counts.ts';
-import type { CountActor } from '../services/inventory-counts.ts';
+import { countDisplayHistory, type CountActor } from '../services/inventory-counts.ts';
 import { inventoryCountPeriod } from '../services/inventory-count-rules.ts';
 import { appNotificationStatus, sendWecomAppText } from '../services/wecom-app.ts';
 import { isReleaseMaintenance } from '../services/release-maintenance.js';
@@ -157,6 +157,8 @@ export function registerInventoryCountRoutes(app: Express) {
         .map(row => [row.warehouseId, { id: row.warehouseId, name: row.warehouse }])).values()];
     } catch { fail(502, '金蝶仓库读取失败，请稍后重试'); }
   }));
+  const present = (task: ReturnType<typeof store.detail>) =>
+    task.history.some(row => !row.actorId && row.actor !== '系统') ? countDisplayHistory(task, listUsers()) : task;
   app.post(base + '/generate', adminAuth, respond(async () => {
     const time = new Date(), today = formatShanghaiDate(time);
     const { startsOn } = inventoryCountPeriod(today.slice(0, 7), restDay);
@@ -165,7 +167,7 @@ export function registerInventoryCountRoutes(app: Express) {
     }
     const task = await store.generate();
     worker.wake();
-    return task;
+    return present(task);
   }));
   app.get(base, respond(req => {
     const { month, state, code } = req.query;
@@ -176,14 +178,14 @@ export function registerInventoryCountRoutes(app: Express) {
       state: typeof state === 'string' ? state : undefined, code: typeof code === 'string' ? code.trim() : undefined,
     });
   }));
-  app.get(base + '/:month', respond(req => store.detail(req.user, String(req.params.month))));
-  app.put(base + '/:month/draft', respond(req => store.updateDraft(req.user, String(req.params.month), req.body)));
-  app.post(base + '/:month/submit', respond(req => store.submit(req.user, String(req.params.month), req.body)));
+  app.get(base + '/:month', respond(req => present(store.detail(req.user, String(req.params.month)))));
+  app.put(base + '/:month/draft', respond(req => present(store.updateDraft(req.user, String(req.params.month), req.body))));
+  app.post(base + '/:month/submit', respond(async req => present(await store.submit(req.user, String(req.params.month), req.body))));
   app.post(base + '/:month/reassign', adminAuth, respond(req => {
     const task = store.reassign(req.user, String(req.params.month), req.body);
     worker.wake();
-    return task;
+    return present(task);
   }));
-  app.post(base + '/:month/analysis', respond(req => store.analysis(req.user, String(req.params.month), req.body)));
+  app.post(base + '/:month/analysis', respond(req => present(store.analysis(req.user, String(req.params.month), req.body))));
   return worker;
 }

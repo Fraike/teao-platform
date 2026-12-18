@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { sendWecomMessage } from "../server/services/wecom.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const directory = mkdtempSync(join(tmpdir(), "teao-report-timeout-"));
+process.env.DATA_DIR = directory;
+process.env.PRODUCTION_CONFIG_PATH = join(directory, "config.json");
+process.env.PUSH_SETTINGS_PATH = join(directory, "push-settings.json");
+writeFileSync(process.env.PRODUCTION_CONFIG_PATH, JSON.stringify({ enabled: true }));
+const { sendWecomMessage } = await import("../server/services/wecom.js");
 
 const realFetch = globalThis.fetch;
 // A referenced watchdog keeps Node alive while AbortSignal.timeout's timer is unref'ed.

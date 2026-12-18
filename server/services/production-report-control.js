@@ -13,6 +13,7 @@ import {
   buildEmptyContent,
   hasProductionData,
 } from "./report.js";
+import { productionReportPages } from "./production-report-pages.ts";
 import { sendWecomMessage } from "./wecom.js";
 
 let busy = false;
@@ -41,7 +42,7 @@ function logDB() {
   `);
   const extraColumns = {
     production_report_operations: ["target_source", "error_code"],
-    production_report_sends: ["actor", "content_hash", "error_code"],
+    production_report_sends: ["actor", "content_hash", "error_code", "progress"],
   };
   for (const [table, fields] of Object.entries(extraColumns)) {
     const existing = d.prepare(`PRAGMA table_info(${table})`).all();
@@ -138,8 +139,12 @@ export async function getProductionReportRecords(department, dateFrom, dateTo, p
 
 export async function previewProductionReport(date, actor) {
   const report = await getProductionReport(date, actor);
+  const pending = unfinished(logDB(), date);
+  const parts = pending?.parts ?? productionReportPages(reportContent(report));
+  const start = pending?.next ?? 0;
+  const prefix = pending ? `上次推送未完成，以下为原日报第 ${start + 1} 段起的内容。请先核对群记录。\n\n` : "";
   return { ok: true, date, dataSource: report.dataSource, generatedAt: report.generatedAt, missingDepartments: report.missingDepartments,
-    hasData: hasProductionData(report), content: reportContent(report) };
+    hasData: hasProductionData(report), content: prefix + parts.slice(start).join("\n\n──────────\n\n") };
 }
 
 function reportContent(report) {
@@ -152,7 +157,77 @@ function repeatState(d, date) {
   return d.prepare("SELECT 1 FROM production_report_sends WHERE date = ? AND status = 'sent' LIMIT 1").get(date) ? "skipped_duplicate" : null;
 }
 
-export async function sendProductionReport(date, { automatic = false, confirmRepeat = false, actor, shouldSend } = {}) {
+const hash = value => createHash("sha256").update(value).digest("hex");
+
+function unfinished(d, date) {
+  const row = d.prepare("SELECT id, status, progress, content_hash FROM production_report_sends WHERE date=? ORDER BY id DESC LIMIT 1").get(date);
+  return row?.progress ? { ...JSON.parse(row.progress), id: row.id, status: row.status, contentHash: row.content_hash } : null;
+}
+
+function startAttempt(d, date, config, automatic, actor, batch, previous) {
+  const now = new Date().toISOString();
+  const progress = JSON.stringify(batch);
+  return d.transaction(() => {
+    if (previous) {
+      const current = unfinished(d, date);
+      if (current?.id !== previous.id || current.next !== previous.next || current.status !== previous.status) {
+        throw apiError(409, "日报推送进度已更新，请刷新后重试");
+      }
+      const claimed = d.prepare("UPDATE production_report_sends SET progress=NULL WHERE id=? AND progress IS NOT NULL").run(previous.id);
+      if (!claimed.changes) throw apiError(409, "日报推送进度已更新，请刷新后重试");
+    }
+    return d.prepare(`INSERT INTO production_report_sends
+      (date, data_source, trigger_type, status, created_at, updated_at, actor, content_hash, progress)
+      VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?)`)
+      .run(date, config.dataSource, automatic ? "automatic" : "manual", now, now, actor || (automatic ? "cron" : "user"),
+        batch.contentHash, progress).lastInsertRowid;
+  }).immediate();
+}
+
+async function deliverReport(d, id, batch, webhook, valid, alert) {
+  const total = batch.parts.length;
+  const checkpoint = d.prepare("UPDATE production_report_sends SET status=?, progress=?, error_code=?, updated_at=? WHERE id=?");
+  const save = (status, progress, code = null) => checkpoint.run(status, progress ? JSON.stringify(progress) : null, code, new Date().toISOString(), id);
+  while (batch.next < total) {
+    try {
+      await sendWecomMessage(webhook, batch.parts[batch.next], { channel: "production", shouldSend: valid });
+    } catch (error) {
+      const paused = ["PUSH_DISABLED", "SEND_CANCELLED"].includes(error.code);
+      const rejected = error.code === "SEND_REJECTED";
+      const status = paused ? "paused" : rejected ? "rejected" : "unknown";
+      const resume = batch.next > 0 || status === "unknown";
+      save(status, resume ? batch : null, error.code || "SEND_RESULT_UNCERTAIN");
+      const part = total > 1 ? `第 ${batch.next + 1}/${total} 段，已成功 ${batch.next} 段` : "";
+      if (paused) throw apiError(409, part ? part + "，推送已暂停" : pushDisabledError().message, "PUSH_DISABLED");
+      if (status === "unknown") error.reportNetworkFailure = true;
+      const subject = [alert.subject, part].filter(Boolean).join(" · ");
+      recordWecomFailure({ ...alert, subject, key: "production:send:" + id, status, error });
+      error.message = [part, wecomFailureReason(status, error),
+        rejected && batch.next ? "再次推送将从本段继续。" : ""].filter(Boolean).join(" · ");
+      throw error;
+    }
+    batch.next++;
+    if (batch.next === total) save("sent", null);
+    else save("pending", batch);
+  }
+}
+
+function checkUncertainPart(previous, verification, checkDelivery) {
+  const uncertain = previous && ["unknown", "pending"].includes(previous.status);
+  if (verification !== undefined) {
+    if (!uncertain || verification?.attempt !== previous.id || verification?.part !== previous.next + 1 ||
+      typeof verification?.received !== "boolean") {
+      throw apiError(409, "日报推送进度已变化，请重新核对群消息。", "STALE_REPORT_VERIFICATION");
+    }
+  } else if (uncertain) {
+    if (!checkDelivery) throw apiError(409, "请刷新页面并核对本段是否送达。", "REPORT_VERIFICATION_REQUIRED");
+    return { status: "verify", attempt: previous.id, part: previous.next + 1, total: previous.parts.length };
+  }
+}
+
+export async function sendProductionReport(date, {
+  automatic = false, confirmRepeat = false, actor, shouldSend, verification, checkDelivery = false,
+} = {}) {
   validateDate(date);
   if (!pushAllowed("production")) {
     if (automatic) return { ok: true, date, status: "skipped_disabled" };
@@ -162,11 +237,14 @@ export async function sendProductionReport(date, { automatic = false, confirmRep
   const valid = () => allowed() && (!shouldSend || shouldSend());
   return withOperation("send_report", actor || (automatic ? "cron" : "user"), async (config, d) => {
     if (!valid()) throw pushDisabledError();
+    const previous = unfinished(d, date);
     const repeated = repeatState(d, date);
     if (repeated && automatic) return { ok: true, date, dataSource: config.dataSource, status: repeated };
-    if (repeated && !confirmRepeat) throw apiError(409, "该日报已发送或发送结果待核查，请确认是否重复发送", "REPEAT_CONFIRMATION_REQUIRED");
-    const report = await generateProductionReport(date, config);
-    if (automatic && !hasProductionData(report)) return { ok: true, date, dataSource: config.dataSource, status: "skipped_empty" };
+    const verificationPrompt = checkUncertainPart(previous, verification, checkDelivery);
+    if (verificationPrompt) return verificationPrompt;
+    if (repeated && !previous && !confirmRepeat) throw apiError(409, "该日报已发送或发送结果待核查，请确认是否重复发送", "REPEAT_CONFIRMATION_REQUIRED");
+    const report = previous ? null : await generateProductionReport(date, config);
+    if (automatic && report && !hasProductionData(report)) return { ok: true, date, dataSource: config.dataSource, status: "skipped_empty" };
     const deliveryAlert = { module: "生产日报", subject: date, link: "/production-report",
       actorId: automatic ? undefined : actor, inline: !automatic };
     if (!config.wecomWebhook) {
@@ -176,26 +254,27 @@ export async function sendProductionReport(date, { automatic = false, confirmRep
       throw error;
     }
     if (!valid()) throw pushDisabledError();
-    const now = new Date().toISOString();
-    const content = reportContent(report);
-    const contentHash = createHash("sha256").update(content).digest("hex");
-    const id = d.prepare("INSERT INTO production_report_sends (date, data_source, trigger_type, status, created_at, updated_at, actor, content_hash) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)")
-      .run(date, config.dataSource, automatic ? "automatic" : "manual", now, now, actor || (automatic ? "cron" : "user"), contentHash).lastInsertRowid;
-    try {
-      await sendWecomMessage(config.wecomWebhook, content, { channel: "production", shouldSend: valid });
-      d.prepare("UPDATE production_report_sends SET status = 'sent', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
-    } catch (error) {
-      if (["PUSH_DISABLED", "SEND_CANCELLED"].includes(error.code)) {
-        d.prepare("DELETE FROM production_report_sends WHERE id=? AND status='pending'").run(id);
-        throw pushDisabledError();
-      }
-      const status = error.code === "SEND_REJECTED" ? "rejected" : "unknown";
-      d.prepare("UPDATE production_report_sends SET status = ?, error_code = ?, updated_at = ? WHERE id = ?")
-        .run(status, error.code || "SEND_RESULT_UNCERTAIN", new Date().toISOString(), id);
-      recordWecomFailure({ ...deliveryAlert, key: "production:send:" + id, status, error });
-      if (status === "rejected") error.message = wecomFailureReason(status, error);
-      throw error;
+    const destination = hash(config.wecomWebhook);
+    if (previous && destination !== previous.destination) {
+      throw apiError(409, "日报上次未推送完，群机器人已变更。请管理员核对原群和推送配置后再补发。", "REPORT_DESTINATION_CHANGED");
     }
-    return { ok: true, date, dataSource: config.dataSource, status: "sent", message: "已推送到企业微信群" };
+    const content = report && reportContent(report);
+    const batch = previous ? { parts: previous.parts, next: previous.next, destination, contentHash: previous.contentHash }
+      : { parts: productionReportPages(content), next: 0, destination, contentHash: hash(content) };
+    // A verified delivery must never go back through the webhook, including the final part.
+    if (verification?.received) batch.next++;
+    if (batch.next === batch.parts.length) {
+      const done = d.prepare(`UPDATE production_report_sends SET status='sent', progress=NULL, updated_at=?
+        WHERE id=? AND status=? AND json_extract(progress,'$.next')=?`)
+        .run(new Date().toISOString(), previous.id, previous.status, previous.next);
+      if (!done.changes) throw apiError(409, "日报推送进度已变化，请刷新后核对。", "STALE_REPORT_VERIFICATION");
+      return { ok: true, date, status: "sent", message: "已确认群内收到最后一段，未重复推送。" };
+    }
+    const start = batch.next;
+    const id = startAttempt(d, date, config, automatic, actor, batch, previous);
+    await deliverReport(d, id, batch, config.wecomWebhook, valid, deliveryAlert);
+    const message = previous ? `已从第 ${start + 1} 段补发，原日报共 ${batch.parts.length} 段，已全部送达企微`
+      : batch.parts.length > 1 ? `已分 ${batch.parts.length} 段推送到企业微信群` : "已推送到企业微信群";
+    return { ok: true, date, dataSource: config.dataSource, status: "sent", message };
   });
 }

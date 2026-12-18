@@ -493,3 +493,54 @@ test('sample ledger separates replaced lots and blocks stale approval, overscrap
     assert.equal(order.history.filter(entry => entry.signature === 'production').length, 2);
   } finally { db.close(); }
 });
+
+test('only the maker can correct a specific row at signing and the original lot remains traceable', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const item = { model: 'T013', requestedTorque: '750 gf·cm', quantity: 10 };
+    const order = store.create(sales, { customer: '测试', recipient: { name: '测试人', phone: '13800138000' },
+      items: [item, item] });
+    const partial = store.act(intake, order.id, { action: 'scrap', version: order.version,
+      scraps: [{ produced: 4, count: 2 }], note: '测试报废' });
+    const body = { action: 'finishProduction', version: partial.version, confirm: true,
+      items: [{ model: 'T013B', requestedTorque: '1 kgf·cm', quantity: 12, spec: '黑色', categoryKey: 'gear_damper' },
+        { categoryKey: 'rack_damper' }] };
+    expectStatus(() => store.act(sales, order.id, body), 403);
+    const signed = store.act(intake, order.id, body);
+    assert.equal(signed.status, 'pending_review');
+    assert.deepEqual(signed.items.map(i => [i.model, i.quantity]), [['T013B', 12], ['T013', 10]]);
+    assert.deepEqual(signed.lots?.map(l => [l.index, l.model, l.produced, l.scrapped]),
+      [[undefined, 'T013', 4, 2], [1, 'T013', 10, 0], [0, 'T013B', 12, 0]]);
+    const entry = signed.history.find(e => e.signature === 'production');
+    assert.equal(entry?.actorId, intake.id);
+    assert.equal((entry?.changes?.before.items as typeof item[])[0].model, 'T013');
+    assert.equal((entry?.changes?.after.items as { spec: string }[])[0].spec, '黑色');
+    expectStatus(() => store.act(intake, order.id, body), 409);
+  } finally { db.close(); }
+});
+
+test('switching models after review clears old manufacturing results and preserves the demand and history', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup, undefined, products);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const initial = store.create(sales, { customer: '测试', recipient: { name: '测试人', phone: '13800138000' },
+      items: [{ ...definition, spec: '黑色' }] });
+    const made = store.act(intake, initial.id, { action: 'finishProduction', confirm: true, version: initial.version,
+      items: [{ categoryKey: 'gear_damper', parameters: { gear_spec: '12齿' }, actualTorque: '700', oilType: 'A',
+        oilAmount: '1', weldTime: '2', weldHeight: '3', pressure: '4', weldDelay: '5' }] });
+    const back = store.act(reviewer, initial.id, { action: 'returnReview', version: made.version, note: '换款' });
+    const next = store.act(intake, initial.id, { action: 'finishProduction', confirm: true, version: back.version,
+      items: [{ model: 'RD-T018', categoryKey: 'rack_damper', oilAmount: '0.5' }] });
+    const item = next.items[0];
+    assert.deepEqual([item.quantity, item.requestedTorque, item.spec, item.oilAmount], [2, '700 gf·cm', '黑色', '0.5']);
+    assert.deepEqual(item.parameters, {});
+    for (const field of ['actualTorque','oilType','weldTime','weldHeight','pressure','weldDelay','productId'] as const) {
+      assert.equal(item[field], undefined);
+    }
+    assert.equal(next.history.filter(e => e.signature === 'production').length, 2);
+    assert.match(JSON.stringify(next.history.at(-1)?.changes?.before.items), /12齿/);
+  } finally { db.close(); }
+});

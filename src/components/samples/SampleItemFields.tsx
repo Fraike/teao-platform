@@ -7,7 +7,7 @@ import { SampleProductPicker } from './SampleProductPicker';
 import { sampleCategories } from '../../../server/shared/standard-categories.ts';
 import styles from './Samples.module.css';
 
-interface Props { mode: 'request' | 'technical' | 'production'; missingQuantities?: number[] }
+interface Props { mode: 'request' | 'technical' | 'production' }
 
 const technicalFields = [['actualModel', '制作型号'], ['partNo', '料号']] as const;
 const productionFields = [
@@ -17,8 +17,8 @@ const productionFields = [
 
 const modelKey = (model?: string) => model?.normalize('NFKC').trim().toUpperCase() ?? '';
 
-function SampleProductField({ index, id, onChange, catalog, catalogError, technical }: {
-  index: number; id?: string; onChange?: (model: string) => void; catalog?: SampleModelOption[]; catalogError: boolean; technical: boolean;
+function SampleProductField({ index, id, onChange, catalog, catalogError, technical, production }: {
+  index: number; id?: string; onChange?: (model: string) => void; catalog?: SampleModelOption[]; catalogError: boolean; technical: boolean; production: boolean;
 }) {
   const form = Form.useFormInstance();
   const watched = Form.useWatch('items', form) as SampleItem[] | undefined;
@@ -27,12 +27,19 @@ function SampleProductField({ index, id, onChange, catalog, catalogError, techni
   const key = modelKey(item?.model);
   function setModel(model: string) {
     onChange?.(model);
+    if (model.trim() === item?.model?.trim()) return;
+    if (production) {
+      form.setFieldValue(['items', index, 'categoryKey'], undefined);
+      form.setFieldValue(['items', index, 'parameters'], {});
+      for (const [field] of productionFields) form.setFieldValue(['items', index, field], '');
+    }
     for (const field of ['productId', 'productName', 'productNumber']) form.setFieldValue(['items', index, field], undefined);
   }
   const firstUnmatched = !list?.slice(0, index).some(row => !row?.productId && modelKey(row?.model) === key);
   const candidates = technical && item?.model
     ? catalog?.find(option => sampleModelMatchKey(option.model) === sampleModelMatchKey(item.model))?.products ?? [] : [];
   function pick(product?: SampleProduct, automatic?: boolean) {
+    if (production) return;
     const rows: SampleItem[] = form.getFieldValue('items') ?? [];
     if (automatic && (rows[index]?.productId || modelKey(rows[index]?.model) !== key)) return;
     for (const [rowIndex, row] of rows.entries()) {
@@ -43,7 +50,7 @@ function SampleProductField({ index, id, onChange, catalog, catalogError, techni
       }
     }
   }
-  return <><SampleProductPicker id={id} item={item ?? { model: '' }} onModel={setModel} onPick={pick} autoMatch={firstUnmatched}
+  return <><SampleProductPicker id={id} item={item ?? { model: '' }} onModel={setModel} onPick={pick} autoMatch={!production && firstUnmatched}
     catalog={catalog} catalogError={catalogError} />
     {candidates.length > 1 ? <Select aria-label="确认制作商品" placeholder="确认制作商品" value={item?.productId}
       options={candidates.map(product => ({ value: product.id, label: product.number + ' · ' + product.name }))}
@@ -51,14 +58,13 @@ function SampleProductField({ index, id, onChange, catalog, catalogError, techni
       technical && item?.productName && <Typography.Text type="secondary">{item.productName} · {item.productNumber}</Typography.Text>}</>;
 }
 
-function TorqueInput({ id, value = '', onChange, readOnly }: {
-  id?: string; value?: string; onChange?: (value: string) => void; readOnly: boolean;
+function TorqueInput({ id, value = '', onChange }: {
+  id?: string; value?: string; onChange?: (value: string) => void;
 }) {
   const [override, setOverride] = useState('gf·cm');
   const match = /\s+(kgf·cm|gf·cm)$/i.exec(value);
   const unit = match?.[1].toLowerCase() ?? override;
   const magnitude = match ? value.slice(0, match.index) : value;
-  if (readOnly) return <Input id={id} value={value} readOnly />;
   return <Space.Compact block>
     <Input id={id} aria-label="需求扭矩数值" value={magnitude} maxLength={70}
       onChange={event => onChange?.(event.target.value ? event.target.value + ' ' + unit : '')} />
@@ -70,17 +76,17 @@ function TorqueInput({ id, value = '', onChange, readOnly }: {
 function CategoryFields({ index, catalog }: { index: number; catalog?: SampleModelOption[] }) {
   const form = Form.useFormInstance();
   const key = Form.useWatch(['items', index, 'categoryKey'], form);
+  const model = Form.useWatch(['items', index, 'model'], form);
   const category = sampleCategories.find(c => c.key === key);
   useEffect(() => {
     const path = ['items', index, 'categoryKey'];
     if (form.getFieldValue(path) || !catalog) return;
-    const model = form.getFieldValue(['items', index, 'model']);
     if (!model) return;
     const candidates = catalog.filter(c => sampleModelMatchKey(c.model) === sampleModelMatchKey(model))
       .flatMap(c => c.products.flatMap(p => p.categoryKeys ?? []));
     const matches = sampleCategories.filter(c => candidates.includes(c.key));
     if (matches.length === 1) form.setFieldValue(path, matches[0].key);
-  }, [catalog, index, form]);
+  }, [catalog, index, form, model]);
   return <>
     <Form.Item name={[index, 'categoryKey']} label="产品分类" rules={[{ required: true, message: '请选择产品分类' }]}>
       <Select options={sampleCategories.map(c => ({ value: c.key, label: c.name }))} />
@@ -93,7 +99,7 @@ function CategoryFields({ index, catalog }: { index: number; catalog?: SampleMod
   </>;
 }
 
-export function SampleItemFields({ mode, missingQuantities }: Props) {
+export function SampleItemFields({ mode }: Props) {
   const production = mode === 'production';
   const [catalog, setCatalog] = useState<SampleModelOption[]>();
   const [catalogError, setCatalogError] = useState(false);
@@ -110,16 +116,15 @@ export function SampleItemFields({ mode, missingQuantities }: Props) {
     {(fields, { add, remove }, { errors }) => <>
       {fields.map(({ key, name }) => <div key={key} className={mode === 'request' ? styles.requestItem : styles.item}>
         <div className={mode === 'request' ? styles.requestItemRow : styles.itemRow}>
-          {production ? <Form.Item name={[name, 'model']} label="需求型号"><Input readOnly /></Form.Item> :
-            <Form.Item name={[name, 'model']} label="需求型号" rules={[{ required: true, whitespace: true }]}>
-              <SampleProductField index={name} catalog={catalog} catalogError={catalogError} technical={mode === 'technical'} />
-            </Form.Item>}
+          <Form.Item name={[name, 'model']} label="需求型号" rules={[{ required: true, whitespace: true }]}>
+            <SampleProductField production={production} index={name} catalog={catalog} catalogError={catalogError} technical={mode === 'technical'} />
+          </Form.Item>
           <Form.Item name={[name, 'requestedTorque']} label="需求扭矩">
-            <TorqueInput readOnly={production} />
+            <TorqueInput />
           </Form.Item>
           <Form.Item name={[name, 'quantity']} label="数量"
-            rules={missingQuantities?.includes(name) ? [{ required: true, message: '请填写数量' }] : undefined}>
-            <InputNumber readOnly={production && !missingQuantities?.includes(name)} min={1} precision={0} />
+            rules={production ? [{ required: true, message: '请填写数量' }] : undefined}>
+            <InputNumber min={1} precision={0} />
           </Form.Item>
           {!production && fields.length > 1 && <Button type="link" danger aria-label={'移除第' + (name + 1) + '项明细'}
             onClick={() => remove(name)}>移除</Button>}
@@ -130,8 +135,8 @@ export function SampleItemFields({ mode, missingQuantities }: Props) {
           <Form.Item name={[name, 'productName']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'productNumber']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'torqueSource']} hidden><Input /></Form.Item>
-          <Form.Item name={[name, 'spec']} label="规格补充"><Input maxLength={500} placeholder="选填" /></Form.Item>
         </>}
+        <Form.Item name={[name, 'spec']} label="规格补充"><Input maxLength={500} placeholder="选填" /></Form.Item>
         {mode !== 'request' && <Card size="small" title="制作参数">
           <div className={styles.grid}>
             {!production && <>

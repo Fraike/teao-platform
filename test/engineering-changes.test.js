@@ -685,7 +685,13 @@ test('department reconciliation requires site evidence and explicit PMC review o
 
 test('closure is atomic, only sent once and uncertain results require verified admin retry', async () => {
   const { createChangeNotificationWorker } = await import('../server/services/engineering-change-notifications.ts');
-  const { act, store, current, db } = fixture();
+  const { act, store, current, db } = fixture(id => ({ id, name: id === 'eng' ? '王文涛' : id,
+    username: id === 'eng' ? 'wwt' : id, status: 'active', permissions: ['engineering_change'] }));
+  const legacy = structuredClone(current());
+  legacy.history[0].name = 'wwt';
+  db.prepare('UPDATE engineering_changes SET body=? WHERE id=?').run(JSON.stringify(legacy), legacy.id);
+  assert.equal(store.detail(admin, legacy.id).change.history[0].name, '王文涛');
+  assert.equal(store.get(admin, legacy.id).history[0].name, 'wwt');
   store.configure(admin, { ...store.config(), origin: 'https://test.invalid' });
   assess(act, '0');
   act(qa, 'approve');
@@ -701,6 +707,7 @@ test('closure is atomic, only sent once and uncertain results require verified a
   assert.equal(store.detail(admin, id).change.status, 'closed');
   assert.equal(store.detail(admin, id).deliveries[0].status, 'uncertain');
   assert.equal(notices.length, 1);
+  assert.match(notices[0], /发起人：王文涛/);
   assert.match(notices[0], /变更前：A.*变更后：B.*下一批.*已结案.*https:\/\/test.invalid/s);
   assert.throws(() => store.retryClosure(eng, id, { generation: '1', verified: true }), { status: 403 });
   assert.throws(() => store.retryClosure(admin, id, { generation: '1' }), { status: 400 });

@@ -64,7 +64,10 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
     case 'setSchedule':
       return <Form.Item name="dueOn" label="预计送样日期"><SampleDatePicker /></Form.Item>;
     case 'finishProduction':
-      return <SampleItemFields mode="production" missingQuantities={detail.items.flatMap((item, index) => item.quantity ? [] : [index])} />;
+      return <>
+        <p>请逐项核对型号、扭矩、数量和规格，可直接修改。签字后按本次明细送审。</p>
+        <SampleItemFields mode="production" />
+      </>;
     case 'reassignReview':
       return <Form.Item name="userId" label="接手审核人" rules={required}>{selectPeople(detail.reviewCandidates)}</Form.Item>;
     case 'delegateProduction':

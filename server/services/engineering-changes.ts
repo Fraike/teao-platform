@@ -118,6 +118,22 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     return (row as Pick<ChangeSummary, 'id' | 'number' | 'title'> | undefined) ?? null;
   }
 
+  function actorName(actor: Actor) {
+    const account = lookup(actor.id);
+    return account?.name?.trim() || actor.name?.trim() || account?.username || actor.username || actor.id;
+  }
+
+  function historyName(saved: string | undefined, id: string, account: ReturnType<LookupUser> | undefined) {
+    if (saved?.trim() && saved !== id && saved !== account?.username) return saved;
+    return account?.name?.trim() || account?.username || saved || id;
+  }
+
+  // Only translate the structured assignment prefix. The operator's reason stays verbatim.
+  function assignmentNote(note: string, name: (id: string) => string) {
+    return note.replace(/^([^｜]+｜)([^｜]+?) → ([^｜]+)｜/, (_, title: string, from: string, to: string) =>
+      title + name(from) + ' → ' + name(to) + '｜');
+  }
+
   const createTransaction = db.transaction((actor: Actor, input: unknown) => {
     if (!canSubmit(actor)) fail(403, '仅有工程提交权限的人员可发起');
     const body = obj(input);
@@ -129,7 +145,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const change: EngineeringChange = {
       id, number: `EC-${String(seq).padStart(6, '0')}`, title: draft.title, draft,
       creator: actor.id, status: 'draft', version: 1, updatedAt: now, rounds: [], records: [],
-      history: [{ action: 'create', actor: actor.id, name: actor.name || actor.username || actor.id, note: '', at: now }],
+      history: [{ action: 'create', actor: actor.id, name: actorName(actor), note: '', at: now }],
     };
     change.draft.attachments = attachments.update(change, body);
     if (!hasDraftContent(change.draft)) fail(400, '请填写申请事项、申请内容或添加附件再保存');
@@ -213,14 +229,16 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       if (!change.assignment && !hasDraftContent(change.draft)) fail(400, '请填写申请事项、申请内容或添加附件再保存');
     }
     const action = String(body.action);
-    change.history.push({ action, actor: actor.id, name: actor.name || actor.username || actor.id, note, at: now });
+    change.history.push({ action, actor: actor.id, name: actorName(actor), note, at: now });
     change.version++;
     change.updatedAt = now;
     save(change);
-    syncTasks(change, action, note, actor.id);
+    const messageNote = action === 'reassign' ? assignmentNote(note, id => actorName({ id })) : note;
+    syncTasks(change, action, messageNote, actor.id);
     if (action === 'submit') queueCopyMessages(change, now);
     if (!wasClosed && change.status === 'closed') {
-      const author = change.history.find(event => event.actor === change.creator)?.name ?? change.creator;
+      const author = historyName(change.history.find(event => event.actor === change.creator)?.name,
+        change.creator, lookup(change.creator));
       let department: string | undefined;
       try { department = departmentOf(change.creator); }
       catch { console.warn('[engineering-change] 结案时无法读取发起部门'); }
@@ -292,7 +310,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     `).get(id, target.key, target.userId, target.generation, new Date(now - 5 * 60_000).toISOString());
     if (recent) fail(429, '该待办已有通知正在处理，或最近 5 分钟内已催办');
     const key = JSON.stringify([id, target.generation, target.key, target.userId, 'remind', randomUUID()]);
-    const content = `【工程变更催办】\n${change.number} · ${change.title}\n${target.title}\n催办人：${actor.name || actor.username || actor.id}`;
+    const content = `【工程变更催办】\n${change.number} · ${change.title}\n当前节点：${target.title}\n待处理人：${actorName({ id: target.userId })}\n催办人：${actorName(actor)}`;
     db.prepare("INSERT INTO engineering_change_messages (key,changeId,userId,task,generation,event,content,status,at,actorId) VALUES(?, ?, ?, ?, ?, 'remind', ?, 'queued', ?, ?)")
       .run(key, id, target.userId, target.key, target.generation, content, new Date(now).toISOString(), actor.id);
   }).immediate;
@@ -303,17 +321,21 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const scrapDepartment = change.rounds.at(-1)?.scrapDepartment;
     const scrapReassignmentIds = scrapDepartment && reassignments.some(row => row.key === 'quality')
       ? scrapMemberIds(scrapDepartment, scrapDepartments, lookup) : undefined;
+    const deliveries = db.prepare('SELECT userId, generation, event, status, at, failureReason FROM engineering_change_messages WHERE changeId=? ORDER BY rowid DESC')
+      .all(id) as ChangeDelivery[];
     const ids = new Set([change.creator, change.assignment?.pmc, change.assignment?.warehouse,
+      ...deliveries.filter(row => row.event !== 'closure').map(row => row.userId),
       ...change.records.map(row => row.userId), ...changeCcRecipients(change).map(row => row.userId),
       ...(change.assignment?.departments ?? []).map(row => row.userId),
       ...change.rounds.flatMap(round => [round.qualityUserId, round.scrapRequest?.userId, ...round.reviewers.map(row => row.userId)]),
-      ...reassignments.map(task => task.userId)]);
-    const people = Object.fromEntries([...ids].filter((id): id is string => Boolean(id)).map(id => {
-      const user = lookup(id);
-      return [id, user?.name || user?.username || id];
+      ...change.history.map(row => row.actor), ...reassignments.map(task => task.userId)]);
+    const accounts = new Map([...ids].filter((id): id is string => Boolean(id)).map(id => [id, lookup(id)]));
+    const people = Object.fromEntries([...accounts].map(([id, user]) => [id, historyName(undefined, id, user)]));
+    // Resolve legacy login names for display only, without rewriting signed records.
+    change.history = change.history.map(row => ({
+      ...row, name: historyName(row.name, row.actor, accounts.get(row.actor)),
+      note: row.action === 'reassign' ? assignmentNote(row.note, id => people[id] ?? actorName({ id })) : row.note,
     }));
-    const deliveries = db.prepare('SELECT userId, generation, event, status, at, failureReason FROM engineering_change_messages WHERE changeId=? ORDER BY rowid DESC')
-      .all(id) as ChangeDelivery[];
     return { change, actions: actions(change, actor), deliveries, people, tasks: tasks(change),
       reassignments, scrapReassignmentIds, reminderTargets: canRemind(actor, change) ? reminderTargets(id) : [] };
   }
@@ -338,10 +360,11 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       WHERE t.userId=? ORDER BY t.at DESC LIMIT 20`).all(actor.id) as {
         changeId: string; task: string; title: string; time: string; number: string; subject: string;
       }[];
+    const handler = rows.length ? actorName(actor) : undefined;
     return { total, data: rows.map(row => ({
       id: `engineering_change:${row.changeId}:${row.task}`, type: 'engineering_change',
       title: row.title === legacyScrapFilingTitle ? scrapFilingTitle(undefined, true) : row.title,
-      description: `${row.number} · ${row.subject}`, time: row.time, link: changeLink(row.changeId),
+      description: `${row.number} · ${row.subject} · 待处理人：${handler}`, time: row.time, link: changeLink(row.changeId),
     })) };
   }
 

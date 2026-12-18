@@ -37,7 +37,7 @@ export interface InventoryCountTask extends InventoryCountSummary {
   items: InventoryCountItem[];
   bookAt?: string;
   submittedAt?: string;
-  history: { at: string; actor: string; action: string }[];
+  history: { at: string; actorId?: string; actor: string; action: string }[];
 }
 export interface InventoryCountPerson { id: string; name: string; bound: boolean }
 export interface InventoryCountSettings {
