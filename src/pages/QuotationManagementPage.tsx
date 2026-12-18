@@ -247,6 +247,7 @@ export default function QuotationManagementPage() {
       `}</style>
       <ResponsiveTable<ManagedQuotation>
         fitViewport
+        bottomScrollbar={false}
         className="quotation-management-table"
         rowKey="id"
         columns={columns}

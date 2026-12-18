@@ -1,3 +1,4 @@
+import { detectStandardType } from './standardImport.ts';
 import type {StandardImportRowRecord} from '../types/standardImport';
 import { firstCommentDate } from './standardCommentDate.ts';
 
@@ -46,7 +47,7 @@ export function parseSanitaryComponentRows(rows:unknown[][],options:Options={}){
    fields.import_note=side==='lid'&&text(row[11])&&!/^SP/i.test(text(row[11]))?`原表L${r+1}：${text(row[11])}`:'';
    const tail=row.slice(20).map(text).filter(Boolean);if(tail.length)fields.import_note=[fields.import_note,...tail].filter(Boolean).join('\n');
    if(!model)warnings.push(`${serialNo}原表产品型号为空，需明确确认后补全。`);
-   records.push({sourceRow:r+1,serialNo:serialNo.toUpperCase(),customer,model,customerPartNo:'',categoryKey:'sanitary_damper',standardType:'formal',fields,comments:productComments(options.comments||[],r,side)});
+   records.push({sourceRow:r+1,serialNo:serialNo.toUpperCase(),customer,model,customerPartNo:'',categoryKey:'sanitary_damper',standardType:detectStandardType([...row.slice(start,start+7), ...row.slice(19)]),fields,comments:productComments(options.comments||[],r,side)});
   }
  }
  const seen=new Set<string>();for(const record of records){if(seen.has(record.serialNo))errors.push(`独立产品序号重复：${record.serialNo}`);seen.add(record.serialNo);}

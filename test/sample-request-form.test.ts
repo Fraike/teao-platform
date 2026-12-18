@@ -68,6 +68,8 @@ test('sample list shows each specification and offers direct shipment registrati
     useAuthStore.setState({ user: engineer });
     await act(async () => root.render(createElement(MemoryRouter, null, createElement(App, null, createElement(SampleManagementPage)))));
     const title = document.querySelector('th')?.parentElement?.textContent ?? '';
+    assert.ok(document.querySelector('[data-table-scroll-root] .ant-table-content'));
+    assert.equal(document.querySelector('[aria-label="左右拖动表格"]'), null);
     assert.match(title, /需求扭矩数量/);
     assert.match(title, /实际送样日期/);
     assert.doesNotMatch(title, /记录时间/);
@@ -237,13 +239,15 @@ test('resending keeps the original customer, recipient and owner when only torqu
   try {
     await act(async () => root.render(createElement(SampleRequestForm, {
       initial: { sourceId: 'old', salesId: 'original', reason: '新项目验证', customer: '测试客户', project: 'KX11', recipient,
-        items: [{ model: 'RD-T015', requestedTorque: '650 gf·cm', torqueSource: '650克', quantity: 10 }] },
+        items: [{ sourceLine: '1', model: 'RD-T015', requestedTorque: '500 gf·cm', quantity: 5 },
+          { sourceLine: '2', model: 'RD-T015', requestedTorque: '650 gf·cm', torqueSource: '650克', quantity: 10 }] },
       people: [{ id: 'default', name: '罗文雪' }, { id: 'original', name: '原跟单员' }],
       busy: false, error: '', onCancel: () => {}, onSave: value => saved.push(value),
     })));
     assert.equal(Boolean(document.querySelector('#sample-paste')), false);
     const customer = document.querySelector('[aria-label="客户信息"]');
     assert.equal(customer?.closest('details')?.open, false);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除第1项明细"]')!.click());
     const torque = document.querySelector<HTMLInputElement>('#items_0_requestedTorque')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(torque, '700');
@@ -252,6 +256,8 @@ test('resending keeps the original customer, recipient and owner when only torqu
     await act(async () => document.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
     assert.equal(saved.length, 1);
     assert.equal(saved[0].sourceId, 'old');
+    assert.equal(saved[0].items.length, 1);
+    assert.equal(saved[0].items[0].sourceLine, '2');
     assert.equal(saved[0].salesId, 'original');
     assert.equal(saved[0].customer, '测试客户');
     assert.equal(saved[0].project, 'KX11');
@@ -358,7 +364,7 @@ test('the maker can fill a missing quantity and sign with no catalog product or 
     id: 'sample', number: 'S001', createdAt: '2026-12-01T00:00:00Z', status: 'pending_production',
     round: 1, version: 2, creatorId: 'sales', makerId: 'eng', overdue: false, recipient: {},
     actions: ['finishProduction'], people: [], reviewCandidates: [], attachments: [], history: [],
-    items: [{ model: 'RD-T013B', requestedTorque: '750 gf·cm' }, { model: 'RD-T013B', quantity: 10 }],
+    items: [{ model: 'RD-T013B', categoryKey: 'gear_damper', requestedTorque: '750 gf·cm' }, { categoryKey: 'rack_damper', model: 'RD-T013B', quantity: 10 }],
   };
   const submissions: Record<string, unknown>[] = [];
   try {

@@ -4,6 +4,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import type { SampleItem, SampleProduct } from '../../types/samples';
 import { sampleModelMatchKey, sampleModelOptions, samplesApi, type SampleModelOption } from '../../lib/samples';
 import { SampleProductPicker } from './SampleProductPicker';
+import { sampleCategories } from '../../../server/shared/standard-categories.ts';
 import styles from './Samples.module.css';
 
 interface Props { mode: 'request' | 'technical' | 'production'; missingQuantities?: number[] }
@@ -66,19 +67,44 @@ function TorqueInput({ id, value = '', onChange, readOnly }: {
   </Space.Compact>;
 }
 
+function CategoryFields({ index, catalog }: { index: number; catalog?: SampleModelOption[] }) {
+  const form = Form.useFormInstance();
+  const key = Form.useWatch(['items', index, 'categoryKey'], form);
+  const category = sampleCategories.find(c => c.key === key);
+  useEffect(() => {
+    const path = ['items', index, 'categoryKey'];
+    if (form.getFieldValue(path) || !catalog) return;
+    const model = form.getFieldValue(['items', index, 'model']);
+    if (!model) return;
+    const candidates = catalog.filter(c => sampleModelMatchKey(c.model) === sampleModelMatchKey(model))
+      .flatMap(c => c.products.flatMap(p => p.categoryKeys ?? []));
+    const matches = sampleCategories.filter(c => candidates.includes(c.key));
+    if (matches.length === 1) form.setFieldValue(path, matches[0].key);
+  }, [catalog, index, form]);
+  return <>
+    <Form.Item name={[index, 'categoryKey']} label="产品分类" rules={[{ required: true, message: '请选择产品分类' }]}>
+      <Select options={sampleCategories.map(c => ({ value: c.key, label: c.name }))} />
+    </Form.Item>
+    <Form.Item name={[index, 'actualTorque']} label={key === 'sanitary_damper' ? '实际扭矩' : '实制扭矩'}><Input maxLength={80} /></Form.Item>
+    <Form.Item name={[index, 'oilType']} label={key === 'sanitary_damper' ? '使用油号' : '油型'}><Input maxLength={100} /></Form.Item>
+    {category?.fields.map(f => <Form.Item key={f.key} name={[index, 'parameters', f.key]} label={f.label}>
+      <Input maxLength={500} />
+    </Form.Item>)}
+  </>;
+}
+
 export function SampleItemFields({ mode, missingQuantities }: Props) {
   const production = mode === 'production';
   const [catalog, setCatalog] = useState<SampleModelOption[]>();
   const [catalogError, setCatalogError] = useState(false);
   useEffect(() => {
-    if (production) return;
     const controller = new AbortController();
     void samplesApi.catalog(controller.signal).then(({ data }) => {
       if (!controller.signal.aborted) setCatalog(sampleModelOptions(data));
     }).catch(() => { if (!controller.signal.aborted) setCatalogError(true); });
     return () => controller.abort();
   }, [production]);
-  const displayedMeasurements = production ? productionFields.filter(([field]) => field !== 'material') : productionFields;
+  const displayedMeasurements = production ? productionFields.filter(([field]) => !['material','actualTorque','oilType'].includes(field)) : productionFields;
   return <Form.List name="items" rules={[{ validator: (_, rows: unknown[]) =>
     rows?.length && rows.length <= 40 ? Promise.resolve() : Promise.reject(new Error('请填写 1–40 行样品明细')) }]}>
     {(fields, { add, remove }, { errors }) => <>
@@ -99,11 +125,12 @@ export function SampleItemFields({ mode, missingQuantities }: Props) {
             onClick={() => remove(name)}>移除</Button>}
         </div>
         {!production && <>
+          <Form.Item name={[name, 'sourceLine']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'productId']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'productName']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'productNumber']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'torqueSource']} hidden><Input /></Form.Item>
-          <Form.Item name={[name, 'spec']} hidden><Input /></Form.Item>
+          <Form.Item name={[name, 'spec']} label="规格补充"><Input maxLength={500} placeholder="选填" /></Form.Item>
         </>}
         {mode !== 'request' && <Card size="small" title="制作参数">
           <div className={styles.grid}>
@@ -112,6 +139,7 @@ export function SampleItemFields({ mode, missingQuantities }: Props) {
                 <Input maxLength={100} />
               </Form.Item>)}
             </>}
+            {production && <CategoryFields index={name} catalog={catalog} />}
             {displayedMeasurements.map(([field, label]) => <Form.Item key={field} name={[name, field]} label={label}>
               <Input maxLength={field === 'material' ? 500 : 80} />
             </Form.Item>)}

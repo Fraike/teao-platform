@@ -129,7 +129,7 @@ test('sample routes honor live permissions and project private fields through th
   assert.doesNotMatch(JSON.stringify(notice), /测试收件|private@example/);
   assert.equal((await call('engineer', base + '/' + id + '/actions', 'POST', { action: 'ship', version: 1 })).status, 403);
   const actions = base + '/' + id + '/actions';
-  const finished = await call('engineer', actions, 'POST', { action: 'finishProduction', version: 1, confirm: true, items: [{ quantity: 1 }] });
+  const finished = await call('engineer', actions, 'POST', { action: 'finishProduction', version: 1, confirm: true, items: [{ categoryKey: 'gear_damper', quantity: 1 }] });
   assert.equal(finished.status, 200);
   assert.equal(finished.data.data.history.at(-1).actorName, named.engineer);
   assert.equal(finished.data.data.owner, named.reviewer);

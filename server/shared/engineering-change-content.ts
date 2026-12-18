@@ -1,4 +1,21 @@
-import type { ChangeAllocation, ChangeDelivery, ChangeDraft, ChangeMaterial, ChangeRound, EngineeringChange } from '../../src/types/engineeringChange.ts';
+import type { SiteCheck, SiteLine, ChangeAllocation, ChangeDelivery, ChangeDraft, ChangeMaterial, ChangeRound, EngineeringChange } from '../../src/types/engineeringChange.ts';
+
+export function siteMatches(line: SiteLine, round: ChangeRound) {
+  const target = line.linkedLine == null ? undefined : round.lines[line.linkedLine];
+  return Boolean(target && target.materialId === line.materials?.[0]?.id &&
+    (line.batch ?? '').trim() === target.batch && Number(target.scrap) === Number(line.scrap) &&
+    Number(line.quantity) === (Number(target.wip) || Number(target.stock)));
+}
+
+export function siteSummary(check?: SiteCheck) {
+  if (!check) return '';
+  if (check.kind === 'none') return '无现场物料';
+  return check.lines.map(line => {
+    const m = line.materials[0];
+    return [m.code, m.name, line.location, line.batch, '现场 ' + line.quantity + m.unit, '拟报废 ' + line.scrap,
+      line.linkedLine != null && '关联 PMC 第 ' + (line.linkedLine + 1) + ' 行', line.disposition].filter(Boolean).join(' · ');
+  }).join('；');
+}
 
 export const ENGINEERING_CHANGE_PERMISSION = 'engineering_change';
 

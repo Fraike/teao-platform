@@ -16,8 +16,12 @@ import { sampleProduct, searchSampleProducts } from '../services/sample-products
 import type {ProductCatalog} from '../services/product-catalog.ts';
 import type {ProductActor,ProductDrawingInput,ProductMaterial} from '../../src/types/product.ts';
 
+import { organizationStore } from './organization.ts';
+import { drawingPreview, stampTemporary, temporaryDrawing } from '../services/product-drawing-output.ts';
+
 interface ProductRequest extends Request { user:ProductActor; }
 interface RouteOptions {
+  linkedDepartment?: (id: string) => string | undefined;
   store?:ProductCatalog; references?:()=>ReturnType<typeof publishedProductReferences>;
   fetchMaterials?:()=>Promise<ProductMaterial[]>; fetchCategoryList?:()=>Promise<unknown[]>;
   fetchDetail?:(id:string)=>Promise<ProductMaterial>;
@@ -33,6 +37,17 @@ function handleError(res:Response,error:unknown) {
   res.status(status).json({error:status===500?'商品资料操作失败，请稍后重试':error instanceof Error?error.message:'操作失败'});
 }
 export function registerProductRoutes(app:Express,options:RouteOptions={}) {
+  const department = options.linkedDepartment ?? ((id: string) => organizationStore().linkedDepartment(id));
+  const canExport = (user: ProductActor) => user.role === 'admin' || department(user.id) === '工程部';
+  function requireExport(user: ProductActor) {
+    if (!canExport(user)) throw productError('仅工程部和管理员可打印、下载图纸', 403);
+  }
+  function liveUser(req: Request) {
+    const user = userOf(req);
+    const live = getTokenSessionUser(user);
+    if (!live) throw productError('登录状态已失效', 401);
+    return { ...user, ...live };
+  }
   let store:ProductCatalog|undefined=options.store;
   let services:ReturnType<typeof initialize>|undefined;
   const references=options.references||(()=>publishedProductReferences(getStandardDB()));
@@ -90,9 +105,13 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   }));
   app.get('/api/products/imports',jwtAuth,manager,route((req,res)=>res.json({ok:true,data:importServices().list(userOf(req))})));
   app.get('/api/products/imports/:batchId',jwtAuth,manager,route((req,res)=>res.json({ok:true,data:importServices().view(String(req.params.batchId),userOf(req))})));
-  app.get('/api/products/imports/:batchId/entries/:entryId/content',jwtAuth,manager,route((req,res)=>{
-    const {bytes,filename}=importServices().preview(String(req.params.batchId),String(req.params.entryId),userOf(req));
-    res.set({'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(filename)}`}).send(bytes);
+  app.get('/api/products/imports/:batchId/entries/:entryId/content',jwtAuth,manager,route(async(req,res)=>{
+    const {bytes}=importServices().preview(String(req.params.batchId),String(req.params.entryId),userOf(req));
+    const temporary = temporaryDrawing(get().store, references(), bytes);
+    const data = await drawingPreview(temporary ? await stampTemporary(bytes) : bytes, Number(req.query.page ?? 1));
+    if (!canManageDrawings(liveUser(req))) throw productError('图纸管理权限已更新',403);
+    if (temporary !== temporaryDrawing(get().store, references(), bytes)) throw productError('关联标准已变化，请刷新',409);
+    res.set('Cache-Control','private, no-store').json({ok:true,data});
   }));
   app.post('/api/products/drawing-status',jwtAuth,route((req,res)=>{const {svc,refs}=catalog();res.json({ok:true,data:productDrawingStatuses(svc.store,svc.store.list(refs),req.body?.items)});}));
   app.get('/api/products/missing-standard-drawings', jwtAuth, route((req, res) => {
@@ -103,7 +122,7 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   }));
   app.get('/api/products/:id',jwtAuth,route((req,res)=>{
     const {svc,data}=product(String(req.params.id));
-    res.json({ok:true,data,drawings:data.productionAvailable||canManageDrawings(userOf(req))?svc.drawings.list(data.id,userOf(req)):[],canManage:canManageDrawings(userOf(req)),sync:svc.store.syncState()});
+    res.json({ok:true,data,drawings:data.productionAvailable||canManageDrawings(userOf(req))?svc.drawings.list(data.id,userOf(req)):[],canExport:canExport(userOf(req)),canManage:canManageDrawings(userOf(req)),sync:svc.store.syncState()});
   }));
   const detailPending=new Map<string,Promise<ProductMaterial>>();
   app.get('/api/products/:id/kingdee',jwtAuth,route(async(req,res)=>{
@@ -136,23 +155,36 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   for(const action of ['publish','retire'] as const) app.post(`/api/products/:id/files/:fileId/${action}`,jwtAuth,manager,route((req,res)=>{
     const {svc,data}=product(String(req.params.id));svc.drawings[action](data,String(req.params.fileId),userOf(req));res.json({ok:true});
   }));
-  app.get('/api/products/:id/files/:fileId/content',jwtAuth,route((req,res)=>{
-    const {svc,data}=product(String(req.params.id));
-    if(!data.productionAvailable&&!canManageDrawings(userOf(req))) throw productError('商品已无有效来源，不能用于生产',409);
-    const {file,bytes}=svc.drawings.read(data.id,String(req.params.fileId),userOf(req));
-    res.set({'Content-Type':file.kind==='pdf'?'application/pdf':'application/octet-stream','Content-Disposition':`${file.kind==='pdf'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}).send(bytes);
-  }));
-  app.post('/api/products/:id/files/:fileId/print',jwtAuth,route(async(req,res)=>{
-    const {svc,data}=product(String(req.params.id));const bytes=await svc.drawings.print(data,String(req.params.fileId),userOf(req));
-    // jwtAuth checked the live account before rendering; read the live session again before delivery.
-    const live=getTokenSessionUser(userOf(req));
-    if(!live) throw productError('登录状态已失效',401);
-    (req as ProductRequest).user={...userOf(req),...live};
-    const latest=product(String(req.params.id)).data;
-    if(!latest.productionAvailable) throw productError('商品当前已无有效来源，不能打印生产图纸',409);
-    svc.drawings.read(data.id,String(req.params.fileId),userOf(req));
-    res.set({'Content-Type':'application/pdf','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}).send(bytes);
-  }));
+  function drawingOutput(mode: 'preview' | 'content' | 'print') {
+    return route(async (req, res) => {
+      const actor = userOf(req);
+      if (mode !== 'preview') requireExport(actor);
+      const { svc, data } = product(String(req.params.id));
+      const fileId = String(req.params.fileId);
+      if (!data.productionAvailable && !canManageDrawings(actor)) throw productError('商品已无有效来源', 409);
+      const { file, bytes } = svc.drawings.read(data.id, fileId, actor);
+      if (mode === 'preview' && file.kind !== 'pdf') throw productError('只支持 PDF 预览');
+      const temporary = file.kind === 'pdf' && temporaryDrawing(svc.store, references(), bytes);
+      const source = mode === 'print' ? await svc.drawings.print(data, fileId, actor) : bytes;
+      const output = temporary ? await stampTemporary(source) : source;
+      const preview = mode === 'preview' ? await drawingPreview(output, Number(req.query.page ?? 1)) : null;
+      const live = liveUser(req);
+      if (!preview) requireExport(live);
+      const latest = product(data.id).data;
+      const current = svc.drawings.read(data.id, fileId, live).file;
+      if (current.status !== file.status || latest.productionAvailable !== data.productionAvailable ||
+        (file.kind === 'pdf' && temporary !== temporaryDrawing(svc.store, references(), bytes))) {
+        throw productError('图纸或关联标准已变化，请刷新后重试', 409);
+      }
+      res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+      if (preview) { res.json({ok:true, data:preview}); return; }
+      res.set({'Content-Type':file.kind==='pdf'?'application/pdf':'application/octet-stream',
+        'Content-Disposition':`${file.kind==='pdf'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`}).send(output);
+    });
+  }
+  app.get('/api/products/:id/files/:fileId/preview', jwtAuth, drawingOutput('preview'));
+  app.get('/api/products/:id/files/:fileId/content', jwtAuth, drawingOutput('content'));
+  app.post('/api/products/:id/files/:fileId/print', jwtAuth, drawingOutput('print'));
   app.use('/api/products',(error:unknown,_req:Request,res:Response,next:NextFunction)=>{ if(res.headersSent) { next(error); return; } handleError(res,error); });
   return {
     start:(cron:Parameters<ReturnType<typeof createProductSync>['start']>[0])=>get().sync.start(cron),

@@ -23,6 +23,8 @@ test('quotation management detail shows combined domestic mold price', async () 
   const root = createRoot(document.getElementById('root')!);
   try {
     await act(async () => { root.render(<MemoryRouter><QuotationManagementPage /></MemoryRouter>); });
+    assert.ok(document.querySelector('[data-table-scroll-root] .ant-table-body'));
+    assert.equal(document.querySelector('[aria-label="左右拖动表格"]'), null);
     const view = document.querySelector<HTMLButtonElement>('button[title="查看报价"]');
     assert.ok(view);
     await act(async () => { view.click(); });

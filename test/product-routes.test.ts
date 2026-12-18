@@ -10,7 +10,7 @@ const {createProductCatalog}=await import('../server/services/product-catalog.ts
 const {registerProductRoutes}=await import('../server/routes/products.ts');
 const store=createProductCatalog(process.env.DATA_DIR!);store.applySnapshot([{id:'k1',number:'P1',name:'商品',base_unit_name:'个'}],[]);
 let references: ProductStandardReference[] = [];
-const app=express();app.use(express.json());registerProductRoutes(app,{store,references:()=>references,fetchDetail:async()=>({id:'k1',number:'P1',name:'商品',min_package_qty:100})});
+const app=express();app.use(express.json());registerProductRoutes(app,{store,linkedDepartment:id=>id==='engineer'?'工程部':undefined,references:()=>references,fetchDetail:async()=>({id:'k1',number:'P1',name:'商品',min_package_qty:100})});
 const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
 const url=`http://127.0.0.1:${server.address().port}/api/products`;
 const tokens=Object.fromEntries(users.map(u=>[u.id,jwt.sign({id:u.id,username:u.username,passwordVersion:u.passwordVersion},process.env.JWT_SECRET)]));
@@ -34,7 +34,7 @@ try{
  assert.equal((await (await call('line','/resolve?number=P1')).json()).data.id,id);
  assert.equal((await call('line','/sync',{method:'POST'})).status,403);
  assert.equal((await (await call('line',`/${id}/kingdee`)).json()).data.min_package_qty,100);
- const pdf=await PDFDocument.create();pdf.addPage([842,595]).drawText('Drawing');const bytes=await pdf.save();
+ const pdf=await PDFDocument.create();pdf.addPage([842,595]).drawText('Drawing');pdf.addPage([842,595]).drawText('Second');const bytes=await pdf.save();
  const standard={id:'s1',serialNo:'P1',model:'T1',categoryName:'齿轮',categoryKey:'gear',customer:'',customerPartNo:'',versionNo:1,fields:{}};
  const another={...standard,id:'s2',serialNo:'PX',categoryKey:'barrel',categoryName:'圆筒'};
  references=[standard, another];
@@ -46,10 +46,30 @@ try{
  const upload={method:'POST',headers:{'content-type':'application/octet-stream'},body:Buffer.from(bytes)};
  assert.equal((await call('line',`/${id}/files?metadata=${meta}`,upload)).status,403);
  const uploaded=await call('admin',`/${id}/files?metadata=${meta}`,upload);assert.equal(uploaded.status,201);const file=(await uploaded.json()).data;assert.equal(file.uploadedBy,'工程');assert.equal(file.status,'published');
- assert.equal((await call('line',`/${id}/files/${file.id}/content`)).status,200);
+ assert.equal((await call('line',`/${id}/files/${file.id}/content`)).status,403);
  assert.equal(file.status,'published');assert.equal((await (await call('admin',`/${id}`)).json()).drawings.find((d:{id:string})=>d.id===file.id).publishedBy,'工程');
- assert.equal((await call('line',`/${id}/files/${file.id}/content`)).headers.get('content-type'),'application/pdf');
- assert.equal((await call('line',`/${id}/files/${file.id}/print`,{method:'POST'})).status,200);
+ assert.equal((await call('engineer',`/${id}/files/${file.id}/content`)).headers.get('content-type'),'application/pdf');
+ assert.equal((await call('line',`/${id}/files/${file.id}/print`,{method:'POST'})).status,403);
+ const filePath = '/' + id + '/files/' + file.id;
+ const preview = await (await call('line',filePath+'/preview')).json();
+ assert.match(preview.data.image, /^data:image\/png/);
+ references = [standard, another, {...standard, id:'temporary', standardType:'temporary'}];
+ const stamped = await call('engineer',filePath+'/content');
+ assert.equal(stamped.status,200);
+ const markedBytes=Buffer.from(await stamped.arrayBuffer());
+ assert.notDeepEqual(markedBytes, Buffer.from(bytes));
+ const { drawingPreview }=await import('../server/services/product-drawing-output.ts');
+ for(const page of [1,2]) {
+   const original=await drawingPreview(Buffer.from(bytes),page);
+   const marked=await drawingPreview(markedBytes,page);
+   assert.equal(marked.pages,2);
+   assert.ok(marked.image !== original.image, 'watermark visible on page ' + page);
+   const online=await (await call('line',filePath+'/preview?page='+page)).json();
+   assert.ok(online.data.image===marked.image);
+ }
+ assert.equal((await call('admin',filePath+'/print',{method:'POST'})).status,200);
+ references = [standard, another];
+ assert.deepEqual(Buffer.from(await (await call('engineer',filePath+'/content')).arrayBuffer()), Buffer.from(bytes));
  const statusAfter=await (await call('line','/drawing-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({items:[{number:'P1',standardId:'s1'}]})})).json();assert.equal(statusAfter.data[0].hasDrawing,true);
  assert.deepEqual((await missing()).rows.map(({id}:{id:string})=>id),['s2']);
  const setStatus=store.db.prepare('UPDATE product_files SET status=? WHERE id=?');

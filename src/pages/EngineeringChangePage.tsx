@@ -154,10 +154,11 @@ export function EngineeringChangePage() {
     setBusy(true);
     setError('');
     try {
-      const { data } = await changeApi.act(change, current, values);
+      const actual = current === 'approve' && 'forcePmc' in values && values.forcePmc ? 'return' : current;
+      const { data } = await changeApi.act(change, actual, values);
       setDetail(data);
       setActionTarget(undefined);
-      const result = current === 'assess' && data.change.status === 'quality' ? '提交报废开单' : changeAction[current];
+      const result = current === 'assess' && data.change.status === 'quality' ? '提交报废开单' : changeAction[actual];
       void message.success(`${result}成功`);
       if (current === 'discard') open();
     } catch (reason) {

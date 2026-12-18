@@ -1,6 +1,6 @@
 import { AiAssistant } from './components/AiAssistant';
 import { ENGINEERING_CHANGE_PERMISSION } from '../server/shared/engineering-change-content.ts';
-import { INVENTORY_COUNT_PATH, INVENTORY_COUNT_PERMISSION } from "../server/shared/inventory-count-access.ts";
+import { INVENTORY_COUNT_PATH, STOCK_PATH, STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION } from "../server/shared/inventory-count-access.ts";
 import { SAMPLE_ACCESS, SAMPLE_PATH } from '../server/shared/sample-access.ts';
 import {lazyWithFallback as lazy} from './lib/lazyWithFallback';
 import type {Location} from 'react-router-dom';
@@ -68,6 +68,7 @@ const CustomerDataPage = lazy<Record<string,never>>(() => import("./pages/Custom
 const SupplierDataPage = lazy<Record<string,never>>(() => import("./pages/SupplierDataPage").then((m) => ({ default: m.SupplierDataPage })));
 const CustomerProductPage = lazy<Record<string,never>>(() => import("./pages/CustomerProductPage").then((m) => ({ default: m.CustomerProductPage })));
 const EngineeringChangePage = lazy<Record<string,never>>(() => import("./pages/EngineeringChangePage").then(m => ({ default: m.EngineeringChangePage })));
+const InventoryQueryPage = lazy<Record<string, never>>(() => import("./pages/InventoryQueryPage").then(m => ({ default: m.InventoryQueryPage })));
 const InventoryCountPage = lazy<Record<string, never>>(() => import("./pages/InventoryCountPage").then(m => ({ default: m.InventoryCountPage })));
 const SampleManagementPage = lazy<Record<string,never>>(() => import("./pages/SampleManagementPage").then(m => ({ default: m.SampleManagementPage })));
 const ProductStandardPage = lazy<Record<string,never>>(() => import("./pages/ProductStandardPage").then((m) => ({ default: m.ProductStandardPage })));
@@ -116,6 +117,7 @@ function renderTabPage(location:Location) {
                 <Route path="/suppliers" element={<AuthGuard manageSession={false} permission="basic_data"><SupplierDataPage /></AuthGuard>} />
                 <Route path="/customer-products" element={<AuthGuard manageSession={false} permission="basic_data"><CustomerProductPage /></AuthGuard>} />
                 <Route path="/engineering-changes" element={<AuthGuard manageSession={false} permission={ENGINEERING_CHANGE_PERMISSION}><EngineeringChangePage /></AuthGuard>} />
+                <Route path={STOCK_PATH} element={<AuthGuard manageSession={false} permission={STOCK_PERMISSION}><InventoryQueryPage /></AuthGuard>} />
                 <Route path={INVENTORY_COUNT_PATH} element={<AuthGuard manageSession={false} permission={INVENTORY_COUNT_PERMISSION}><InventoryCountPage /></AuthGuard>} />
                 <Route path={SAMPLE_PATH} element={<AuthGuard manageSession={false} permission={SAMPLE_ACCESS}><SampleManagementPage /></AuthGuard>} />
                 <Route path="/product-standards" element={<ProductStandardPage />} />

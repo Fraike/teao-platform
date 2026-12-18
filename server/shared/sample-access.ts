@@ -22,13 +22,13 @@ export const SAMPLE_CLOSURE_RESULTS = ['客户确认采用', '客户不采用', 
 export const SAMPLE_STATUS = {
   pending_intake: '待接单', pending_production: '待制作', in_production: '制作中',
   pending_inspection: '待检验', pending_review: '待审核', pending_shipment: '待出货',
-  shipped: '已出货', completed: '已完成',
+  shipped: '已出货', completed: '已完成', cancelled: '已取消',
 } as const;
-export const SAMPLE_STAGE_LABELS = { making: '待制作', confirming: '待审核', sending: '待寄出', sent: '已寄出' } as const;
+export const SAMPLE_STAGE_LABELS = { making: '待制作', confirming: '待审核', sending: '待寄出', sent: '已寄出', cancelled: '已取消' } as const;
 export const SAMPLE_STAGES = {
   pending_intake: 'making', pending_production: 'making', in_production: 'making',
   pending_inspection: 'confirming', pending_review: 'confirming', pending_shipment: 'sending',
-  shipped: 'sent', completed: 'sent',
+  shipped: 'sent', completed: 'sent', cancelled: 'cancelled',
 } as const;
 export function sampleStatusLabel(status: keyof typeof SAMPLE_STAGES, engineeringRegistration?: boolean) {
   return status === 'completed' && !engineeringRegistration ? '已结案' : SAMPLE_STAGE_LABELS[SAMPLE_STAGES[status]];
@@ -36,7 +36,7 @@ export function sampleStatusLabel(status: keyof typeof SAMPLE_STAGES, engineerin
 export const normalizeSampleTrackingNo = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 export const SAMPLE_TRACKING_PATTERN = /^(?:SF\d{13}|\d{12})$/;
 export const SAMPLE_ACTION = {
-  create: '发起需求', engineeringRegister: '工程寄样登记', assign: '接单／分派', editRequest: '修改需求', editTechnical: '更新制作要求',
+  cancel: '取消样品单', scrap: '登记报废', create: '发起需求', engineeringRegister: '工程寄样登记', assign: '接单／分派', editRequest: '修改需求', editTechnical: '更新制作要求',
   setSchedule: '更新预计送样日期', start: '确认开工', finishProduction: '制作完成并签字',
   inspect: '检验并签字', approve: '审核并签字', returnReview: '审核退回',
   reassignReview: '改派审核人', reassign: '改派处理人', delegateProduction: '改派制作人', ship: '登记寄出', correctShipment: '更正寄出信息',

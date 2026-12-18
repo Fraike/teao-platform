@@ -2,8 +2,8 @@ import type { StandardListItem, StandardPublicationNotice, StandardStatus, Stand
 
 import { STANDARD_TYPE_LABELS } from "../types/standard.ts";
 
-export function standardTypeDisplayLabel(type: StandardType, status: StandardStatus): string {
-  if (status !== "published") return type === "formal" ? "常规" : type === "temporary" ? "临时" : "新增待定";
+export function standardTypeDisplayLabel(type: StandardType, status?: StandardStatus): string;
+export function standardTypeDisplayLabel(type: StandardType): string {
   return STANDARD_TYPE_LABELS[type];
 }
 

@@ -1,3 +1,4 @@
+import { sampleCategories } from '../shared/standard-categories.ts';
 import { fail, field, obj } from './engineering-change-rules.ts';
 import type { SampleFollowUp, SampleItem, SampleProduct, SampleRecipient } from '../../src/types/samples.ts';
 import { nextSampleDate, normalizeSampleTrackingNo, SAMPLE_EMAIL_PATTERN, SAMPLE_TRACKING_PATTERN, validSamplePhone } from '../shared/sample-access.ts';
@@ -49,8 +50,16 @@ export function sampleItems(input: unknown, engineering: boolean): SampleItem[] 
       productName: optional(row.productName, '商品名称', 400), productNumber: optional(row.productNumber, '商品料号', 120),
     };
     if (!engineering) return common;
+    const category = sampleCategories.find(c => c.key === row.categoryKey);
+    const input = obj(row.parameters ?? {});
+    const parameters = Object.fromEntries((category?.fields ?? []).flatMap(f => {
+      const value = optional(input[f.key], f.label, 500);
+      return value ? [[f.key, value]] : [];
+    }));
     return {
-      ...common, actualModel: optional(row.actualModel, '制作型号', 100), partNo: optional(row.partNo, '料号', 100),
+      ...common, ...(category && { categoryKey: category.key, categoryName: category.name, parameters,
+        parameterLabels: Object.fromEntries(category.fields.map(f => [f.key, f.label])) }),
+      actualModel: optional(row.actualModel, '制作型号', 100), partNo: optional(row.partNo, '料号', 100),
       actualTorque: optional(row.actualTorque, '实际扭矩', 80), oilType: optional(row.oilType, '油型', 100),
       oilAmount: optional(row.oilAmount, '油量', 80), material: optional(row.material, '物料', 500),
       weldDelay: optional(row.weldDelay, '焊接延迟', 80), weldTime: optional(row.weldTime, '焊接时间', 80),

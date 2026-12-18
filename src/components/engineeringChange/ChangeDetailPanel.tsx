@@ -1,3 +1,4 @@
+import { useAuthStore } from '../../lib/authStore';
 import { useIsMobile } from '../../lib/useIsMobile';
 import { Alert, App, Button, Card, Collapse, Input, Space, Tag, Typography } from 'antd';
 import { changeAction, changeApi, changeDeliveryStatuses, changeTime, errorText } from '../../lib/engineeringChange';
@@ -28,6 +29,8 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
   const isMobile = useIsMobile();
   const { change, actions, people, deliveries } = detail;
   const { draft } = change;
+  const admin = useAuthStore(state => state.user?.role === 'admin');
+  const closure = deliveries.find(row => row.event === 'closure');
   const { message, modal } = App.useApp();
   const latest = change.status !== 'draft' && change.status !== 'assessment' ? change.rounds.at(-1) : undefined;
   const past = latest ? change.rounds.slice(0, -1) : change.rounds;
@@ -79,6 +82,15 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
     </footer>;
 
   return <div className={styles.flowLayout}><Space orientation="vertical" className={styles.stack} size="middle">
+    {admin && closure && ['uncertain','failed','disabled','link_unconfigured','group_unverified'].includes(closure.status) &&
+      <Alert type="warning" showIcon title="特澳内部群结案公告待处理"
+        description={closure.failureReason || changeDeliveryStatuses[closure.status]} action={<Button onClick={() => modal.confirm({
+          title: '确认已核实特澳内部群未收到此公告？', okText: '确认补发',
+          onOk: async () => {
+            try { onReminded((await changeApi.retryClosure(change.id, closure.generation)).data); }
+            catch (reason) { void message.error(errorText(reason)); }
+          },
+        })}>补发公告</Button>} />}
     <Card>
       <header className={styles.detailHeader}>
         <div className={styles.changeHeading}>

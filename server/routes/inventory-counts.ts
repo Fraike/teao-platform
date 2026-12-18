@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import type { Express, Request, Response } from 'express';
 import { DATA_DIR, formatShanghaiDate, isRestDay, readConfig } from '../config.js';
 import { adminAuth, jwtAuth, requirePermission } from '../middleware/jwt-auth.js';
-import { INVENTORY_COUNT_ASSIGNEE, INVENTORY_COUNT_PATH, INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
+import { INVENTORY_COUNT_ASSIGNEE, INVENTORY_COUNT_PATH, STOCK_PATH, STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
 import { shanghaiMinute } from '../shared/push-schedule.ts';
 import { getUserById, listUsers } from '../services/users.js';
 import { readStockSnapshot } from '../services/assembly-scheduling-sync.ts';
@@ -16,6 +16,8 @@ import type { CountActor } from '../services/inventory-counts.ts';
 import { inventoryCountPeriod } from '../services/inventory-count-rules.ts';
 import { appNotificationStatus, sendWecomAppText } from '../services/wecom-app.ts';
 import { isReleaseMaintenance } from '../services/release-maintenance.js';
+
+import { createInventoryQuery } from '../services/inventory-query.ts';
 
 const base = '/api/inventory-counts';
 type CountRequest = Request & { user: CountActor };
@@ -126,6 +128,12 @@ export function registerInventoryCountRoutes(app: Express) {
   };
   const readStock = (mode: "sample" | "compare") => readStockSnapshot({ forInventoryCount: true, activeMaterialsOnly: mode === "sample" });
   const store = createInventoryCountStore(db, { restDay, assignee, lookup: getUserById, readStock });
+  const queryStock = createInventoryQuery(refreshCatalog =>
+    readStockSnapshot({ forInventoryCount: true, includeCatalog: true, refreshCatalog }));
+  app.get('/api' + STOCK_PATH, jwtAuth, requirePermission(STOCK_PERMISSION), respond(req => {
+    req.res?.set('Cache-Control', 'private, no-store');
+    return queryStock(req.query.refresh === '1');
+  }));
   const worker = createInventoryCountWorker(store, { restDay, reportFailure: recordWecomFailure });
   registerInventoryCountPending(store.pending);
   app.use(base, jwtAuth, requirePermission(INVENTORY_COUNT_PERMISSION), (_req: Request, res: Response, next: () => void) => {

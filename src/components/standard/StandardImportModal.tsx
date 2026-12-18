@@ -189,7 +189,7 @@ function StandardImportContent({ open, onClose, onImported, isAdmin, categories 
           <Radio.Group value={scope} disabled={busy === "confirm"} aria-label="导入内容" onChange={event => {
             generation.current++; parsing.current?.abort(); working.current = false;
             setScope(event.target.value); setSession(null); setBusy(null); setError(""); setAcknowledged(false);
-          }} options={[{label: "常规标准", value: "main"}, {label: "马桶座盖（盖、座独立产品）", value: "sanitary"}]} />
+          }} options={[{label: "普通产品（六类）", value: "main"}, {label: "马桶座盖（盖、座独立产品）", value: "sanitary"}]} />
           <Upload accept=".xls,.xlsx" maxCount={1} showUploadList={false} beforeUpload={selectFile} disabled={busy === "confirm"}>
             <Button icon={<UploadOutlined />} disabled={busy === "confirm"}>{busy === "preview" ? "重新选择 Excel（取消当前解析）" : "选择 Excel 并预览"}</Button>
           </Upload>

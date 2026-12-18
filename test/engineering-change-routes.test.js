@@ -79,7 +79,7 @@ test('authenticated engineering change routes and notification endpoint honor cr
       lines: [{ materialId: 'm', warehouseScope: '半成品仓', warehouse: '仓', stock: '0', semi: '0', wip: '0', scrap: '0', sourceKind: '现场盘点', source: '人工', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '无剩余物料' }] };
     assert.equal((await call('pmc', `${url}/actions`, 'POST', assessment)).status, 200);
     assert.equal((await call('qa', `${base}?scope=pending`)).body.data.rows.length, 1);
-    assert.equal((await call('qa', `${url}/actions`, 'POST', { action: 'approve', version: 4 })).body.data.change.status, 'closed');
+    assert.equal((await call('qa', `${url}/actions`, 'POST', { siteCheck: { kind: 'none' }, action: 'approve', version: 4 })).body.data.change.status, 'closed');
     assert.equal((await call('qa', '/api/notifications')).body.total, 0);
     assert.equal((await call('eng', `${base}/draft-check`)).body.data, null);
     assert.equal((await call('eng', base, 'POST', { draft: { title: ' ' } })).status, 400);
@@ -120,7 +120,7 @@ test('short application supports protected attachments, single-recipient CC and 
     const doc = await data(await call('eng', '', 'POST', { draft: { title: '待补充' } }));
     const id = '/' + doc.id;
     async function act(user, action, version, values = {}) {
-      return data(await call(user, id + '/actions', 'POST', { action, version, ...values }));
+      return data(await call(user, id + '/actions', 'POST', { siteCheck: { kind: 'none' }, action, version, ...values }));
     }
     const options = await data(await call('eng', id + '/draft-options'));
     assert.deepEqual(options.defaults, { pmc: 'pmc', warehouse: 'wh' });
@@ -218,11 +218,11 @@ test('list includes applicant and current assignment, inventory follows assessme
     assert.equal(assessment.status, 200);
     assert.equal(assessment.body.data.change.status, 'quality');
     const qualityVersion = assessment.body.data.change.version;
-    assert.equal((await call('qa', id + '/actions', 'POST', { action: 'approve', version: qualityVersion })).status, 403);
+    assert.equal((await call('qa', id + '/actions', 'POST', { siteCheck: { kind: 'none' }, action: 'approve', version: qualityVersion })).status, 403);
     const filed = await call('qa', id + '/actions', 'POST', { action: 'fileScrapRequest', version: qualityVersion,
       scrapRequest: { name: '报废申请单.pdf', mime: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') } });
     assert.equal(filed.status, 200);
-    const approved = await call('qa', id + '/actions', 'POST', { action: 'approve', version: filed.body.data.change.version });
+    const approved = await call('qa', id + '/actions', 'POST', { siteCheck: { kind: 'none' }, action: 'approve', version: filed.body.data.change.version });
     assert.equal(approved.body.data.change.status, 'verify');
     assert.deepEqual(approved.body.data.tasks.map(task => task.userId), ['wh']);
     assert.equal((await call('qa', inventory)).status, 403);

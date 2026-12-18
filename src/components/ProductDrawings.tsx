@@ -8,6 +8,7 @@ import { useTabState, useTabBusy, useTabDispose, useTabPage, TabPageContext } fr
 import { productPdfResources } from '../lib/productPdfResources';
 import { api } from '../lib/api';
 import { productBinary, saveProductBlob } from '../lib/productFiles';
+import { ProductDrawingPreview } from './ProductDrawingPreview';
 import { ProductPrintPreview } from './ProductPrintPreview';
 import { ProductDrawingUpload } from './ProductDrawingUpload';
 import type { DrawingPanelProps, ProductDrawing } from '../types/product';
@@ -18,7 +19,7 @@ const date = (value: string | null) => value ? new Date(value).toLocaleString('z
 export function ProductDrawings(props:DrawingPanelProps) {
   return <ProductDrawingContext key={`${props.product.id}:${props.standardId}`} {...props} />;
 }
-function ProductDrawingContext({ product, drawings, standardId, canManage, onChanged }: DrawingPanelProps) {
+function ProductDrawingContext({ product, drawings, standardId, canManage, canExport, onChanged }: DrawingPanelProps) {
   const [selection,setSelection]=useTabState<{id:string;context:string}|null>(`drawing:${product.id}:${standardId}:selection`,null);
   const context=`${product.id}:${standardId}`;
   const showStructure=usesGearDrawingStructure(product);
@@ -31,14 +32,16 @@ function ProductDrawingContext({ product, drawings, standardId, canManage, onCha
   }, [drawings, standardId, product]);
   const active = applicable.find(d => d.id === selection?.id&&selection.context===context) || applicable[0];
   const activeId = active?.id;
+  // Keep standard IDs out of request logs. Each detail load gets a fresh server decision.
+  const revision = useId() + '-' + product.standards.map(s => s.standardType === 'temporary' ? 'T' : 'C').join('');
   const tabPage=useTabPage(),instance=useId();
   const tabContext=useContext(TabPageContext);
   const owner=tabContext?`${tabContext.record.scope}:${tabContext.record.key}`:instance;
   useEffect(()=>{
-    productPdfResources.retain(owner,drawings.map(drawing=>`/api/products/${product.id}/files/${drawing.id}/content`));
+    productPdfResources.retain(owner,drawings.map(drawing=>`/api/products/${product.id}/files/${drawing.id}/content?view=${revision}`));
     return ()=>{if(!tabPage.managed)productPdfResources.releaseOwner(owner);};
-  },[owner,drawings,product.id,tabPage.managed]);
-  const resourceKey=activeId ? `/api/products/${product.id}/files/${activeId}/content` : '';
+  },[owner,drawings,product.id,tabPage.managed,revision]);
+  const resourceKey=activeId ? `/api/products/${product.id}/files/${activeId}/content?view=${revision}` : '';
   useTabBusy(printing||printOpen||uploadOpen);
   useTabDispose(()=>productPdfResources.releaseOwner(owner),'pdf:owner');
   async function print() {
@@ -59,10 +62,11 @@ function ProductDrawingContext({ product, drawings, standardId, canManage, onCha
   return <div>
     <div className={styles.toolbar}><div>
       {active ? <><strong>{active.filename}</strong><div className={styles.meta}>图号 {active.drawingNo} · 版本 {active.version} <Tag color="green">已发布</Tag><Tag>{active.role==='supplement'?'补充图':'主图'}</Tag>{showStructure&&<Tag>{drawingStructureLabel(active.structure)}</Tag>}<Tag>{active.standardIds.length ? '客户专用图' : '通用图'}</Tag></div></> : <strong>生产图纸</strong>}
-    </div><Space wrap><Button icon={<DownloadOutlined />} disabled={!active} onClick={()=>void download()}>下载图纸</Button><Button icon={<PrinterOutlined />} type="primary" disabled={!active} loading={printing} onClick={() => void print()}>打印图纸</Button>{canManage && <Button icon={<UploadOutlined />} onClick={() => setUploadOpen(true)}>上传图纸</Button>}</Space></div>
+    </div><Space wrap>{canExport && <><Button icon={<DownloadOutlined />} disabled={!active} onClick={()=>void download()}>下载图纸</Button><Button icon={<PrinterOutlined />} type="primary" disabled={!active} loading={printing} onClick={() => void print()}>打印图纸</Button></>}{canManage && <Button icon={<UploadOutlined />} onClick={() => setUploadOpen(true)}>上传图纸</Button>}</Space></div>
     {applicable.length > 1 && <Select className={styles.drawingSelect} aria-label="选择生产图纸" value={active?.id} onChange={id=>setSelection({id,context})} options={applicable.map(d => ({ value: d.id, label: `${d.role==='supplement'?'补充图':'主图'} · ${showStructure?`${drawingStructureLabel(d.structure)} · `:''}${d.drawingNo} · ${d.version} · ${d.filename}` }))} />}
     {!active ? <Empty description="缺少有效图纸，请联系工程人员补充并发布" className={styles.empty} /> : <>
-      <Spin spinning={false}><Suspense fallback={<div className={styles.viewer}><Spin /></div>}>{resourceKey && <ProductPdfViewer key={resourceKey} src={resourceKey} title={`${active.drawingNo} ${active.version} PDF预览`} />}</Suspense></Spin>
+      {!canExport ? <ProductDrawingPreview key={resourceKey} src={`/api/products/${product.id}/files/${activeId}/preview`} title={active.filename} /> :
+      <Spin spinning={false}><Suspense fallback={<div className={styles.viewer}><Spin /></div>}>{resourceKey && <ProductPdfViewer key={resourceKey} src={resourceKey} title={`${active.drawingNo} ${active.version} PDF预览`} />}</Suspense></Spin>}
       <div className={styles.footer}>发布人：{active.publishedBy} · 发布时间：{date(active.publishedAt)}。打印文件附料号、图号、版本和时间。</div>
     </>}
     {canManage && <ProductFileManagement product={product} drawings={drawings.filter(d => d.status === 'draft')} onChanged={onChanged} />}

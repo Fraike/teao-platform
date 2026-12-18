@@ -44,7 +44,7 @@ test('worker checks direct recipients and records failures without losing in-app
     departments: [{ name: '品质', userId: 'qa' }, { name: '生产', userId: 'prod' }] });
   let doc = store.create(engineer, { draft: { title: '待补充' } });
   const act = (actor, action, data = {}) => {
-    doc = store.act(actor, doc.id, { action, version: doc.version, ...data });
+    doc = store.act(actor, doc.id, { siteCheck: { kind: 'none' }, action, version: doc.version, ...data });
   };
   act(engineer, 'save', { draft: { title: '材料变更', routing: { departments: ['品质', '生产'] }, reason: '优化', before: 'A', after: 'B', effective: '下批',
     materials: [{ id: 'm', code: '00', name: '材料', unit: '个' }] } });
@@ -140,7 +140,7 @@ test('manual reminders use the current task generation and share the cooldown ac
   await worker.drain();
   const [review] = store.detail(admin, doc.id).reminderTargets;
   store.remind(admin, doc.id, { task: review.key, userId: review.userId, generation: review.generation });
-  doc = store.act({ id: 'qa' }, doc.id, { action: 'approve', version: doc.version });
+  doc = store.act({ id: 'qa' }, doc.id, { siteCheck: { kind: 'none' }, action: 'approve', version: doc.version });
   await worker.drain();
   assert.equal(requests.length, 3);
   const final = store.detail(engineer, doc.id);

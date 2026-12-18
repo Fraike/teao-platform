@@ -122,7 +122,7 @@ export function StandardFormModal({
       serialNo,
       inheritDrawings: canInheritDrawings,
       categoryKey: source?.categoryKey ?? defaultCategoryKey ?? categories[0]?.key ?? "",
-      standardType: source?.standardType ?? "formal",
+      standardType: source?.standardType === "temporary" ? "temporary" : "formal",
       customer: source?.customer ?? "",
       vehicleModel: source?.vehicleModel ?? "",
       model: source?.model ?? "",
@@ -232,9 +232,9 @@ export function StandardFormModal({
 
           <Form.Item name="standardType" label="拟发布性质" rules={[{ required: true }]}>
             <Radio.Group>
-              {Object.entries(STANDARD_TYPE_LABELS).map(([value, label]) => (
+              {Object.entries(STANDARD_TYPE_LABELS).filter(([key]) => key !== "new_pending").map(([value, label]) => (
                 <Radio key={value} value={value}>
-                  {value === "formal" ? "常规" : value === "temporary" ? "临时" : label}
+                  {label}
                 </Radio>
               ))}
             </Radio.Group>

@@ -49,14 +49,15 @@ test('new/edit/copy forms label the proposed nature without claiming publication
   for(const mode of ['new','edit','copy']){
    const root=createRoot(document.getElementById('root')!);
    try{await act(async()=>root.render(createElement(StandardFormModal,{open:true,categories,initial:mode==='edit'?detail:null,copySource:mode==='copy'?detail:null,defaultCategoryKey:'gear_damper',onClose:()=>{},onSaved:()=>{}})));
-    const text=document.querySelector('.ant-modal')!.textContent!;assert(!text.includes('正式标准'));assert(text.includes('拟发布性质'));assert(text.includes('常规'));
+    const text=document.querySelector('.ant-modal')!.textContent!;assert(!text.includes('正式标准'));assert(text.includes('拟发布性质'));assert(text.includes('受控'));
    }finally{await act(()=>root.unmount());}
   }
   const changes=standardVersionDiff({...version,status:'published'},version,categories);assert(!changes.some(change=>change.key==='standardType'),'status label must not invent a type change');
  }finally{await act(()=>useAuthStore.setState({user:null}));}
 });
 
-test('formal label is exclusive to published versions',()=>{
- for(const status of ['draft','pending_review','obsolete','deleted','archived'] as const) assert.equal(standardTypeDisplayLabel('formal',status),'常规');
- assert.equal(standardTypeDisplayLabel('formal','published'),'正式标准');
+test('standard type labels are independent of approval status',()=>{
+ for(const status of ['draft','pending_review','obsolete','deleted','archived'] as const) assert.equal(standardTypeDisplayLabel('formal',status),'受控');
+ assert.equal(standardTypeDisplayLabel('formal','published'),'受控');
+ assert.equal(standardTypeDisplayLabel('new_pending','published'),'受控');
 });

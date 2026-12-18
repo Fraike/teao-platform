@@ -6,13 +6,19 @@ import { createRoot } from 'react-dom/client';
 import { App } from 'antd';
 import { InventoryCountDetail } from '../src/components/inventoryCount/InventoryCountDetail.tsx';
 import { canAccessNavigationItem, getNavigationItem, NAVIGATION_GROUPS } from '../src/lib/navigation.ts';
-import { INVENTORY_COUNT_PATH, INVENTORY_COUNT_PERMISSION } from '../server/shared/inventory-count-access.ts';
+import { STOCK_PATH, STOCK_PERMISSION, INVENTORY_COUNT_PATH, INVENTORY_COUNT_PERMISSION } from '../server/shared/inventory-count-access.ts';
 import type { InventoryCountTask } from '../src/types/inventoryCount.ts';
 
 test('signed-in users see the inventory-count menu only with permission or as admin', () => {
+  const query = getNavigationItem(STOCK_PATH)!;
   const item = getNavigationItem(INVENTORY_COUNT_PATH)!;
   assert.equal(NAVIGATION_GROUPS.find(group => group.key === item.group)?.title, '生管部');
   const user = { id: 'user', name: '胡锡兰', username: 'user', role: 'user' as const, status: 'active' as const, permissions: [] };
+  assert.equal(query.group, item.group);
+  assert.equal(canAccessNavigationItem(query, { ...user, permissions: [INVENTORY_COUNT_PERMISSION] }), false);
+  assert.equal(canAccessNavigationItem(query, { ...user, permissions: [STOCK_PERMISSION] }), true);
+  assert.equal(canAccessNavigationItem(query, { ...user, role: 'admin' }), true);
+  assert.equal(canAccessNavigationItem(item, { ...user, permissions: [STOCK_PERMISSION] }), false);
   assert.equal(canAccessNavigationItem(item, user), false);
   assert.equal(canAccessNavigationItem(item, { ...user, permissions: [INVENTORY_COUNT_PERMISSION] }), true);
   assert.equal(canAccessNavigationItem(item, { ...user, role: 'admin' }), true);

@@ -19,7 +19,7 @@ test('standard-only product resolves by internal number and reader sees missing 
   await act(()=>root.render(createElement(MemoryRouter,{initialEntries:['/materials/number?number=SP1&standardId=s1']},createElement(Routes,null,createElement(Route,{path:'/materials/:id',element:createElement(ProductArchiveDetailPage)})))));await wait();
   assert(calls.includes('/api/products/resolve?number=SP1'));assert(calls.includes('/api/products/local-1'));assert(!calls.some(url=>url.endsWith('/kingdee')));
   assert.match(document.body.textContent!,/未关联金蝶/);assert.match(document.body.textContent!,/缺少有效图纸/);
-  const print=[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('打印图纸'))!;assert(print.disabled);
+  const print=[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('打印图纸'))!;assert.equal(print, undefined);
   assert(![...document.querySelectorAll('button')].some(button=>button.textContent?.includes('上传图纸')));
   assert(document.querySelector('a[href="/product-standards?standardId=s1"]'));
   const guide=[...document.querySelectorAll<HTMLButtonElement>('header button')].find(button=>button.textContent?.includes('使用指南'));assert(guide);

@@ -108,9 +108,8 @@ const STATUS_OPTIONS: { value: StandardStatus | "all"; label: string }[] = [
 
 const TYPE_OPTIONS: { value: StandardType | "all"; label: string }[] = [
   { value: "all", label: "全部性质" },
-  { value: "formal", label: "常规" },
+  { value: "formal", label: "受控" },
   { value: "temporary", label: "临时" },
-  { value: "new_pending", label: "新增待定" },
 ];
 
 const emptyFilters = { search: "", serialNo: "", customer: "", model: "", customerPartNo: "", vehicleModel: "" };
@@ -536,6 +535,7 @@ function ProductStandardPageContent() {
     if (isMobile) return [{ title: "产品标准", render: (_, record) => <div className={styles.mobileStandard}>
       <Space wrap>
         <Typography.Text strong>{record.serialNo}</Typography.Text>
+        <Tag color={STANDARD_TYPE_COLORS[record.standardType]}>{STANDARD_TYPE_LABELS[record.standardType]}</Tag>
         <StandardDrawingBadge id={`${record.id}:${record.serialNo}`} />
       </Space>
       <div>{record.model || "—"} · <CustomerName value={record.customer} /></div>
@@ -663,9 +663,9 @@ function ProductStandardPageContent() {
         width: 150,
         render: (_: unknown, record: StandardListItem) => (
           <Space size={4} wrap>
-            {!(record.standardType === "formal" && record.status !== "published") && <Tag color={STANDARD_TYPE_COLORS[record.standardType]}>
+            <Tag color={STANDARD_TYPE_COLORS[record.standardType]}>
               {STANDARD_TYPE_LABELS[record.standardType]}
-            </Tag>}
+            </Tag>
             <Tag color={statusColor(record.status)}>{STANDARD_STATUS_LABELS[record.status]}</Tag>
             {record.hasPending && <Tag color="orange">有草稿</Tag>}
             {record.retirementRequest && <Tag color="orange">停用待审</Tag>}

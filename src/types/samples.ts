@@ -1,15 +1,22 @@
 import type { SAMPLE_CLOSURE_RESULTS } from '../../server/shared/sample-access.ts';
 
 export type SampleStatus = 'pending_intake' | 'pending_production' | 'in_production' | 'pending_inspection'
-  | 'pending_review' | 'pending_shipment' | 'shipped' | 'completed';
+  | 'pending_review' | 'pending_shipment' | 'shipped' | 'completed' | 'cancelled';
 export type SampleView = 'sales' | 'engineering' | 'mine';
 export type SampleSignature = 'production' | 'inspection' | 'review';
-export type SampleAction = 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
+export type SampleAction = 'scrap' | 'cancel' | 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
   | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'delegateProduction' | 'ship' | 'correctShipment' | 'followUp' | 'complete';
 export type SampleAssignment = 'intake' | 'maker' | 'sales';
-export interface SampleProduct { id: string; name: string; model: string; number: string; catalogModel?: string; category?: string }
+export interface SampleProduct { id: string; name: string; model: string; number: string; catalogModel?: string; category?: string; categoryKeys?: string[] }
 export interface SampleRecipient { name?: string; phone?: string; address?: string; email?: string }
+export interface SampleLot {
+  index?: number; model: string; requestedTorque?: string; quantity: number; produced: number; scrapped: number; round: number;
+}
+
 export interface SampleItem {
+  /** 复寄时对应已寄出原单的行号，从 1 开始。 */
+  sourceLine?: string;
+  categoryKey?: string; categoryName?: string; parameters?: Record<string, string>; parameterLabels?: Record<string, string>;
   model: string;
   productId?: string;
   productName?: string;
@@ -129,6 +136,7 @@ export interface SampleListRow {
   overdue: boolean;
 }
 export interface SampleDetail extends Omit<SampleListRow, 'models' | 'itemSummaries'>, SampleRequest {
+  lots?: SampleLot[];
   version: number;
   round: number;
   creatorId: string;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Form, Popover, Select } from 'antd';
-import { assessmentSubmission, changeAction, changeApi, errorText, initialAssessment } from '../../lib/engineeringChange';
-import { scrapRequestDecision } from '../../../server/shared/engineering-change-content.ts';
+import { Checkbox, Alert, Button, Card, Form, Popover, Select } from 'antd';
+import { assessmentSubmission, changeAction, changeApi, errorText, initialAssessment, siteAllocation } from '../../lib/engineeringChange';
+import { allocationKey, siteMatches, siteSummary, scrapRequestDecision } from '../../../server/shared/engineering-change-content.ts';
 import type { ChangeAssessmentValues, ChangeScrapDepartmentOption, EngineeringChange } from '../../types/engineeringChange';
 import { ChangeAssessmentForm } from './ChangeAssessmentForm';
 import styles from './EngineeringChange.module.css';
@@ -20,6 +20,8 @@ export function ChangeAssessmentPanel({ change, busy, error, onSubmit, onReturn 
   const changed = reviewedVersion !== change.version;
   const noImpact = Form.useWatch('noImpact', form);
   const lines = Form.useWatch('lines', { form, preserve: true });
+  const materials = Form.useWatch('materials', { form, preserve: true });
+  const previous = change.rounds.at(-1);
   const scrapDepartment = Form.useWatch('scrapDepartment', form);
   const { hasRemaining, existing } = scrapRequestDecision(change, noImpact ? [] : (lines ?? []).filter(Boolean).map(row => ({
     ...row, warehouse: row.warehouse?.trim() || row.warehouseScope || '', batch: row.batch?.trim() || '',
@@ -56,6 +58,29 @@ export function ChangeAssessmentPanel({ change, busy, error, onSubmit, onReturn 
     <Form<ChangeAssessmentValues> form={form} layout="vertical" initialValues={initialAssessment(change)} disabled={busy}
       scrollToFirstError={{ focus: true }}
       onFinish={() => { if (!busy && !changed) onSubmit(assessmentSubmission(form.getFieldsValue(true)), reviewedVersion); }}>
+      {previous?.reviewers.filter(row => row.siteCheck?.needsReview).map(row =>
+        <div key={row.name}>
+        {row.siteCheck?.lines.map((line, index) => {
+          if (line.linkedLine == null || siteMatches(line, previous)) return null;
+          const original = previous.lines[line.linkedLine];
+          const extra = siteAllocation(row.name, line);
+          const exists = lines?.some(item => item && allocationKey(item) === allocationKey(extra));
+          return <Alert key={index} type="warning" showIcon
+            title={row.name + '现场差异 · ' + line.materials[0].name + ' · 原明细 ' + (line.linkedLine + 1)}
+            description={<>
+              <div>原评估 · {original.warehouse} · 实存 {original.stock} · 在制 {original.wip} · 拟报废 {original.scrap}</div>
+              <div>现场核实 · {line.location} · 数量 {line.quantity} · 拟报废 {line.scrap}</div>
+              原明细已保留。属于同一批实物时请核对原明细，额外在制品才单独计入。
+              <Button type="link" size="small" disabled={noImpact || exists || !materials?.some(m => m.id === extra.materialId)}
+                onClick={() => form.setFieldValue('lines', [...form.getFieldValue('lines'), extra])}>
+                {exists ? '已有同位置、同批次在制明细' : '另计为在制品'}
+              </Button>
+            </>} />;
+        })}
+        <Form.Item name="siteConfirmed" valuePropName="checked"
+          rules={[{ validator: (_, value) => value ? Promise.resolve() : Promise.reject(new Error('请先核对部门反馈')) }]}>
+          <Checkbox>已核对并汇总{row.name}现场物料（避免与原明细重复） · {siteSummary(row.siteCheck)}</Checkbox>
+        </Form.Item></div>)}
       <ChangeAssessmentForm change={change} form={form} />
       {hasRemaining && <>
         <Form.Item name="scrapDepartment" label="报废开单部门"

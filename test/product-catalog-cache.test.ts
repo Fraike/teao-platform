@@ -38,11 +38,11 @@ try {
  assert.equal(store.find('k',refs)?.name,'Synced');
  assert.notStrictEqual(store.list(refs),stable);
  store.db.exec(`CREATE TABLE product_standards(id TEXT,serial_no TEXT);
- CREATE TABLE product_standard_versions(id TEXT,standard_id TEXT,status TEXT,customer TEXT,customer_part_no TEXT,model TEXT,category_key TEXT,vehicle_model TEXT,version_no INTEGER,fields TEXT);
+ CREATE TABLE product_standard_versions(standard_type TEXT,id TEXT,standard_id TEXT,status TEXT,customer TEXT,customer_part_no TEXT,model TEXT,category_key TEXT,vehicle_model TEXT,version_no INTEGER,fields TEXT);
  CREATE TABLE standard_categories(key TEXT,name TEXT);
  CREATE TABLE standard_drawing_sources(standard_id TEXT,source_number TEXT,source_standard_id TEXT);
  INSERT INTO product_standards VALUES('s','P');
- INSERT INTO product_standard_versions VALUES('v','s','published','C','','Model','gear','',1,'{}');`);
+ INSERT INTO product_standard_versions VALUES('formal','v','s','published','C','','Model','gear','',1,'{}');`);
  const published=publishedProductReferences(store.db);
  assert.strictEqual(publishedProductReferences(store.db),published,'unchanged standard source is not rebuilt');
  store.db.exec("UPDATE product_standard_versions SET model='New Model'");

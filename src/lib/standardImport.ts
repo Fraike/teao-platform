@@ -89,9 +89,9 @@ function toCellText(value: unknown): string {
   return integerLike ? integerLike[1] : text;
 }
 
-function detectStandardType(row: unknown[]): StandardType {
+export function detectStandardType(row: unknown[]): StandardType {
   const texts = row.map(toCellText);
-  if (texts.some((text) => text.includes("临时标准"))) return "temporary";
+  if (texts.some((text) => text.includes("临时标准") || text.trim() === "临时")) return "temporary";
   if (texts.some((text) => text.includes("新增序号"))) return "new_pending";
   return "formal";
 }

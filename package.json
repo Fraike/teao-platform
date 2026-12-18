@@ -1,7 +1,7 @@
 {
   "name": "teao-platform",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "pretest": "node --test test/production-import-guard.test.js test/production-recovery-replay.test.js && npm run test:locale-injection",

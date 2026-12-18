@@ -1,3 +1,4 @@
+import { siteSummary } from '../../../server/shared/engineering-change-content.ts';
 import { useIsMobile } from '../../lib/useIsMobile';
 import { Card, Space, Table, Tag, Typography } from 'antd';
 import { allocationLabel, changeTime } from '../../lib/engineeringChange';
@@ -61,7 +62,7 @@ export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
       <Tag color={row.decision === 'approved' ? 'success' : row.decision === 'returned' ? 'error' : 'default'}>
         {row.decision === 'approved' ? '已通过' : row.decision === 'returned' ? '已退回' : '未审批'}
       </Tag>
-      <Typography.Text className={styles.contentText}>{[row.name, people[row.userId] ?? row.userId, row.at && changeTime(row.at), row.note]
+      <Typography.Text className={styles.contentText}>{[row.name, people[row.userId] ?? row.userId, row.at && changeTime(row.at), siteSummary(row.siteCheck), row.note]
         .filter(Boolean).join(' · ')}</Typography.Text>
     </div>)}
   </Space>;

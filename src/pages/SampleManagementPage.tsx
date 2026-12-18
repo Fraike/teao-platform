@@ -27,8 +27,8 @@ type RequestDraft = SampleRequest & { sourceNumber?: string; draftId?: string; d
 const initialRequest = (salesId?: string, source?: SampleDetail): RequestDraft => ({
   salesId, sourceId: source?.id, sourceNumber: source?.number, customer: source?.customer,
   project: source?.project, reason: source?.reason,
-  recipient: source?.recipient ?? {}, items: source?.items.map(({ model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber }) =>
-    ({ model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber })) ?? [{ model: '' }],
+  recipient: source?.recipient ?? {}, items: source?.items.map(({ model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber }, index) =>
+    ({ sourceLine: String(index + 1), model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber })) ?? [{ model: '' }],
 });
 
 function columns(view: SampleView, open: (id: string) => void): NonNullable<TableProps<SampleListRow>['columns']> {
@@ -458,7 +458,7 @@ export function SampleManagementPage() {
               {rowActions(row)}
             </Card>)}</div>}
           <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />
-        </> : <ResponsiveTable cacheKey="sample-list" minWidth={1335} size="small" rowKey="id"
+        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1335} size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
           columns={[...columns(view, pick), { title: '操作', width: 190,
             render: (_, row) => rowActions(row) }]}

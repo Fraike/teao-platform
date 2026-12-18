@@ -72,7 +72,24 @@ export interface ChangeAssessmentLine extends ChangeAllocation {
   needsScrap?: boolean;
 }
 
+export interface SiteLine {
+  materials: ChangeMaterial[];
+  location: string;
+  batch: string;
+  quantity: string;
+  scrap: string;
+  disposition: string;
+  linkedLine?: number;
+}
+
+export interface SiteCheck {
+  kind: 'none' | 'keep' | 'scrap';
+  lines: SiteLine[];
+  needsReview?: boolean;
+}
+
 export interface ChangeAssessmentValues {
+  siteConfirmed?: boolean;
   materials: ChangeMaterial[];
   lines: ChangeAssessmentLine[];
   noImpact: boolean;
@@ -116,7 +133,7 @@ export interface ChangeRound {
   withdrawal?: { actor: string; at: string; note: string };
   scrapRequest?: ChangeScrapRequest;
   draft: ChangeDraft;
-  reviewers: { name: string; userId: string; decision?: 'approved' | 'returned'; note?: string; at?: string }[];
+  reviewers: { siteCheck?: SiteCheck; name: string; userId: string; decision?: 'approved' | 'returned'; note?: string; at?: string }[];
 }
 
 export interface ChangeScrapRecord {

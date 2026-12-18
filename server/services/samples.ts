@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { formatShanghaiDate } from '../config.js';
 import { SAMPLE_STAGE_LABELS, SAMPLE_STAGES, SAMPLE_STATUS } from '../shared/sample-access.ts';
+import { sampleLots } from './sample-workflow.ts';
 import type { SampleAction, SampleBusiness, SampleConfig, SampleDetail, SampleDraft, SampleFollowUp, SampleFollowUpRecord, SampleHistory, SampleListRow, SampleOptions, SampleRecipient, SampleRequest, SampleStatus, SampleView } from '../../src/types/samples.ts';
 import { fail, obj } from './engineering-change-rules.ts';
 import { optional, resolveSampleItems, sampleDate, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTrackingNo } from './sample-fields.ts';
@@ -26,6 +27,35 @@ function sharedRecipient({ name, phone, address }: SampleRecipient): SampleRecip
   return { name, phone, address };
 }
 
+function copyResendParameters(sample: Sample, source: Sample, submitted: unknown) {
+  // 已寄出原单的明细顺序固定，复寄表单可删除、移动明细或调整扭矩。
+  const rows = Array.isArray(submitted) ? submitted : undefined;
+  const hasLinks = rows?.some(row => obj(row).sourceLine != null);
+  const used = new Set<number>();
+  sample.items = sample.items.map((item, i) => {
+    const link = rows ? obj(rows[i]).sourceLine : String(i + 1);
+    let index: number;
+    if (link != null) {
+      index = typeof link === 'string' ? Number(link) - 1 : -1;
+      if (!Number.isInteger(index) || !source.items[index] || used.has(index)) {
+        fail(400, '复寄来源明细无效或重复，请重新选择原单');
+      }
+    } else {
+      if (hasLinks) return item;
+      // 旧草稿没有行号，只有规格唯一匹配时才沿用。
+      const matches = source.items.flatMap((old, n) =>
+        old.model === item.model && old.requestedTorque === item.requestedTorque && old.spec === item.spec ? [n] : []);
+      if (matches.length !== 1 || used.has(matches[0])) return item;
+      index = matches[0];
+    }
+    used.add(index);
+    const old = source.items[index];
+    if (old.model !== item.model || (old.productId && item.productId && old.productId !== item.productId)) return item;
+    const { categoryKey, categoryName, parameters, parameterLabels, oilType, oilAmount, weldDelay, weldTime, pressure, weldHeight } = old;
+    return { ...item, categoryKey, categoryName, parameters, parameterLabels, oilType, oilAmount, weldDelay, weldTime, pressure, weldHeight };
+  });
+}
+
 function sampleHistory(actor: SampleActor, history: SampleHistory[]) {
   const sales = canReadSampleBusiness(actor);
   return history.flatMap(entry => {
@@ -33,6 +63,13 @@ function sampleHistory(actor: SampleActor, history: SampleHistory[]) {
     if ((!sales && privateActions.has(entry.action)) || (!engineeringView(actor) && engineeringActions.has(entry.action))) {
       const { action, actorId, actorName, at, version, round, signature } = entry;
       return [{ action, actorId, actorName, at, version, round, signature }];
+    }
+    if (!engineeringView(actor) && entry.changes) {
+      const clean = (values: Record<string, unknown>) => ({
+        ...values, ...(Array.isArray(values.items) && { items: sampleItems(values.items, false) }),
+        ...(!sales && values.recipient ? { recipient: sharedRecipient(values.recipient as SampleRecipient) } : {}),
+      });
+      return [{ ...entry, changes: { before: clean(entry.changes.before), after: clean(entry.changes.after) } }];
     }
     if (!sales && entry.changes) {
       const redact = (values: Record<string, unknown>) => values.recipient
@@ -222,6 +259,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       history: [], attachments: [], business: {},
     };
     assignSampleReviewer(sample, config, lookup);
+    if (source) copyResendParameters(sample, source, body.items);
     insertSample(sample, actor, 'create');
     tasks.sync(sample, sample.createdAt);
     if (draftId) db.prepare('DELETE FROM sample_request_drafts WHERE owner=? AND id=?').run(actor.id, draftId);
@@ -277,7 +315,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const people = [...new Set([sample.creatorId, sample.intakeId, sample.salesId, sample.makerId, sample.inspectorId, sample.reviewerId])]
       .flatMap(userId => userId ? [{ id: userId, name: personName(account(userId)) ?? userId }] : []);
     return {
-      ...common, items: engineering ? sample.items : sampleItems(sample.items, false),
+      ...common, lots: sampleLots(sample), items: engineering ? sample.items : sampleItems(sample.items, false),
       recipient: canReadSampleBusiness(actor) ? recipient : sharedRecipient(recipient),
       ...(canReadSampleBusiness(actor) ? { business, followUps: followUpRecords(visibleHistory) } : {}),
       owner: task ? personName(account(task.userId)) ?? task.userId : undefined,

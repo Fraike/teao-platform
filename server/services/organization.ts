@@ -78,6 +78,14 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
     if (account.status === 'active' && !state.accountLinks.some(row => row.userId === account.id)) return account;
   }
 
+  function linkedDepartment(userId: string) {
+    const state = snapshot();
+    const link = state.accountLinks.find(row => row.userId === userId);
+    if (!link) return;
+    const employee = state.employeeByNumber.get(link.employeeNo)?.[0];
+    if (employee && accountFor(employee, state)?.id === userId) return normalize(employee.department);
+  }
+
   function departments(state = snapshot()) {
     return [...state.departments.entries()].filter(([name]) => formalDepartment(name))
       .sort(([a], [b]) => a.localeCompare(b, 'zh-CN'))
@@ -258,7 +266,7 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
   }
 
   return {
-    view, departments, scrapDepartments, link, reconcile, bindings, routingConfig, confirmedLinks: links, commitEmployeeEdit, resignationAccount,
+    view, departments, linkedDepartment, scrapDepartments, link, reconcile, bindings, routingConfig, confirmedLinks: links, commitEmployeeEdit, resignationAccount,
     employeeAccount: (id: string) => {
       const state = snapshot();
       const employee = state.active.find(row => row.id === id);

@@ -213,9 +213,10 @@ export async function fetchAllPages(path, baseParams = {}, pageSize = 100) {
 
   const data = first.data;
   // 兼容两种格式：{rows, count} 或 直接数组
-  const rows = data.rows ?? (Array.isArray(data) ? data : []);
+  const rows = data?.rows ?? (Array.isArray(data) ? data : null);
+  if (!Array.isArray(rows)) throw new Error(`获取 ${path} 第1页返回的数据无效`);
   const totalCount = Number(data.count ?? data.total ?? rows.length);
-  if (!Array.isArray(rows) || !Number.isSafeInteger(totalCount) || totalCount < rows.length) {
+  if (!Number.isSafeInteger(totalCount) || totalCount < rows.length) {
     throw new Error(`获取 ${path} 第1页返回的记录数无效`);
   }
   allRows.push(...rows);

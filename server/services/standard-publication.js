@@ -21,6 +21,7 @@ function cell(value) {
 function publicationMetadata(standard, version, options) {
   const actor = options.reviewerName || version.reviewedBy || (options.directPublish ? version.updatedBy || version.createdBy : "") || "未记录";
   return [["标准", standard.serialNo || "—"], ["版本", `V${version.versionNo}`],
+    ["标准性质", version.standardType === "temporary" ? "临时" : "受控"],
     ["客户", version.customer || "—"], ["产品型号", version.model?.trim() || "—"],
     [options.directPublish ? "发布人" : "审核人", actor]];
 }
@@ -75,11 +76,21 @@ export function buildStandardPublication(standard, version, category, options = 
 }
 
 export function splitStandardPublication(content, limit = 1900) {
-  const parts = [];let part = "", bytes = 0;
-  for (const character of content) {
-    const size = Buffer.byteLength(character, "utf8");
-    if (bytes + size > limit) { parts.push(part); part = ""; bytes = 0; }
-    part += character;bytes += size;
+  const parts = [];
+  let part = "", bytes = 0;
+  // Keep a line (in particular a material number) together when it fits in one message.
+  for (const line of String(content).split(/(?<=\n)/)) {
+    const chunks = Buffer.byteLength(line, "utf8") <= limit ? [line] : line;
+    for (const chunk of chunks) {
+      const width = Buffer.byteLength(chunk, "utf8");
+      if (bytes + width > limit) {
+        parts.push(part);
+        part = "";
+        bytes = 0;
+      }
+      part += chunk;
+      bytes += width;
+    }
   }
   if (part) parts.push(part);
   return parts;

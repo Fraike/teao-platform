@@ -11,6 +11,7 @@ export interface ProductMaterial {
   [key: string]: unknown;
 }
 export interface ProductStandardReference {
+  standardType?: 'formal' | 'temporary';
   drawingSourceNumber?:string;drawingSourceStandardId?:string;
   id: string; serialNo: string; vehicleModel?:string; customer: string; customerPartNo: string;
   model: string; categoryKey: string; categoryName: string;
@@ -51,14 +52,14 @@ export interface ProductActor { id: string; name: string; role: string; permissi
 export interface ProductListResponse { ok: boolean; data: ProductArchive[]; categories: ProductCategoryNode[]; sync: ProductSyncState; }
 export interface ProductDetailResponse {
   ok: boolean; data: ProductArchive; drawings: ProductDrawing[];
-  canManage: boolean; sync: ProductSyncState;
+  canExport?: boolean; canManage: boolean; sync: ProductSyncState;
 }
 export interface DrawingUploadProps {
   product: ProductArchive; open: boolean; onClose: () => void; onSaved: () => void;
 }
 export interface DrawingPanelProps {
   product: ProductArchive; drawings: ProductDrawing[]; standardId: string;
-  canManage: boolean; onChanged: () => void;
+  canExport?: boolean; canManage: boolean; onChanged: () => void;
 }
 export interface ProductSeriesIdentity { key: string; name: string; pending: boolean; }
 export interface ProductSeriesGroup extends ProductSeriesIdentity { products: ProductArchive[]; models: string[]; }

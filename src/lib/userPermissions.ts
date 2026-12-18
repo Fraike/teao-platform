@@ -1,5 +1,5 @@
 import { ENGINEERING_CHANGE_PERMISSION } from '../../server/shared/engineering-change-content.ts';
-import { INVENTORY_COUNT_PERMISSION } from "../../server/shared/inventory-count-access.ts";
+import { STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION } from "../../server/shared/inventory-count-access.ts";
 import { SAMPLE_ACCESS, SAMPLE_ENGINEERING, SAMPLE_SALES } from '../../server/shared/sample-access.ts';
 import { CUSTOMER_ACCOUNT_PERMISSION, CUSTOMER_ACCOUNT_TITLE } from "./customerSystemAccount.ts";
 import { assemblySchedulingAvailable } from "./navigation.ts";
@@ -15,6 +15,7 @@ export const USER_PERMISSION_SECTIONS: UserPermissionSection[] = [
       { key: "tools", label: "公共工具", description: "技术资料与生产流程查阅。" },
       { key: CUSTOMER_ACCOUNT_PERMISSION, label: `查看${CUSTOMER_ACCOUNT_TITLE}`, description: "查看全部第三方账号、打开网站和复制当前密码。" },
       { key: ENGINEERING_CHANGE_PERMISSION, label: "工程变更", description: "开放工程变更入口及已授权单据，审批按单据分派。" },
+      { key: STOCK_PERMISSION, label: "库存查询", description: "查看金蝶各仓库成品、半成品实存数量及批次库位。" },
       { key: INVENTORY_COUNT_PERMISSION, label: "库存盘点", description: "查看分派给自己的月度盘点，维护实盘和差异分析。" },
       { key: SAMPLE_ACCESS, label: "样品管理", description: "发起样品需求、查看本人发起的样品单。" },
       { key: "basic_data", label: "基础资料", description: "商品、客户、供应商与客户商品资料查询。" },

@@ -175,6 +175,8 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
       </div>}
       {recognition?.ambiguous && <Alert className={styles.inlineNotice} type="warning" showIcon
         title={'请在对应明细核对扭矩与数量：' + recognition.ambiguous} />}
+      {isEditing && status && ['pending_review', 'pending_shipment', 'in_production'].includes(status) &&
+        <Alert type="warning" showIcon title="改型号、规格、扭矩或数量后，整单回到待制作，需重新签字审核。只改收件信息保留当前进度。" />}
       {isEditing && initial.unassignedTorque && <Alert className={styles.inlineNotice} type="info"
         title={'旧单扭矩参考：' + initial.unassignedTorque} />}
       <SampleItemFields mode="request" />

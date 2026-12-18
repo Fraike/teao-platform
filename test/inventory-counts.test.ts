@@ -219,3 +219,45 @@ test('default changes apply to future tasks, and reassignment preserves draft, s
   now = new Date('2027-01-24T01:00:00Z');
   assert.equal((await store.generate()).assigneeId, replacement.id);
 });
+
+test('query aggregates all warehouses by code and unit, preserves zero, caches and marks stale failures', async () => {
+  const { createInventoryQuery } = await import('../server/services/inventory-query.ts');
+  const data = snapshot();
+  data.stock.push({ ...stock[0], unit: '箱', onHand: 0.5 });
+  const catalog = stock.map(row => ({ id: row.materialId, code: row.code, name: row.product, specification: '',
+    unit: row.unit, categoryId: row.categoryId }));
+  catalog.push({ ...catalog[0], id: 'ZERO', code: 'ZERO' });
+  let calls = 0;
+  const read = createInventoryQuery(async () => {
+    if (++calls > 1) throw new Error('offline');
+    return { ...data, at: new Date().toISOString(), catalog };
+  });
+  const [first, second] = await Promise.all([read(), read()]);
+  assert.equal(first, second);
+  assert.equal(await read(), first);
+  assert.equal(calls, 1);
+  assert.equal(first.rows.find(row => row.code === 'ZERO')?.quantity, 0);
+  assert.equal(first.rows.find(row => row.code === 'F0' && row.unit === '个')?.quantity, 104);
+  assert.equal(first.rows.find(row => row.code === 'F0' && row.unit === '箱')?.quantity, 0.5);
+  assert.equal(first.rows.filter(row => row.group === 'semi').length, 10);
+  const stale = await read(true);
+  assert.equal(stale.at, first.at);
+  assert.match(stale.warning!, /失败/);
+  assert.equal(calls, 2);
+  await assert.rejects(createInventoryQuery(async () => { throw new Error('offline'); })(), { status: 502 });
+  await assert.rejects(createInventoryQuery(async () => ({ ...data, catalog, stock: [] }))(), { status: 502 });
+});
+
+test('manual inventory refresh during a cached catalog read still refreshes the catalog once', async () => {
+  const { createInventoryQuery } = await import('../server/services/inventory-query.ts');
+  const flags: boolean[] = [];
+  const catalog = stock.map(row => ({ id: row.materialId, code: row.code, name: row.product,
+    unit: row.unit, categoryId: row.categoryId, specification: '' }));
+  const read = createInventoryQuery(async refresh => {
+    flags.push(refresh);
+    return { ...snapshot(), catalog };
+  });
+  const [, manual, repeated] = await Promise.all([read(), read(true), read(true)]);
+  assert.equal(manual, repeated);
+  assert.deepEqual(flags, [false, true]);
+});

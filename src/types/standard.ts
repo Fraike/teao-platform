@@ -259,15 +259,15 @@ export interface StandardImportPreview {
 }
 
 export const STANDARD_TYPE_LABELS: Record<StandardType, string> = {
-  formal: "正式标准",
-  temporary: "临时标准",
-  new_pending: "新增待定",
+  formal: "受控",
+  temporary: "临时",
+  new_pending: "受控",
 };
 
 export const STANDARD_TYPE_COLORS: Record<StandardType, string> = {
   formal: "green",
   temporary: "orange",
-  new_pending: "blue",
+  new_pending: "green",
 };
 
 export const STANDARD_STATUS_LABELS: Record<StandardStatus, string> = {

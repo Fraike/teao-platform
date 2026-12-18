@@ -1,3 +1,4 @@
+import { detectStandardType } from './standardImport.ts';
 import type { StandardImportRowRecord } from '../types/standardImport';
 import { firstCommentDate } from './standardCommentDate.ts';
 
@@ -50,7 +51,7 @@ export function parseSanitaryImportRows(rows: unknown[][], options: { mergedRang
     }).filter(c => c.text);
     if (/共用|暂无/.test(fields.lid_standard + fields.seat_standard)) warnings.push(`卫浴第 ${r + 1} 行含“共用/暂无”，已按原文保留，不展开引用参数。`);
     for (const c of comments.filter(c => c.fieldKey.endsWith('_length'))) warnings.push(`${c.cell} 长度含历史批注，请核对正文“${fields[c.fieldKey]}”与原始批注。`);
-    records.push({ sourceRow: r + 1, serialNo: '', customer, model, customerPartNo: '', categoryKey: 'sanitary_damper', standardType: 'formal', fields, comments });
+    records.push({ sourceRow: r + 1, serialNo: '', customer, model, customerPartNo: '', categoryKey: 'sanitary_damper', standardType: detectStandardType(row), fields, comments });
   }
   if (!records.length) errors.push('未识别到马桶座盖数据，请核查工作表及表头。');
   return { records, errors, warnings };

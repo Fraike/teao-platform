@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assessmentSubmission, blankAllocation, initialAssessment } from '../src/lib/engineeringChange.ts';
+import { assessmentSubmission, blankAllocation, initialAssessment, siteAllocation } from '../src/lib/engineeringChange.ts';
 import { materialDefaultWarehouse, workInProgressScope } from '../server/shared/engineering-change-content.ts';
 
 test('assessment sends one shared manual time and retains the individual Kingdee time and location', () => {
@@ -47,4 +47,45 @@ test('withdrawn assessment restores the original allocation and department for e
   assert.equal(values.lines[0].checkedAt, undefined);
   const manualCheckedAt = '2026-12-17T03:00:00.000Z';
   assert.deepEqual(assessmentSubmission({ ...values, manualCheckedAt }).lines, [{ ...line, checkedAt: manualCheckedAt }]);
+});
+
+test('site findings populate PMC work in progress after a no-impact assessment', () => {
+  const material = { id: 'm1', code: 'A', name: '轴芯', unit: '个' };
+  const draft = { title: '调整', materials: [] };
+  const change = {
+    id: 'test', number: 'EC-1', creator: 'eng', title: draft.title, status: 'assessment' as const,
+    version: 4, updatedAt: '', draft, history: [], records: [],
+    rounds: [{ number: 1, at: '', draft, noImpact: true, affectedMaterials: [], lines: [], note: '',
+      reviewers: [{ name: '装配部', userId: 'maker', siteCheck: { needsReview: true, kind: 'scrap' as const, lines: [
+        { materials: [material], location: '一线', batch: 'A', scrap: '2', quantity: '3', disposition: '隔离' },
+      ] } }] }],
+  };
+  const values = initialAssessment(change);
+  assert.equal(values.noImpact, false);
+  assert.deepEqual(values.materials, [material]);
+  assert.deepEqual(change.rounds[0].affectedMaterials, []);
+  const row = assessmentSubmission({ ...values, siteConfirmed: true }).lines[0];
+  assert.deepEqual([row.warehouse, row.wip, row.stock, row.scrap, row.batch], ['一线', '3', '0', '2', 'A']);
+});
+
+test('linked shop floor discrepancies stay separate from Kingdee until PMC adds extra WIP', () => {
+  const material = { id: 'm1', code: 'A', name: '轴芯', unit: '个' };
+  const draft = { title: '调整', materials: [material] };
+  const original = { ...blankAllocation('m1'), warehouseScope: '半成品仓', warehouse: '一仓', batch: 'A',
+    stock: '100', scrap: '1', sourceKind: '金蝶即时库存', source: '仓库汇总', disposition: '隔离待处理' };
+  const feedback = { linkedLine: 0, materials: [material], location: '一线', batch: 'B',
+    scrap: '2', quantity: '3', disposition: '隔离' };
+  const values = initialAssessment({
+    id: 'test', number: 'EC-1', creator: 'eng', title: draft.title, status: 'assessment',
+    version: 4, updatedAt: '', draft, history: [], records: [],
+    rounds: [{ number: 1, at: '', draft, lines: [original], note: '',
+      reviewers: [{ name: '装配部', userId: 'maker', siteCheck: { needsReview: true, kind: 'scrap', lines: [feedback] } }] }],
+  });
+  assert.equal(values.lines.length, 1);
+  values.lines.push(siteAllocation('装配部', feedback));
+  const [stock, site] = assessmentSubmission({ ...values, siteConfirmed: true }).lines;
+  assert.deepEqual([stock.stock, stock.wip, stock.batch, stock.scrap, stock.sourceKind, stock.source],
+    ['100', '0', 'A', '1', '金蝶即时库存', '仓库汇总']);
+  assert.deepEqual([site.stock, site.wip, site.batch, site.scrap, site.sourceKind, site.warehouse],
+    ['0', '3', 'B', '2', '现场盘点', '一线']);
 });

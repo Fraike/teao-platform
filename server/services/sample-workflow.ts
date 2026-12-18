@@ -1,5 +1,5 @@
 import { SAMPLE_CLOSURE_RESULTS, SAMPLE_ENGINEERING, SAMPLE_SALES, hasSampleAccess } from '../shared/sample-access.ts';
-import type { SampleAction, SampleAssignment, SampleAttachment, SampleBusiness, SampleConfig, SampleHistory, SampleItem, SampleRequest, SampleStatus } from '../../src/types/samples.ts';
+import type { SampleLot, SampleAction, SampleAssignment, SampleAttachment, SampleBusiness, SampleConfig, SampleHistory, SampleItem, SampleRequest, SampleStatus } from '../../src/types/samples.ts';
 import { fail, field, obj } from './engineering-change-rules.ts';
 import { optional, resolveSampleItems, sampleDate, sampleFollowUp, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTrackingNo } from './sample-fields.ts';
 import type { SampleProductLookup } from './sample-fields.ts';
@@ -11,6 +11,7 @@ export type SampleLookup = (id: string) => SampleActor | null | undefined;
 export interface Sample extends Omit<SampleRequest, 'salesId'> {
   id: string; number: string; version: number; round: number; status: SampleStatus;
   creatorId: string; intakeId?: string; makerId?: string; inspectorId?: string; reviewerId?: string; salesId?: string;
+  lots?: SampleLot[];
   engineeringRegistration?: boolean;
   createdAt: string; shippedOn?: string; business: SampleBusiness; attachments: SampleAttachment[]; history: SampleHistory[];
 }
@@ -30,7 +31,7 @@ export function sampleTask(sample: Sample) {
   const key = sample.status === 'in_production' ? 'pending_production' : sample.status;
   const assignments = {
     pending_intake: sample.intakeId, pending_production: sample.makerId, pending_inspection: undefined,
-    pending_review: sample.reviewerId, pending_shipment: sample.salesId, shipped: sample.salesId, completed: undefined,
+    pending_review: sample.reviewerId, pending_shipment: sample.salesId, shipped: sample.salesId, completed: undefined, cancelled: undefined,
   };
   const userId = assignments[key];
   return userId ? { key, userId, dueOn: key === 'shipped' ? sample.business.nextFollowUpOn : sample.dueOn } : undefined;
@@ -45,13 +46,10 @@ export function actionsFor(sample: Sample, actor: SampleActor): SampleAction[] {
   const admin = sampleAdmin(actor);
   const signedActor = sampleEngineer(actor) || admin;
   const result: SampleAction[] = [];
-  const initialRequestEditable = status === 'pending_intake' || (status === 'pending_production' && sample.round === 1 &&
-    !sample.history.some(entry => ['assign', 'start', 'editTechnical'].includes(entry.action)));
-  const returnedForChanges = status === 'pending_production' &&
-    sample.history.some(entry => entry.action === 'returnReview' && entry.round === sample.round - 1) &&
-    !sample.history.some(entry => entry.action === 'start' && entry.round === sample.round);
-  const canEditRequest = admin || intake || sales || actor.id === sample.creatorId;
-  if ((initialRequestEditable && canEditRequest) || (returnedForChanges && (canEditRequest || maker))) result.push('editRequest');
+  if (status === 'cancelled') return [];
+  if (!['shipped', 'completed'].includes(status) && (admin || intake || sales || maker || actor.id === sample.creatorId)) {
+    result.push('editRequest', 'scrap', 'cancel');
+  }
   if (status === 'pending_intake' && sample.intakeId === actor.id && signedActor) result.push('assign');
   if (status !== 'shipped' && status !== 'completed') {
     if (admin || intake || sales) result.push('setSchedule');
@@ -126,7 +124,7 @@ function productionSpec(item: SampleItem) {
 }
 
 export function reassignableSampleRoles(status: SampleStatus): SampleAssignment[] {
-  if (status === 'completed') return [];
+  if (status === 'completed' || status === 'cancelled') return [];
   if (status === 'pending_intake') return ['intake', 'sales'];
   if (status === 'pending_production' || status === 'in_production') return ['maker', 'sales'];
   return ['sales'];
@@ -153,6 +151,79 @@ function reassign(sample: Sample, body: Record<string, unknown>, config: SampleC
   }
 }
 
+function productionIdentity(item: SampleItem) {
+  return JSON.stringify([item.model, item.requestedTorque, item.spec]);
+}
+
+function demand(item: SampleItem) {
+  return JSON.stringify([productionIdentity(item), item.quantity]);
+}
+
+// Old signed orders have no production ledger. Derive their opening balance only once.
+export function sampleLots(sample: Sample): SampleLot[] {
+  if (sample.lots) return sample.lots;
+  const signed = sample.history.some(row => row.round === sample.round && row.signature === 'production');
+  return sample.items.map(({ model, requestedTorque, quantity = 0 }, index) => ({
+    index, model, requestedTorque, quantity, round: sample.round, produced: signed ? quantity : 0, scrapped: 0,
+  }));
+}
+
+function reviseLots(sample: Sample, previous: SampleItem[], config: SampleConfig, lookup: SampleLookup) {
+  if (JSON.stringify(previous.map(demand)) === JSON.stringify(sample.items.map(demand))) return;
+  if (['pending_inspection', 'pending_review', 'pending_shipment', 'in_production'].includes(sample.status)) {
+    resetRound(sample, config, lookup);
+  }
+  const available = new Set(sample.items.map((_, index) => index));
+  const retained = (sample.lots ?? []).filter(lot => {
+    if (lot.index === undefined) return true;
+    const prior = previous[lot.index];
+    const next = [...available].find(i => demand(sample.items[i]) === demand(prior)) ??
+      [...available].find(i => productionIdentity(sample.items[i]) === productionIdentity(prior));
+    if (next === undefined) {
+      delete lot.index;
+      return lot.produced > 0;
+    }
+    available.delete(next);
+    lot.index = next;
+    lot.quantity = sample.items[next].quantity ?? 0;
+    return true;
+  });
+  for (const index of available) {
+    const { model, requestedTorque, quantity = 0 } = sample.items[index];
+    retained.push({ index, model, requestedTorque, quantity, round: sample.round, produced: 0, scrapped: 0 });
+  }
+  sample.lots = retained;
+}
+
+function recordScrap(sample: Sample, body: Record<string, unknown>, cancel: boolean, config: SampleConfig, lookup: SampleLookup) {
+  const rows = body.scraps ?? [];
+  const lots = sampleLots(sample);
+  if (!Array.isArray(rows) || rows.length > lots.length) fail(400, '请核对报废明细');
+  let changed = false;
+  let shortage = false;
+  lots.forEach((lot, i) => {
+    const row = obj(rows[i] ?? {});
+    const count = row.count ?? 0;
+    const made = row.produced ?? lot.produced;
+    const editable = lot.index !== undefined && ['pending_production', 'in_production'].includes(sample.status);
+    if (typeof made !== 'number' || !Number.isSafeInteger(made) || made < lot.produced ||
+      (made !== lot.produced && (!editable || made > lot.quantity + lot.scrapped))) fail(400, '请核对实际已制作数量');
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > made - lot.scrapped) {
+      fail(400, '本次报废不能超过已制作且尚未报废的数量');
+    }
+    lot.produced = made;
+    lot.scrapped += count;
+    if (count) {
+      changed = true;
+      if (lot.index !== undefined && made - lot.scrapped < lot.quantity) shortage = true;
+    }
+  });
+  if (!changed && !cancel) fail(400, '请填写本次报废数量');
+  sample.lots = lots;
+  if (cancel) sample.status = 'cancelled';
+  else if (shortage && !['pending_production', 'pending_intake'].includes(sample.status)) resetRound(sample, config, lookup);
+}
+
 export function applySampleAction(sample: Sample, actor: SampleActor, action: SampleAction, body: Record<string, unknown>,
   config: SampleConfig, lookup: SampleLookup, productLookup: SampleProductLookup, today: string) {
   const note = optional(body.note, '操作说明', 1000);
@@ -165,18 +236,43 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
       assignSampleReviewer(sample, config, lookup);
       sample.status = 'pending_production';
       break;
-    case 'editRequest':
-      requestFields(sample, body, actor, lookup, productLookup);
+    case 'scrap':
+    case 'cancel':
+      field(note, action === 'cancel' ? '取消原因' : '报废原因', 1000);
+      recordScrap(sample, body, action === 'cancel', config, lookup);
       break;
+    case 'editRequest': {
+      const previous = sample.items;
+      sample.lots = sampleLots(sample);
+      requestFields(sample, body, actor, lookup, productLookup);
+      const available = new Set(previous);
+      sample.items = sample.items.map(item => {
+        const source = [...available].find(old => demand(old) === demand(item)) ??
+          [...available].find(old => productionIdentity(old) === productionIdentity(item));
+        if (!source) return item;
+        available.delete(source);
+        return { ...source, ...item };
+      });
+      reviseLots(sample, previous, config, lookup);
+      break;
+    }
     case 'editTechnical': {
-      const items = resolveSampleItems(sampleItems(body.items, true), productLookup);
+      const items = resolveSampleItems(sampleItems(body.items, true), productLookup).map((item, i) => {
+        const old = sample.items[i];
+        if (!old || productionIdentity(old) !== productionIdentity(item)) return item;
+        return { ...item, categoryKey: old.categoryKey, categoryName: old.categoryName,
+          parameters: old.parameters, parameterLabels: old.parameterLabels };
+      });
       const pending = body.resolveLegacyTorque === true ? undefined : sample.unassignedTorque;
       if (JSON.stringify(sampleItems(sample.items, true)) === JSON.stringify(items) && sample.unassignedTorque === pending) break;
-      if (['pending_review', 'pending_shipment'].includes(sample.status)) {
+      const previous = sample.items;
+      sample.lots = sampleLots(sample);
+      if (['pending_review', 'pending_shipment', 'pending_inspection'].includes(sample.status)) {
         if (!note) fail(400, '请填写技术变更原因');
         resetRound(sample, config, lookup);
       }
       sample.items = items;
+      reviseLots(sample, previous, config, lookup);
       sample.unassignedTorque = pending;
       break;
     }
@@ -199,6 +295,14 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
         fail(400, '完工签字只能记录制作结果和补填空白数量');
       }
       checkReady(items, sample.unassignedTorque);
+      if (items.some(item => !item.categoryKey)) fail(400, '请为每项样品选择产品分类');
+      sample.lots = sampleLots(sample);
+      for (const lot of sample.lots) {
+        if (lot.index === undefined) continue;
+        lot.quantity = items[lot.index].quantity!;
+        lot.produced = Math.max(lot.produced, lot.quantity + lot.scrapped);
+        if (!Number.isSafeInteger(lot.produced)) fail(400, '累计制作数量过大');
+      }
       sample.items = items.map((item, index) => ({
         ...item, productName: sample.items[index].productName, productNumber: sample.items[index].productNumber,
       }));

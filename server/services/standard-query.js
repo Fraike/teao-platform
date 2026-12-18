@@ -46,6 +46,10 @@ function filters(options) {
   const equality = {category:'category_key', status:'status', standardType:'standard_type'};
   for (const [name,column] of Object.entries(equality)) {
     const value=text(options[name],name);
+    if (name === 'standardType' && ['formal','new_pending'].includes(value)) {
+      where.push("standard_type IN ('formal','new_pending')");
+      continue;
+    }
     if (value && value !== 'all') { where.push(`${column}=@${name}`); params[name]=value; }
   }
   for (const [name,column] of Object.entries({serialNo:'standard_serial',customer:'customer',model:'model',customerPartNo:'customer_part_no',vehicleModel:'vehicle_model'})) {
@@ -63,7 +67,7 @@ function listItem(row, categoryNames, onlyPublished) {
   fields=standardBusinessFields(row.category_key,fields);
   return {
     createdById:row.created_by_id||'',id:row.standard_key,versionId:row.id,revision:row.revision,serialNo:row.standard_serial,categoryKey:row.category_key,categoryName:categoryNames.get(row.category_key)||row.category_key,
-    standardType:row.standard_type,status:row.status,versionNo:row.version_no,customer:row.customer||'',model:row.model||'',
+    standardType:row.standard_type === 'temporary' ? 'temporary' : 'formal',status:row.status,versionNo:row.version_no,customer:row.customer||'',model:row.model||'',
     customerPartNo:row.customer_part_no||'',vehicleModel:row.vehicle_model||'',fields,hasPending:Boolean(row.has_pending),
     updatedAt:row.display_updated_at,updatedBy:row.display_updated_by,
     submittedById:row.working_submitter_id||'',submittedBy:row.working_submitter||'',reviewComment:onlyPublished?'':row.review_comment||'',

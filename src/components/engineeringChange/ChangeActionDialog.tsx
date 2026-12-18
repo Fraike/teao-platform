@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Alert, Form, Input, Modal, Select, Typography } from 'antd';
+import { Alert, Form, Input, Modal, Select } from 'antd';
 import { useAuthStore } from '../../lib/authStore';
 import { allocationLabel, changeAction, changeApi, encodeChangeAttachment, errorText, scrapRows } from '../../lib/engineeringChange';
 import type { ChangePerson } from '../../lib/engineeringChange';
 import type { ChangeAction, ChangeDetail } from '../../types/engineeringChange';
-import { hasExecutedScrap, roundAffectedMaterials } from '../../../server/shared/engineering-change-content.ts';
+import type { SiteCheck } from '../../types/engineeringChange';
+import { ChangeSiteCheck } from './ChangeSiteCheck';
+import { siteMatches, hasExecutedScrap, roundAffectedMaterials } from '../../../server/shared/engineering-change-content.ts';
 import { ChangeInventoryReference } from './ChangeInventoryReference';
 import { ChangeEvidenceInput } from './ChangeEvidenceInput';
 import styles from './EngineeringChange.module.css';
@@ -30,6 +32,9 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
   const recording = action === 'record' || combined;
   const rows = recording ? scrapRows(change) : [];
   const round = change.rounds.at(-1);
+  const site = Form.useWatch<SiteCheck>('siteCheck', form);
+  const mismatch = Boolean(round && site?.kind === 'scrap' && site.lines?.some(line =>
+    Number(line?.scrap) > 0 && !siteMatches(line, round)));
   const materials = round ? roundAffectedMaterials(round) : [];
   const draftLines = Form.useWatch<{ quantity: string }[]>('lines', form);
   const reassignTask = Form.useWatch<string>('task', form);
@@ -45,6 +50,11 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
 
   async function finish(values: { lines?: { quantity: string }[]; verificationPhoto?: File; kingdeeScrapEvidence?: File; scrapRequest?: File }) {
     if (saving) return;
+    if (mismatch) {
+      onSubmit({ ...values, target: 'pmc', forcePmc: true,
+        note: ('note' in values && values.note) || '现场物料新增或数量不符，请 PMC 汇总重评' });
+      return;
+    }
     const { verificationPhoto, kingdeeScrapEvidence, scrapRequest, ...fields } = values;
     if (filing && scrapRequest) {
       setEncodingError('');
@@ -86,7 +96,7 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
     ? { lines: rows.map(row => ({ line: row.index, quantity: '' })), evidence: change.correction ? change.records.at(-1)?.evidence : '' }
     : action === 'return' ? { target: change.status === 'assessment' ? 'engineering' : 'pmc' } : {};
   const needsNote = hasDifference || ['return', 'difference', 'correct', 'reassign', 'withdrawAssessment'].includes(action);
-  const okText = filing ? '提交会签' : action === 'approve' ? '确认通过' : combined ? '提交报废' : changeAction[action];
+  const okText = mismatch ? '退回 PMC' : filing ? '提交会签' : action === 'approve' ? '确认通过' : combined ? '提交报废' : changeAction[action];
 
   return <Modal open title={changeAction[action]} width={recording || legacyProof ? 900 : 600}
     okText={okText} cancelText="取消" onCancel={onClose} onOk={() => form.submit()}
@@ -96,7 +106,9 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
       {reviewTasks.length > 1 && <Form.Item name="task" label="本次处理的会签部门" rules={[{ required: true }]}>
         <Select options={reviewTasks.map(row => ({ value: row.key, label: row.title }))} placeholder="选择会签部门" />
       </Form.Item>}
-      {action === 'approve' && <Typography.Paragraph>确认通过本次会签？</Typography.Paragraph>}
+      {round && reviewTasks.length > 0 && <ChangeSiteCheck round={round} changeId={change.id} value={site}
+        department={round.reviewers[Number((reassignTask ?? (reviewTasks.length === 1 ? reviewTasks[0].key : '')).split(':')[1])]?.name}
+        mismatch={mismatch} />}
       {recording && <>
         {action === 'record' && <ChangeInventoryReference changeId={change.id}
           materials={materials.filter(material => rows.some(row => row.materialId === material.id))} />}
@@ -117,7 +129,7 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
           <Input.TextArea rows={3} maxLength={2000} />
         </Form.Item>}
       </>}
-      {action === 'return' && change.status === 'review' && <Form.Item name="target" label="退回给">
+      {!mismatch && action === 'return' && change.status === 'review' && <Form.Item name="target" label="退回给">
         <Select options={[
           { label: 'PMC 修正评估', value: 'pmc' },
           { label: '工程修改申请', value: 'engineering', disabled: change.records.length > 0 },

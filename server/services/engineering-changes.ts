@@ -3,6 +3,7 @@ import { createChangeAttachmentStore } from './engineering-change-attachments.ts
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ChangeAction, ChangeConfig, ChangeDelivery, ChangeListItem, ChangeReminderTarget, ChangeSummary, ChangeTask, EngineeringChange } from '../../src/types/engineeringChange.ts';
+import { closureContent } from './change-closure.ts';
 import { applyAction, readConfig, scrapDepartmentIssue, scrapMemberIds } from './engineering-change-actions.ts';
 import type { LookupUser, ScrapDepartments } from './engineering-change-actions.ts';
 import { actions, assigned, canSubmit, fail, field, latestRound, obj, readDraft, reassignableTasks, tasks } from './engineering-change-rules.ts';
@@ -33,7 +34,7 @@ const visibleChange = `(json_extract(c.body,'$.status') <> 'draft'
 
 export function createEngineeringChangeStore(db: Database.Database, lookup: LookupUser,
   effectiveConfig: (config: ChangeConfig | null) => ChangeConfig | null = config => config,
-  routesManaged = () => false, scrapDepartments: ScrapDepartments = () => []) {
+  routesManaged = () => false, scrapDepartments: ScrapDepartments = () => [], departmentOf: (id: string) => string | undefined = () => undefined) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS engineering_changes (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL,
@@ -189,6 +190,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     }
     const now = new Date().toISOString();
     const files = body.action === 'save' ? attachments.update(change, body) : undefined;
+    const wasClosed = change.status === 'closed';
     const note = applyAction(change, actor, body, now, lookup, routingConfig, scrapDepartments);
     if (body.action === 'fileScrapRequest') {
       const round = latestRound(change);
@@ -217,6 +219,17 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     save(change);
     syncTasks(change, action, note, actor.id);
     if (action === 'submit') queueCopyMessages(change, now);
+    if (!wasClosed && change.status === 'closed') {
+      const author = change.history.find(event => event.actor === change.creator)?.name ?? change.creator;
+      let department: string | undefined;
+      try { department = departmentOf(change.creator); }
+      catch { console.warn('[engineering-change] 结案时无法读取发起部门'); }
+      const content = closureContent(change, author, department);
+      db.prepare(`INSERT OR IGNORE INTO engineering_change_messages
+        (key,changeId,userId,task,generation,event,content,status,at)
+        VALUES (?, ?, '特澳内部群', 'closure', '1', 'closure', ?, 'queued', ?)`)
+        .run('closure:' + id, id, content, now);
+    }
     return change;
   });
 
@@ -344,6 +357,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   const claimMessage = claimTransaction.immediate;
 
   function messageCurrent(message: ChangeMessage) {
+    if (message.task === 'closure') return load(message.changeId)?.status === 'closed';
     if (message.task === 'pauseFiling') {
       const change = load(message.changeId);
       return change?.status === 'assessment' && String(change.rounds.length) === message.generation &&
@@ -358,6 +372,23 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       .get(message.changeId, message.task, message.userId, message.generation));
   }
 
+  const retryClosure = db.transaction((actor: Actor, id: string, input: unknown) => {
+    if (actor.role !== 'admin') fail(403, '仅管理员可补发结案公告');
+    if (get(actor, id).status !== 'closed') fail(409, '单据尚未结案');
+    const body = obj(input);
+    const row = db.prepare("SELECT * FROM engineering_change_messages WHERE changeId=? AND event='closure' ORDER BY rowid DESC LIMIT 1")
+      .get(id) as (ChangeMessage & { status: string }) | undefined;
+    if (!row || row.generation !== body.generation || !['uncertain', 'failed', 'group_unverified', 'link_unconfigured', 'disabled'].includes(row.status)) {
+      fail(409, '投递记录已更新或无需补发，请刷新');
+    }
+    if (row.status === 'uncertain' && body.verified !== true) fail(400, '请先核实特澳内部群未收到公告');
+    const generation = String(Number(row.generation) + 1);
+    db.prepare(`INSERT INTO engineering_change_messages
+      (key,changeId,userId,task,generation,event,content,status,at,actorId)
+      VALUES (?, ?, ?, 'closure', ?, 'closure', ?, 'queued', ?, ?)`)
+      .run('closure:' + id + ':' + generation, id, row.userId, generation, row.content, new Date().toISOString(), actor.id);
+  }).immediate;
+
   function finishMessage(key: string, status: string, failureReason?: string) {
     db.prepare("UPDATE engineering_change_messages SET status=?, failureReason=? WHERE key=? AND status='sending'").run(status, failureReason ?? null, key);
   }
@@ -369,5 +400,5 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const attachment = (actor: Actor, id: string, fileId: string) => attachments.content(get(actor, id), fileId);
 
-  return { create, openDraft, get, detail, attachment, act, remind, list, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
+  return { retryClosure, create, openDraft, get, detail, attachment, act, remind, list, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
 }

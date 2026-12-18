@@ -16,7 +16,7 @@ export interface ScheduleSnapshot {
   stock?: ScheduleStock[]; // Legacy combined snapshots.
 }
 export interface SyncProgress {running: boolean; done: number; total: number; error: string}
-export interface StockSnapshot {at: string; stock: ScheduleStock[]; categories: ProductCategoryNode[]}
+export interface StockSnapshot {at: string; stock: ScheduleStock[]; categories: ProductCategoryNode[]; catalog?: {id:string; code:string; name:string; specification:string; unit:string; categoryId:string}[]}
 
 const batchSize = 50;
 const defaultConcurrency = 4;
@@ -105,33 +105,47 @@ export async function readScheduleSnapshot(progress: SyncProgress, previous: Sch
   return {at:new Date().toISOString(),startedAt,fullAt:full ? startedAt : previous?.fullAt,orders,schema:2};
 }
 
-export async function readStockSnapshot(options?: { forInventoryCount: boolean; activeMaterialsOnly?: boolean }): Promise<StockSnapshot> {
-  const materials = options?.activeMaterialsOnly ? await fetchAllMaterials({ activeOnly: true }) :
-    await referenceData("materials",fetchAllMaterials);
-  const categories = await referenceData("categories",fetchCategories);
+export async function readStockSnapshot(options?: {
+  forInventoryCount: boolean; activeMaterialsOnly?: boolean; includeCatalog?: boolean; refreshCatalog?: boolean;
+}): Promise<StockSnapshot> {
+  let materials = options?.activeMaterialsOnly ? await fetchAllMaterials({ activeOnly: true }) :
+    await referenceData("materials", fetchAllMaterials, options?.refreshCatalog);
+  let categories = await referenceData("categories", fetchCategories, options?.refreshCatalog);
+  const balances = await fetchAllPages("/jdy/v2/scm/inventory");
+  if (options?.includeCatalog && !options.refreshCatalog) {
+    const known = new Set(materials.map(item => String(item.id)));
+    if (balances.some(row => !known.has(String(row.material_id)))) {
+      materials = await referenceData("materials", fetchAllMaterials, true);
+      categories = await referenceData("categories", fetchCategories, true);
+    }
+  }
+  if (options?.includeCatalog && !categories.length) throw new Error("金蝶商品分类为空");
   const finishedIds = new Set<string>(splitProductionMaterials(materials,categories).finishedProducts.map((m: {id:string}) => String(m.id)));
   if (!finishedIds.size && !options?.forInventoryCount) throw new Error("无法识别金蝶成品分类");
   const byId = new Map(materials.map(m => [String(m.id),m]));
-  const balances = await fetchAllPages("/jdy/v2/scm/inventory");
   const stock: ScheduleStock[] = balances.map(row => {
     const material = byId.get(String(row.material_id));
     return {
       materialId:options?.forInventoryCount ? String(row.material_id ?? "") : row.material_id,
       warehouseId:options?.forInventoryCount ? String(row.stock_id ?? "") : row.stock_id, warehouse:row.stock_name,
       ...(options?.forInventoryCount ? { specification: material?.model } : {}),
-      variant:row.aux_prop_id || "0", batch:row.batch_no || "", locationId:row.sp_id || "0", location:row.sp_name, unit:material?.base_unit_name ?? "",
+      variant:row.aux_prop_id || "0", batch:row.batch_no || "", locationId:row.sp_id || "0", location:row.sp_name, unit:(options?.includeCatalog && row.base_unit_name) || material?.base_unit_name || "",
       categoryId:String(material?.parent_id || ""), code:row.material_number, product:row.material_name, qty:quantity(row.valid_qty),
       onHand:quantity(row.qty, options?.forInventoryCount), finished:finishedIds.has(String(row.material_id)),
       restricted:!!row.valid_date || !!row.kf_date || !!row.sp_name,
     };
   });
-  const keys = stock.map(row => JSON.stringify([row.materialId,row.warehouseId,row.variant,row.batch,row.locationId]));
+  const keys = stock.map(row => JSON.stringify([row.materialId,row.warehouseId,row.variant,row.batch,row.locationId,options?.includeCatalog ? row.unit : null]));
   if (new Set(keys).size !== keys.length || stock.some(row => !row.materialId || !row.warehouseId)) throw new Error("库存包含重复或无效的明细");
-  return {at:new Date().toISOString(),stock,categories:buildProductCategoryTree(categories)};
+  const catalog = options?.includeCatalog ? materials.map(m => ({
+    id: String(m.id), code: m.number, name: m.name, specification: m.model || m.spec || '',
+    unit: m.base_unit_name, categoryId: String(m.parent_id || ''),
+  })) : undefined;
+  return {at:new Date().toISOString(),stock,categories:buildProductCategoryTree(categories), catalog};
 }
 
-async function referenceData<T>(key: string, fetchData: () => Promise<T[]>) {
-  const cached = readKingdeeCache(key);
+async function referenceData<T>(key: string, fetchData: () => Promise<T[]>, refresh = false) {
+  const cached = refresh ? null : readKingdeeCache(key);
   if (cached?.fetchedAt && Date.now()-Date.parse(cached.fetchedAt) < 86400000) return cached.data as T[];
   const rows = await fetchData();
   if (rows.length) writeKingdeeCache(key,rows);

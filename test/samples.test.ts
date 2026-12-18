@@ -105,7 +105,7 @@ test('a reviewer can make a sample and the assigned backup reviews it', () => {
     const assigned = store.create(sales, request);
     assert.equal(assigned.makerId, reviewer.id);
     assert.equal(assigned.reviewerId, backup.id);
-    const finished = store.act(reviewer, assigned.id, { action: 'finishProduction', version: assigned.version, confirm: true });
+    const finished = store.act(reviewer, assigned.id, { action: 'finishProduction', items: [{ categoryKey: 'gear_damper' }], version: assigned.version, confirm: true });
     assert.equal(finished.status, 'pending_review');
     expectStatus(() => store.act(reviewer, assigned.id, { action: 'approve', version: finished.version, confirm: true }), 403);
     expectStatus(() => store.act(backup, assigned.id, { action: 'approve', version: finished.version }), 400);
@@ -196,7 +196,7 @@ test('versioned whole-order signatures gate shipping and protect business fields
     expectStatus(() => act(maker, 'finishProduction', { items: [{ ...definition, productId: 'unknown' }, item2], note: '完成' }), 400);
     expectStatus(() => act(maker, 'finishProduction', { items: [definition, { ...item2, productId: 'P15' }], note: '完成' }), 400);
     expectStatus(() => act(maker, 'finishProduction', { items: [{ quantity: 2 }, { quantity: 3 }] }), 400);
-    const finished = act(maker, 'finishProduction', { items: [{ quantity: 2, actualTorque: '700-800', oilAmount: '0.21g' }, {}], uploads: [png] });
+    const finished = act(maker, 'finishProduction', { items: [{ categoryKey: 'gear_damper', quantity: 2, actualTorque: '700-800', oilAmount: '0.21g' }, { categoryKey: 'rack_damper' }], uploads: [png] });
     assert.equal(finished.status, 'pending_review');
     assert.equal(finished.items[0].productId, undefined);
     assert.equal(finished.items[0].quantity, 2);
@@ -220,7 +220,7 @@ test('versioned whole-order signatures gate shipping and protect business fields
     assert.equal(edited.items[1].requestedTorque, '750 gf·cm');
     assert.equal(edited.round, returned.round);
     act(maker, 'start');
-    act(maker, 'finishProduction', { note: '返工完成' });
+    act(maker, 'finishProduction', { items: [{ categoryKey: 'gear_damper' }, { categoryKey: 'rack_damper' }], note: '返工完成' });
     act(admin, 'reassignReview', { userId: backup.id, note: '请假' });
     expectStatus(() => act(reviewer, 'approve'), 403);
     expectStatus(() => act(admin, 'approve'), 403);
@@ -229,7 +229,7 @@ test('versioned whole-order signatures gate shipping and protect business fields
     expectStatus(() => act(sales, 'ship', { shippedOn: '2026-12-08' }), 403);
     assert.equal(store.detail(intake, id).history.filter(row => row.signature === 'review').length, 1);
     act(maker, 'start');
-    act(maker, 'finishProduction', { items: [{ ...definition, quantity: 3 }, item2], note: '重制完成' });
+    act(maker, 'finishProduction', { items: [{ ...definition, categoryKey: 'gear_damper', quantity: 3 }, { ...item2, categoryKey: 'gear_damper' }], note: '重制完成' });
     act(reviewer, 'approve', { confirm: true });
     assert.ok(!store.list(otherSales, { view: 'sales', page: 1 }).rows[0].actions?.includes('ship'));
     expectStatus(() => act(otherSales, 'ship', { shippedOn: '2026-12-08' }), 403);
@@ -316,7 +316,7 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     assert.equal(snapshot.dueOn, '2026-12-05');
     assert.equal(store.pending(intake).total, 0);
     assert.equal(store.pending(maker).total, 1);
-    expectStatus(() => store.act(intake, row.id, { action: 'finishProduction', version: snapshot.version, confirm: true }), 403);
+    expectStatus(() => store.act(intake, row.id, { action: 'finishProduction', items: [{ categoryKey: 'gear_damper' }], version: snapshot.version, confirm: true }), 403);
     const failures: { actorId?: string; status: string }[] = [];
     let pauseBeforeSend = false;
     const marker = fileURLToPath(import.meta.url);
@@ -366,7 +366,7 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     assert.match(store.pending(maker).data[0].title, /逾期/);
     snapshot = store.act(maker, row.id, { action: 'editTechnical', version: snapshot.version, items: [definition] });
     snapshot = store.act(maker, row.id, { action: 'start', version: snapshot.version });
-    store.act(maker, row.id, { action: 'finishProduction', version: snapshot.version, confirm: true, note: '制作完成' });
+    store.act(maker, row.id, { action: 'finishProduction', items: [{ categoryKey: 'gear_damper' }], version: snapshot.version, confirm: true, note: '制作完成' });
     await worker.drain();
     assert.equal(messages.length, 3);
     assert.match(messages[2], /待审核/);
@@ -385,7 +385,7 @@ test('workday review summaries group only current pending samples by reviewer an
     function waiting() {
       const sample = store.create(sales, { customer: '测试客户', recipient: { name: '测试人', phone: '13800138000' },
         dueOn: '2026-12-20', items: [{ model: 'RD-T015', quantity: 2 }] });
-      return store.act(intake, sample.id, { action: 'finishProduction', version: sample.version, confirm: true });
+      return store.act(intake, sample.id, { action: 'finishProduction', items: [{ categoryKey: 'gear_damper' }], version: sample.version, confirm: true });
     }
     const first = waiting();
     const second = waiting();
@@ -420,5 +420,76 @@ test('workday review summaries group only current pending samples by reviewer an
     assert.equal(summaries.length, 4);
     assert.ok(!summaries.slice(2).some(item => item.body.includes(first.id)));
     assert.ok(summaries.slice(2).some(item => item.body.includes(late.id)));
+  } finally { db.close(); }
+});
+
+test('resend binds production parameters to the original line across removal, edits and drafts', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const items = [650, 750].map(t => ({ model: 'RD-T013B', requestedTorque: t + ' gf·cm', quantity: 20 }));
+    const recipient = { name: '测试人', phone: '13800138000' };
+    const order = store.create(sales, { customer: '测试', recipient, items });
+    const sourceId = order.id;
+    const made = store.act(intake, sourceId, { action: 'finishProduction', version: order.version, confirm: true,
+      items: ['0.15g', '0.25g'].map(oilAmount => ({ categoryKey: 'gear_damper', oilAmount })) });
+    const approved = store.act(reviewer, sourceId, { action: 'approve', version: made.version, confirm: true });
+    store.act(sales, sourceId, { action: 'ship', version: approved.version, trackingNo: 'SF1234567890123' });
+    const adjusted = { ...items[1], sourceLine: '2', requestedTorque: '700 gf·cm' };
+    const draft = store.saveDraft(intake, { request: { recipient, sourceId, items: [adjusted] } });
+    const saved = store.create(intake, { ...draft.request, draftId: draft.id });
+    assert.equal(saved.items[0].oilAmount, '0.25g');
+    assert.equal(saved.items[0].requestedTorque, '700 gf·cm');
+    const legacy = store.create(intake, { sourceId, items: [items[1]] });
+    assert.equal(legacy.items[0].oilAmount, '0.25g');
+    const changed = store.create(intake, { sourceId, items: [{ ...adjusted, model: 'OTHER' }] });
+    assert.equal(changed.items[0].oilAmount, undefined);
+    expectStatus(() => store.create(intake, { sourceId, items: [adjusted, adjusted] }), 400);
+  } finally { db.close(); }
+});
+
+test('sample ledger separates replaced lots and blocks stale approval, overscrap and cancelled tasks', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const request = { customer: '测试', recipient: { name: '测试人', phone: '13800138000' },
+      items: [{ model: 'RD-T013B', quantity: 30, requestedTorque: '750 gf·cm' }, { model: 'X', quantity: 4 }] };
+    let order = store.create(sales, request);
+    const run = (who: typeof sales, action: string, data: object = {}) =>
+      order = store.act(who, order.id, { action, version: order.version, ...data });
+    const make = { confirm: true, items: [
+      { categoryKey: 'gear_damper', parameters: { gear_spec: '12齿', spring: '非法字段' } },
+      { categoryKey: 'air_pull_cord', parameters: { spring: '长', winter_test_standard: '10' } },
+    ] };
+    expectStatus(() => run(intake, 'finishProduction', { confirm: true }), 400);
+    run(intake, 'finishProduction', make);
+    assert.deepEqual(order.items[0].parameters, { gear_spec: '12齿' });
+    assert.equal(order.items[1].parameters?.spring, '长');
+    run(reviewer, 'approve', { confirm: true });
+    run(sales, 'editRequest', { ...request, customer: '改名' });
+    assert.equal(order.status, 'pending_shipment');
+    assert.ok(!JSON.stringify(order).includes('12齿'));
+    expectStatus(() => run(otherSales, 'cancel', { note: '越权' }), 403);
+    const scrap = { scraps: [{ count: 12 }], note: '客户调整规格' };
+    run(sales, 'scrap', scrap);
+    assert.equal(order.status, 'pending_production');
+    expectStatus(() => run(intake, 'scrap', { scraps: [{ count: 19 }], note: '超量' }), 400);
+    expectStatus(() => run(sales, 'ship'), 403);
+    run(intake, 'finishProduction', make);
+    assert.equal(order.lots?.[0].produced, 42);
+    request.items[0].requestedTorque = '700 gf·cm';
+    run(intake, 'editRequest', request);
+    assert.equal(order.status, 'pending_production');
+    assert.equal(order.lots?.find(l => l.index === 0)?.produced, 0);
+    assert.equal(order.lots?.find(l => l.index === undefined)?.scrapped, 12);
+    assert.equal(store.pending(reviewer).total, 0);
+    run(admin, 'cancel', { note: '客户取消', scraps: [{ count: 30 }] });
+    assert.equal(order.status, 'cancelled');
+    assert.deepEqual(order.actions, []);
+    assert.equal(store.pending(intake).total, 0);
+    assert.equal(store.list(sales, { view: 'sales', status: 'cancelled', page: 1 }).total, 1);
+    assert.equal(order.history.filter(entry => entry.signature === 'production').length, 2);
   } finally { db.close(); }
 });

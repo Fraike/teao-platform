@@ -1,5 +1,5 @@
 import { ENGINEERING_CHANGE_PERMISSION } from '../../server/shared/engineering-change-content.ts';
-import { INVENTORY_COUNT_PATH, INVENTORY_COUNT_PERMISSION } from "../../server/shared/inventory-count-access.ts";
+import { INVENTORY_COUNT_PATH, STOCK_PATH, STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION } from "../../server/shared/inventory-count-access.ts";
 import { SAMPLE_ACCESS, SAMPLE_PATH } from '../../server/shared/sample-access.ts';
 import { CUSTOMER_ACCOUNT_PATH, CUSTOMER_ACCOUNT_PERMISSION, CUSTOMER_ACCOUNT_TITLE } from "./customerSystemAccount.ts";
 import type { User } from "../types/auth";
@@ -52,6 +52,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   { key: "/production-entry", title: "装配部生产日报", description: "装配部生产日报录入与导入", category: "生产管理", group: "production", permission: "production", icon: "tool", color: "#1677ff", menu: true, dashboard: true },
   { key: "/automation-data", title: "自动化数据", description: "查询设备测试记录和产量统计", category: "生产管理", group: "production", permission: "production", icon: "chart", color: "#1677ff", menu: true, dashboard: false },
   { key: "/production-entry-injection", title: "注塑部生产日报", description: "注塑部生产日报录入与导入", category: "生产管理", group: "injection", permission: "production", icon: "tool", color: "#722ed1", menu: true, dashboard: true },
+  { key: STOCK_PATH, title: "库存查询", description: "金蝶成品、半成品实存和分仓明细", category: "生管部", group: "production-control", permission: STOCK_PERMISSION, icon: "database", color: "#1677ff", menu: true, dashboard: true },
   { key: INVENTORY_COUNT_PATH, title: "库存盘点", description: "月度抽盘、金蝶对账与差异分析", category: "生管部", group: "production-control", permission: INVENTORY_COUNT_PERMISSION, icon: "database", color: "#1677ff", menu: true, dashboard: true },
   { key: "/organization", title: "组织架构", description: "部门、在职员工与负责人", category: "人事管理", group: "hr", icon: "team", color: "#1677ff", menu: true, dashboard: true },
   { key: "/employees", title: "员工管理", description: "员工档案与合同管理", category: "人事管理", group: "hr", permission: "hr", icon: "team", color: "#eb2f96", menu: true, dashboard: true },

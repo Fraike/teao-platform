@@ -7,6 +7,7 @@ import { SampleReviewConfirm } from './SampleReviewConfirm';
 import styles from './Samples.module.css';
 
 const labels: Record<string, string> = {
+  lots: '样品台账', produced: '累计制作', scrapped: '累计报废', round: '轮次', categoryName: '产品分类', parameters: '制作规格',
   status: '状态', customer: '客户', project: '客户项目号', reason: '送样原因', dueOn: '预计送样日期',
   sampleOn: '送样日期', shippedOn: '实际寄出日', model: '需求型号', actualModel: '制作型号', partNo: '料号', spec: '需求规格',
   requestedTorque: '需求扭矩', torqueSource: '扭矩原词', actualTorque: '实制扭矩', quantity: '数量',
@@ -37,6 +38,10 @@ function fieldItems(data: object, showEmpty = false) {
 
 function describeChanges(record: Record<string, unknown>, names: Map<string, string>): string {
   return valuesFor(record).map(([key, value]) => {
+    if (key === 'parameters') {
+      const titles = record.parameterLabels as Record<string, string> | undefined;
+      return Object.entries(value).map(([name, item]) => (titles?.[name] ?? name) + '：' + item).join('\n');
+    }
     if (Array.isArray(value)) return labels[key] + '：\n' + value.map((item, index) =>
       (index + 1) + '. ' + (key === 'attachments' ? item.name : describeChanges(item, names))).join('\n');
     if (typeof value === 'object') return labels[key] + '：\n' + describeChanges(value, names);
@@ -50,7 +55,8 @@ const engineeringKeys = ['actualModel', 'partNo', 'actualTorque', 'oilType', 'oi
 function itemFields(item: SampleItem, keys: readonly (keyof SampleItem)[]) {
   return keys.map(key => {
     const value = item[key];
-    return { key, label: labels[key], children: <span className={styles.values}>
+    const label = item.categoryKey === 'sanitary_damper' && key === 'oilType' ? '使用油号' : labels[key];
+    return { key, label, children: <span className={styles.values}>
       {value == null || value === '' ? '—' : displayValue(key, value)}
     </span> };
   });
@@ -122,7 +128,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
           {inspected.actorName + ' · ' + displaySampleTime(inspected.at)}
         </Typography.Text></Space>}
         <Space wrap><Typography.Text strong>审核</Typography.Text><Typography.Text>
-          {reviewed ? reviewed.actorName + ' · ' + displaySampleTime(reviewed.at) : produced ? detail.reviewerId ? '待审核' : '待管理员安排审核人' : '制作签字后审核'}
+          {reviewed ? reviewed.actorName + ' · ' + displaySampleTime(reviewed.at) : detail.status === 'cancelled' ? '已取消' : produced ? detail.reviewerId ? '待审核' : '待管理员安排审核人' : '制作签字后审核'}
         </Typography.Text></Space>
         {confirmation.length > 0 && <Space wrap>{confirmation.map(action => action === 'approve'
           ? <SampleReviewConfirm key={detail.id} id={detail.id} detail={detail} busy={Boolean(busy)}
@@ -136,9 +142,16 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
     <Card size="small" title="样品需求">
       <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={info} />
     </Card>
+    {detail.lots?.some(lot => lot.scrapped) && <Card size="small" title="样品报废台账">
+      {detail.lots.map((lot, i) => <div key={i}>{lot.model} {lot.requestedTorque} · 第 {lot.round} 轮
+        {lot.index === undefined ? '（原需求）' : ''} · 需求 {lot.quantity} · 累计制作 {lot.produced} · 已报废 {lot.scrapped}</div>)}
+    </Card>}
     {detail.items.map((item, index) => <Card key={index} size="small" title={'样品 ' + (index + 1) + ' · ' + item.model}>
       <div className={styles.stack}>
         <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={itemFields(item, requestKeys)} />
+        {item.spec && <div>规格补充 · {item.spec}</div>}
+        {engineeringAccess && item.categoryName && <Descriptions size="small" title={item.categoryName} column={{ xs: 1, sm: 2 }}
+          items={Object.entries(item.parameters ?? {}).map(([key, children]) => ({ key, label: item.parameterLabels?.[key] ?? key, children }))} />}
         {engineeringAccess && <Descriptions title="制作参数" size="small"
           column={{ xs: 1, sm: 2 }} items={itemFields(item, item.inspection ? [...engineeringKeys, 'inspection', 'inspectionNote'] : engineeringKeys)} />}
       </div>

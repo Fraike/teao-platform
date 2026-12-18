@@ -19,6 +19,7 @@ export function wecomFailureReason(status: string, error?: unknown) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   const wecomCode = error instanceof Error && 'wecomCode' in error && Number.isInteger(error.wecomCode) ? error.wecomCode : undefined;
   const suffix = wecomCode === undefined ? '' : `（企微错误码 ${wecomCode}）`;
+  if (status === 'group_unverified') return '请管理员核实产品标准公告机器人指向特澳内部群，确认配置后补发结案公告。';
   if (status === 'unbound' || code === 'RECIPIENT_UNBOUND') return '收件人未绑定有效的企微账号，请在用户管理核对绑定。';
   if (status === 'not_configured' || code === 'APP_NOT_CONFIGURED') return '企微应用未配置，请联系管理员核对企业和应用配置。';
   if (code === 'WEBHOOK_NOT_CONFIGURED') return '生产日报群机器人未配置，请联系管理员核对生产日报的企微 Webhook。';

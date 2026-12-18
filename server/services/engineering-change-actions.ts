@@ -1,5 +1,5 @@
-import { allocationKey, applicationContent, canAccessEngineeringChanges, changeCcRecipients, draftCcUserIds, hasExecutedScrap, roundAffectedMaterials, scrapRequestDecision } from '../shared/engineering-change-content.ts';
-import type { ChangeConfig, ChangeScrapDepartmentOption, EngineeringChange } from '../../src/types/engineeringChange.ts';
+import { siteMatches, allocationKey, applicationContent, canAccessEngineeringChanges, changeCcRecipients, draftCcUserIds, hasExecutedScrap, roundAffectedMaterials, scrapRequestDecision } from '../shared/engineering-change-content.ts';
+import type { SiteCheck, ChangeConfig, ChangeScrapDepartmentOption, EngineeringChange } from '../../src/types/engineeringChange.ts';
 import {
   executed, fail, field, hasDifference, latestRound, obj, quantity, readAssessment,
   readDraft, readMaterials, reassignableTasks, tasks, units,
@@ -68,6 +68,9 @@ function startReview(change: EngineeringChange, body: Record<string, unknown>, n
   const noImpact = body.noImpact === true;
   if (noImpact && hasExecutedScrap(change)) fail(400, '已有报废记录，请核对并保留处置明细');
   const previous = change.rounds.at(-1);
+  if (previous?.reviewers.some(row => row.siteCheck?.needsReview) && body.siteConfirmed !== true) {
+    fail(400, '请确认已核对并汇总部门反馈的现场物料');
+  }
   const known = new Map([...(previous ? roundAffectedMaterials(previous) : []), ...change.draft.materials].map(row => [row.id, row]));
   const materials = noImpact ? [] : readMaterials(body.materials).map(row => known.get(row.id) ?? row);
   if (!noImpact && !materials.length) fail(400, '请选择受影响物料，或确认无受影响库存及在制品');
@@ -174,8 +177,41 @@ function reviewTarget(change: EngineeringChange, actor: Actor, task: unknown) {
   return latestRound(change).reviewers[Number(target.key.split(':')[1])];
 }
 
-function approve(change: EngineeringChange, actor: Actor, task: unknown, note: string, now: string) {
+function checkSite(change: EngineeringChange, input: unknown): SiteCheck {
+  const data = obj(input ?? {});
+  if (data.kind === 'none') return { kind: 'none', lines: [] };
+  if ((data.kind !== 'keep' && data.kind !== 'scrap') || !Array.isArray(data.lines) ||
+      !data.lines.length || data.lines.length > 100) fail(400, '请完成本部门现场物料核实');
+  const round = latestRound(change);
+  const linked = new Set(round.reviewers.flatMap(r => r.siteCheck?.lines.map(l => l.linkedLine) ?? []));
+  const lines = data.lines.map(value => {
+    const row = obj(value);
+    const materials = readMaterials(row.materials);
+    if (materials.length !== 1) fail(400, '每行请选择一种现场物料');
+    const known = roundAffectedMaterials(round).find(m => m.id === materials[0].id);
+    if (known) materials[0] = known;
+    const count = quantity(row.quantity);
+    const scrap = data.kind === 'scrap' ? quantity(row.scrap) : '0';
+    if (!units(count) || units(scrap) > units(count)) fail(400, '现场数量须大于零，拟报废不能超过现场数量');
+    const index = row.linkedLine;
+    let linkedLine: number | undefined;
+    if (index != null && units(scrap)) {
+      if (typeof index !== 'number' || !Number.isInteger(index) || !round.lines[index] || linked.has(index) ||
+        round.lines[index].materialId !== materials[0].id) fail(400, '关联明细无效或已被核实，请重新选择');
+      linked.add(index);
+      linkedLine = index;
+    }
+    return { materials, quantity: count, scrap, linkedLine, batch: field(row.batch, '批次', 120, true),
+      location: field(row.location, '现场位置', 120), disposition: field(row.disposition, '处置说明', 500) };
+  });
+  if (data.kind === 'scrap' && !lines.some(l => units(l.scrap))) fail(400, '请填写拟报废数量');
+  return { kind: data.kind, lines, needsReview: lines.some(l => units(l.scrap) && !siteMatches(l, round)) };
+}
+
+function approve(change: EngineeringChange, actor: Actor, task: unknown, note: string, now: string, input: unknown) {
   const row = reviewTarget(change, actor, task);
+  row.siteCheck = checkSite(change, input);
+  if (row.siteCheck.needsReview) fail(400, '存在新增或数量不符的现场物料，请退回 PMC 汇总');
   Object.assign(row, { decision: 'approved', note, at: now });
   if (latestRound(change).reviewers.every(item => item.decision === 'approved')) {
     if (hasDifference(change)) {
@@ -233,11 +269,15 @@ export function applyAction(change: EngineeringChange, actor: Actor, body: Recor
     }
     case 'assess': startReview(change, body, now, lookup, departments); break;
     case 'fileScrapRequest': change.status = 'review'; break;
-    case 'approve': return approve(change, actor, body.task, note, now);
+    case 'approve': return approve(change, actor, body.task, note, now, body.siteCheck);
     case 'return': {
       if (body.target === 'engineering' && change.records.length) fail(400, '已有报废执行记录，请退回 PMC 修正处置方案');
       const row = change.status === 'review' ? reviewTarget(change, actor, body.task) : undefined;
-      if (row) Object.assign(row, { decision: 'returned', note, at: now });
+      if (row) {
+        row.siteCheck = checkSite(change, body.siteCheck);
+        if (row.siteCheck.needsReview && body.target !== 'pmc') fail(400, '新增或变动的现场报废物料须退回 PMC');
+        Object.assign(row, { decision: 'returned', note, at: now });
+      }
       change.status = change.status === 'assessment' || body.target === 'engineering' ? 'draft' : 'assessment';
       return row ? `${row.name} · ${note}` : note;
     }

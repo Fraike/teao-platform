@@ -1,5 +1,5 @@
 import { ENGINEERING_CHANGE_PERMISSION } from '../shared/engineering-change-content.ts';
-import { INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
+import { STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
 import { SAMPLE_PERMISSIONS } from '../shared/sample-access.ts';
 import { planWecomDirectoryImport, suggestWecomBinding, validateWecomBinding, writeWecomDirectory } from './wecom-directory.ts';
 import fs from "node:fs";
@@ -43,7 +43,7 @@ if (isPlaceholderSecret) {
 const SESSION_DURATION_SECONDS = 15 * 24 * 60 * 60;
 
 const DEFAULT_PERMISSIONS = ["business", "production", "tools"];
-const ALL_PERMISSIONS = [ENGINEERING_CHANGE_PERMISSION, INVENTORY_COUNT_PERMISSION, "business", "production", "production_import", "production_schedule", "hr", "tools", "admin", "basic_data", "engineering", "engineering_submit", "engineering_maintain", "engineering_review", "engineering_retire", "product_drawing_manage", "customer_accounts_view"];
+const ALL_PERMISSIONS = [ENGINEERING_CHANGE_PERMISSION, STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION, "business", "production", "production_import", "production_schedule", "hr", "tools", "admin", "basic_data", "engineering", "engineering_submit", "engineering_maintain", "engineering_review", "engineering_retire", "product_drawing_manage", "customer_accounts_view"];
 
 const userMutex = createMutex();
 

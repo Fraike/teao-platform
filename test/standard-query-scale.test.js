@@ -51,5 +51,13 @@ try{
  assert.equal(s.listStandardPage(crossSearch).data[0].categoryKey,'gear_damper');
  assert.equal(s.listStandardPage({...crossSearch,page:2}).data[0].categoryKey,'barrel_damper');
  assert.equal(s.listStandardPage({search:'跨分类客户'}).total,3);
+ const legacy=s.createStandard({...input,serialNo:'LEGACY-9'},a);
+ const legacyId=legacy.versions[0].id;
+ s.getDB().prepare("UPDATE product_standard_versions SET standard_type='new_pending' WHERE id=?").run(legacyId);
+ const oldTypes=s.listStandardPage({standardType:'formal',search:'LEGACY-9'});
+ assert.equal(oldTypes.total,1);
+ assert.equal(oldTypes.data[0].standardType,'formal');
+ assert.equal(s.listStandardPage({standardType:'temporary',search:'LEGACY-9'}).total,0);
+ assert.equal(s.getDB().prepare('SELECT standard_type FROM product_standard_versions WHERE id=?').get(legacyId).standard_type,'new_pending');
  console.log('standard SQL pagination, view permissions, filters, notifications and invalidation passed');
 }finally{s.closeDB();}

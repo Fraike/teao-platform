@@ -1,3 +1,4 @@
+import { siteSummary } from '../../server/shared/engineering-change-content.ts';
 import type { ChangeDetail, ChangeRound } from '../types/engineeringChange.ts';
 import { allocationLabel, changeStatus, changeTime } from './engineeringChange';
 import { allocationSource, applicationContent, roundAffectedMaterials } from '../../server/shared/engineering-change-content.ts';
@@ -26,7 +27,7 @@ function roundText(round: ChangeRound, name: (id: string) => string, currentCont
     ...round.withdrawal ? [[name(round.withdrawal.actor), changeTime(round.withdrawal.at), round.withdrawal.note].join(' · ')] :
       round.reviewers.map(row => [row.name, name(row.userId),
       row.decision === 'approved' ? '已通过' : row.decision === 'returned' ? '已退回' : '未审批',
-      row.at && changeTime(row.at), row.note].filter(Boolean).join(' · ')),
+      row.at && changeTime(row.at), siteSummary(row.siteCheck), row.note].filter(Boolean).join(' · ')),
   ]);
 }
 

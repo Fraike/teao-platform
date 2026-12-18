@@ -31,7 +31,7 @@ function fixture(lookup = id => ({ id, name: id, status: 'active', permissions: 
   store.configure(admin, { pmc: 'pmc', warehouse: 'wh', departments: [{ name: '品质', userId: 'qa' }, { name: '生产', userId: 'prod' }] });
   let doc = store.create(eng, { draft: { title: '待补充' } });
   function act(actor, action, data = {}) {
-    doc = store.act(actor, doc.id, { action, version: doc.version,
+    doc = store.act(actor, doc.id, { siteCheck: { kind: 'none' }, action, version: doc.version,
       ...(action === 'assess' ? { scrapDepartment: '装配部' } : {}), ...data });
     if (autoFile && action === 'assess' && doc.status === 'quality') {
       doc = store.act(quality, doc.id, { action: 'fileScrapRequest', version: doc.version, scrapRequest: proof.kingdeeScrapEvidence });
@@ -277,7 +277,7 @@ test('historical parallel return and reassignment preserve existing behavior', (
   assert.equal(store.pending(other).total, 1);
   assert.equal(store.messageCurrent(messages[1]), false);
   assert.equal(store.messageCurrent(messages[2]), true);
-  assert.throws(() => store.act(qa, review.id, { action: 'approve', version: current().version }), { status: 404 });
+  assert.throws(() => store.act(qa, review.id, { siteCheck: { kind: 'none' }, action: 'approve', version: current().version }), { status: 404 });
   act(other, 'return', { note: '需补设计资料', target: 'engineering' });
   assert.equal(store.pending(prod).total, 0);
   assert.equal(store.pending(eng).total, 1);
@@ -334,7 +334,7 @@ test('a short application can be submitted, copied and approved without inventor
   store.configure(admin, { pmc: 'pmc', warehouse: 'wh', departments: [{ name: '品质', userId: 'qa' }] });
   let doc = store.create(eng, { draft: { title: '待补充' } });
   const act = (actor, action, data = {}) => {
-    doc = store.act(actor, doc.id, { action, version: doc.version, ...data });
+    doc = store.act(actor, doc.id, { siteCheck: { kind: 'none' }, action, version: doc.version, ...data });
   };
   function save(recipient) {
     act(eng, 'save', { draft: { title: '调整扭矩', content: '库存用完后切换规格', ccUserId: recipient, routing: { departments: ['品质'] } } });
@@ -368,7 +368,7 @@ test('multi-copy keeps existing deliveries, revokes removed readers and queues o
   store.configure(admin, { pmc: 'pmc', warehouse: 'wh', departments: [{ name: '品质', userId: 'qa' }] });
   let doc = store.create(eng, { draft: { title: '待补充' } });
   const act = (actor, action, data = {}) => {
-    doc = store.act(actor, doc.id, { action, version: doc.version, ...data });
+    doc = store.act(actor, doc.id, { siteCheck: { kind: 'none' }, action, version: doc.version, ...data });
   };
   function submit(recipients) {
     act(eng, 'save', { draft: { title: '扭矩调整', content: '新规格', routing: { departments: ['品质'] }, ...recipients } });
@@ -408,7 +408,7 @@ test('the applicant chooses departments and may assign the same person to PMC an
   store.configure(admin, { pmc: pmc.id, warehouse: pmc.id, departments });
   let doc = store.create(eng, { draft: { title: '待补充' } });
   const act = (actor, action, data = {}) => {
-    doc = store.act(actor, doc.id, { action, version: doc.version, ...data });
+    doc = store.act(actor, doc.id, { siteCheck: { kind: 'none' }, action, version: doc.version, ...data });
     return doc;
   };
   const draft = { title: '扭矩变更', content: '旧库存报废', materials: [engineeringMaterial] };
@@ -466,7 +466,7 @@ test('three ordered departments receive one task each in turn, including future 
     title: '顺序会签', content: '无库存影响', routing: { departments: ['采购', '生产', '品质'] },
   } });
   function act(actor, action, values = {}) {
-    doc = store.act(actor, doc.id, { version: doc.version, action, ...values });
+    doc = store.act(actor, doc.id, { siteCheck: { kind: 'none' }, version: doc.version, action, ...values });
     return doc;
   }
   act(pmc, 'assess', { noImpact: true, note: '无需报废' });
@@ -482,7 +482,7 @@ test('three ordered departments receive one task each in turn, including future 
   act(prod, 'approve');
   assert.deepEqual(store.detail(changeOwner, doc.id).tasks.map(task => task.userId), ['qa-alt']);
   assert.equal(act({ id:'qa-alt' }, 'approve').status, 'closed');
-  assert.deepEqual(store.detail(changeOwner, doc.id).deliveries.map(row => row.userId).sort(), ['buyer', 'pmc', 'prod', 'qa-alt']);
+  assert.deepEqual(store.detail(changeOwner, doc.id).deliveries.map(row => row.userId).sort(), ['buyer', 'pmc', 'prod', 'qa-alt', '特澳内部群']);
   db.close();
 });
 
@@ -656,4 +656,60 @@ test('recall notifies the reassigned filer once and cancels stale notices after 
   await worker.drain();
   assert.equal(sent.filter(row => row.content.includes('暂停开单')).length, 1);
   assert.equal(sent.filter(row => row.content.includes('待开具报废申请单')).length, 0);
+});
+
+test('department reconciliation requires site evidence and explicit PMC review of variances', () => {
+  const { act, store, current, db } = fixture();
+  const site = { materials: [engineeringMaterial], location: '一线', batch: 'A', quantity: '2', scrap: '2', disposition: '隔离' };
+  const check = { kind: 'scrap', lines: [site] };
+  assess(act, '0');
+  assert.throws(() => act(qa, 'approve', { siteCheck: undefined }), { status: 400 });
+  assert.throws(() => act(qa, 'approve', { siteCheck: check }), /退回 PMC/);
+  assert.throws(() => act(qa, 'return', { siteCheck: check, target: 'engineering', note: '漏报' }), /退回 PMC/);
+  const pending = act(qa, 'return', { siteCheck: check, target: 'pmc', note: '漏报' });
+  assert.equal(pending.status, 'assessment');
+  assert.equal(store.pending(pmc).total, 1);
+  assert.throws(() => assess(act, '2'), /汇总/);
+  const updated = assess((actor, action, data) => act(actor, action, { ...data, siteConfirmed: true }), '2');
+  assert.ok(updated.rounds[1].scrapRequest);
+  const matched = { kind: 'scrap', lines: [{ ...site, linkedLine: 0 }] };
+  assert.throws(() => act(qa, 'approve', { siteCheck: { kind: 'scrap', lines: [{ ...site, scrap: '1', linkedLine: 0 }] } }), /退回 PMC/);
+  act(qa, 'approve', { siteCheck: matched });
+  assert.throws(() => act(prod, 'approve', { siteCheck: matched }), /已被核实/);
+  act(prod, 'approve', { siteCheck: { kind: 'keep', lines: [{ ...site, disposition: '返工' }] } });
+  assert.equal(current().rounds[1].reviewers[1].siteCheck.lines[0].scrap, '0');
+  assert.equal(current().rounds[1].lines.length, 1);
+  assert.equal(current().status, 'scrap');
+  db.close();
+});
+
+test('closure is atomic, only sent once and uncertain results require verified admin retry', async () => {
+  const { createChangeNotificationWorker } = await import('../server/services/engineering-change-notifications.ts');
+  const { act, store, current, db } = fixture();
+  store.configure(admin, { ...store.config(), origin: 'https://test.invalid' });
+  assess(act, '0');
+  act(qa, 'approve');
+  act(prod, 'approve');
+  const id = current().id;
+  const notices = [];
+  const worker = createChangeNotificationWorker(store, () => null, async () => {}, undefined, async (content, current) => {
+    assert.ok(current());
+    notices.push(content);
+    if (notices.length === 1) throw new Error('timeout');
+  });
+  await Promise.all([worker.drain(), worker.drain()]);
+  assert.equal(store.detail(admin, id).change.status, 'closed');
+  assert.equal(store.detail(admin, id).deliveries[0].status, 'uncertain');
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /变更前：A.*变更后：B.*下一批.*已结案.*https:\/\/test.invalid/s);
+  assert.throws(() => store.retryClosure(eng, id, { generation: '1', verified: true }), { status: 403 });
+  assert.throws(() => store.retryClosure(admin, id, { generation: '1' }), { status: 400 });
+  store.retryClosure(admin, id, { generation: '1', verified: true });
+  assert.throws(() => store.retryClosure(admin, id, { generation: '1', verified: true }), { status: 409 });
+  await worker.drain();
+  await worker.drain();
+  assert.equal(notices.length, 2);
+  assert.equal(store.detail(admin, id).deliveries[0].status, 'sent');
+  assert.throws(() => store.retryClosure(admin, id, { generation: '2', verified: true }), { status: 409 });
+  db.close();
 });

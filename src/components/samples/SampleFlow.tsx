@@ -12,6 +12,7 @@ const steps = [
 ];
 
 function FlowSteps({ status }: { status?: SampleStatus }) {
+  if (status === 'cancelled') return <strong>已取消，流程已终止</strong>;
   const current = steps.findIndex(step => step.key === (status ? SAMPLE_STAGES[status] : 'draft'));
   return <>
     <ol className={styles.flowSteps}>

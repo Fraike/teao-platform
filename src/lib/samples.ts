@@ -1,3 +1,4 @@
+import { standardCategoryKey } from '../../server/shared/product-classification.ts';
 import { api } from './api';
 import type { SampleAction, SampleConfig, SampleDetail, SampleDraft, SampleDraftInput, SampleListRow, SampleOptions, SampleProduct, SampleRequest, SampleSettings, SampleSettingsInput } from '../types/samples';
 import type { SampleHistoryDetail } from '../types/sampleHistory';
@@ -33,7 +34,8 @@ export function sampleModelOptions(products: ProductArchive[]): SampleModelOptio
   for (const product of products) {
     for (const model of finishedProductModelNames(product)) {
       const candidates = byModel.get(model) ?? new Map<string, SampleProduct>();
-      candidates.set(product.id, { id: product.id, name: product.name, number: product.internalNumber, model: product.model });
+      candidates.set(product.id, { id: product.id, name: product.name, number: product.internalNumber, model: product.model,
+        categoryKeys: [standardCategoryKey(product.categoryId, product.category), ...(product.standards ?? []).map(s => s.categoryKey)].filter(Boolean) });
       byModel.set(model, candidates);
     }
   }

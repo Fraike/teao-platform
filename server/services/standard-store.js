@@ -1,6 +1,6 @@
 import { canMaintainStandards } from "./standard-maintenance.ts";
 import { greaseCategoryFields, validateGreaseAmount } from "../shared/standard-grease.ts";
-import { STANDARD_CATEGORY_NAMES } from "../shared/product-classification.ts";
+import { CATEGORY_SEED } from "../shared/standard-categories.ts";
 import { initializeRetirementSchema } from "./standard-retirement-schema.js";
 import { resolveStandardImportStatus } from "./standard-source-policy.js";
 import { listStandardPage, getStandardQueryVersion, listPendingStandardNotifications } from "./standard-query.js";
@@ -34,122 +34,12 @@ export const STANDARD_TYPES = {
 };
 
 const STANDARD_TYPE_LABELS = {
-  [STANDARD_TYPES.FORMAL]: "正式标准",
-  [STANDARD_TYPES.TEMPORARY]: "临时标准",
-  [STANDARD_TYPES.NEW_PENDING]: "新增待定",
+  [STANDARD_TYPES.FORMAL]: "受控",
+  [STANDARD_TYPES.TEMPORARY]: "临时",
+  [STANDARD_TYPES.NEW_PENDING]: "受控",
 };
 
 // 首期 4 个分类的字段模板（每个分类的规格属性/列名不同）
-const CATEGORY_SEED = [
-  {
-    key: "gear_damper",
-    name: STANDARD_CATEGORY_NAMES.gear_damper,
-    fields: [
-      { key: "torque_standard", label: "扭矩标准" },
-      { key: "test_standard", label: "夏季／常规测试标准gf.cm" },
-      { key: "winter_test_standard", label: "冬季测试标准" },
-      { key: "marking", label: "打点颜色/喷码" },
-      { key: "gear_spec", label: "齿轮规格" },
-      { key: "remark", label: "备注" },
-      { key: "import_note", label: "附加说明" },
-    ],
-  },
-  {
-    key: "barrel_damper",
-    name: STANDARD_CATEGORY_NAMES.barrel_damper,
-    fields: [
-      { key: "torque_standard", label: "扭矩标准" },
-      { key: "test_standard", label: "夏季／常规测试标准" },
-      { key: "winter_test_standard", label: "冬季测试标准" },
-      { key: "marking", label: "打点颜色/喷码" },
-      { key: "rib_return", label: "筋条是否归位" },
-      { key: "remark", label: "备注" },
-      { key: "import_note", label: "附加说明" },
-    ],
-  },
-  {
-    key: "rack_damper",
-    name: STANDARD_CATEGORY_NAMES.rack_damper,
-    fields: [
-      { key: "torque_standard", label: "扭矩标准" },
-      { key: "test_standard", label: "夏季／常规测试标准" },
-      { key: "winter_test_standard", label: "冬季测试标准" },
-      { key: "marking", label: "打码" },
-      { key: "torque_direction", label: "扭矩方向" },
-      { key: "lock_direction", label: "装锁方向" },
-      { key: "remark", label: "备注" },
-      { key: "import_note", label: "附加说明" },
-    ],
-  },
-  {
-    key: "lock_sync",
-    name: STANDARD_CATEGORY_NAMES.lock_sync,
-    fields: [
-      { key: "torque_standard", label: "扭矩标准" },
-      { key: "test_standard", label: "夏季／常规测试标准" },
-      { key: "winter_test_standard", label: "冬季测试标准" },
-      { key: "marking", label: "打点颜色" },
-      { key: "spring", label: "弹簧" },
-      { key: "remark", label: "备注" },
-      { key: "import_note", label: "附加说明" },
-    ],
-  },
-  {
-    key: "air_pull_cord",
-    name: STANDARD_CATEGORY_NAMES.air_pull_cord,
-    fields: [
-      { key: "torque_standard", label: "扭矩标准" },
-      { key: "test_standard", label: "夏季／常规测试标准" },
-      { key: "winter_test_standard", label: "冬季测试标准" },
-      { key: "marking", label: "喷码" },
-      { key: "clip", label: "扣件" },
-      { key: "seat", label: "下座" },
-      { key: "axis_core", label: "轴芯" },
-      { key: "spring", label: "弹簧" },
-      { key: "pull_cord", label: "拉绳" },
-      { key: "remark", label: "备注" },
-      { key: "import_note", label: "附加说明" },
-    ],
-  },
-  {
-    key: "air_pull_handle",
-    name: STANDARD_CATEGORY_NAMES.air_pull_handle,
-    fields: [
-      { key: "torque_standard", label: "扭矩标准" },
-      { key: "test_standard", label: "夏季／常规测试标准" },
-      { key: "winter_test_standard", label: "冬季测试标准" },
-      { key: "marking", label: "喷码" },
-      { key: "material", label: "物料" },
-      { key: "remark", label: "备注" },
-      { key: "import_note", label: "附加说明" },
-    ],
-  },
-  {
-    key: "sanitary_damper",
-    name: STANDARD_CATEGORY_NAMES.sanitary_damper,
-    fields: [
-      { key: "customer_model", label: "客户型号", group: "基本信息" },
-      { key: "part_type", label: "产品部位", group: "基本信息", variant: "component" },
-      ...[
-        ["product_standard", "产品标准"], ["actual_torque", "实际扭矩（kg，原表）"],
-        ["oil_no", "使用油号"], ["fall_time", "下落时间"], ["step", "下座台阶"],
-        ["length", "产品长度"], ["marking", "印字"],
-      ].map(([key, label]) => ({ key, label, group: "产品参数", variant: "component" })),
-      ...[ ["lid", "盖", "盖标准"], ["seat", "座垫", "座垫标准"] ].flatMap(([prefix, name, group]) => [
-        { key: `${prefix}_standard`, label: `${name}·标准`, variant: "paired", group },
-        { key: `${prefix}_torque`, label: `${name}·实际扭矩（kg，原表）`, variant: "paired", group },
-        { key: `${prefix}_oil`, label: `${name}·使用油号`, variant: "paired", group },
-        { key: `${prefix}_fall_time`, label: `${name}·下落时间`, variant: "paired", group },
-        { key: `${prefix}_step`, label: `${name}·下座台阶`, variant: "paired", group },
-        { key: `${prefix}_length`, label: `${name}·产品长度`, variant: "paired", group },
-        { key: `${prefix}_marking`, label: `${name}·印字`, variant: "paired", group },
-      ]),
-      { key: "remark", label: "公共备注", group: "公共说明" },
-      { key: "import_note", label: "来源附加说明", group: "公共说明" },
-    ],
-  },
-];
-
 let db = null;
 let changeSeq = 0;
 const importPreviews = new Map();
@@ -366,6 +256,10 @@ function isValidCategory(key) {
   return CATEGORY_SEED.some((c) => c.key === key);
 }
 
+function normalizeStandardType(type) {
+  return type === STANDARD_TYPES.TEMPORARY ? type : STANDARD_TYPES.FORMAL;
+}
+
 function isValidStandardType(type) {
   return Object.values(STANDARD_TYPES).includes(type);
 }
@@ -414,7 +308,7 @@ function versionToRow(row) {
     vehicleModel: row.vehicle_model || "",
     categoryKey: row.category_key,
     categoryName: categoryName(row.category_key),
-    standardType: row.standard_type,
+    standardType: normalizeStandardType(row.standard_type),
     fields: standardBusinessFields(row.category_key, parseFields(row.fields)),
     status: row.status,
     reviewComment: row.review_comment || "",
@@ -600,7 +494,7 @@ export function createStandard(data, user) {
   const categoryKey = String(data.categoryKey ?? "");
   if (!isValidCategory(categoryKey)) throw httpError(400, "无效的产品分类");
 
-  const standardType = isValidStandardType(data.standardType) ? data.standardType : STANDARD_TYPES.FORMAL;
+  const standardType = normalizeStandardType(data.standardType);
   const now = new Date().toISOString();
   const standardId = randomUUID();
   const versionId = randomUUID();
@@ -691,9 +585,8 @@ export function updateStandard(id, data, user) {
 
   const now = new Date().toISOString();
   const categoryKey = isValidCategory(data.categoryKey) ? data.categoryKey : standard.category_key;
-  const standardType = isValidStandardType(data.standardType)
-    ? data.standardType
-    : latest?.standard_type || STANDARD_TYPES.FORMAL;
+  const standardType = normalizeStandardType(data.standardType ?? latest?.standard_type);
+
   const customer = data.customer ?? latest?.customer ?? "";
   const model = data.model ?? latest?.model ?? "";
   if (!customer.trim()) throw httpError(400, "客户名不能为空");
@@ -709,7 +602,7 @@ export function updateStandard(id, data, user) {
   const prevModel = latest?.model ?? "";
   const prevPartNo = latest?.customer_part_no ?? "";
   const prevVehicleModel = latest?.vehicle_model ?? "";
-  const prevType = latest?.standard_type ?? STANDARD_TYPES.FORMAL;
+  const prevType = normalizeStandardType(latest?.standard_type);
 
   if (customer !== prevCustomer) changes.push({ fieldLabel: "客户名", description: diffDesc(prevCustomer, customer) });
   if (vehicleModel !== prevVehicleModel) changes.push({ fieldLabel: "项目代号", description: diffDesc(prevVehicleModel, vehicleModel) });
@@ -1030,7 +923,7 @@ export async function confirmStandardImport(records, user, token, authorize = ()
       const standardId = randomUUID(), versionId = randomUUID();
       insertStandard.run(standardId, record.serialNo, record.categoryKey, now, now);
       insertVersion.run(versionId, standardId, record.serialNo, record.customer, record.model, record.customerPartNo, record.vehicleModel,
-        record.categoryKey, record.standardType, JSON.stringify(record.fields), record.initialStatus,
+        record.categoryKey, normalizeStandardType(record.standardType), JSON.stringify(record.fields), record.initialStatus,
         actor(user).name, actor(user).id, now, now, actor(user).name, actor(user).id, record.initialStatus === STANDARD_STATUS.PUBLISHED ? now : null);
       insertSource.run(versionId,record.sourceHash,record.sourceSheet,record.sourceRow,actor(user).id,now,record.initialStatus);
       appendChange(d, standardId, { versionId, description: record.initialStatus === STANDARD_STATUS.OBSOLETE ? "依据已确认原表决定初始化为停用，保留历史" : "存量初始化导入并发布" }, user, now);

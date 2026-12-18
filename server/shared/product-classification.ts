@@ -24,6 +24,10 @@ const standardIds: Readonly<Record<string, string>> = {
   gear_damper: ids.gear, barrel_damper: ids.barrel, rack_damper: ids.rack,
   air_pull_cord: ids.cord, air_pull_handle: ids.handle, sanitary_damper: ids.sanitary,
 };
+export function standardCategoryKey(id: string, name: string) {
+  if (id === ids.sync || id === ids.lock) return 'lock_sync';
+  return Object.keys(standardIds).find(key => standardIds[key] === id) ?? STANDARD_CATEGORY_ALIASES[name];
+}
 const fallback = [
   { id: ids.finished, name: '成品', children: [
     [ids.gear, '齿轮阻尼器'], [ids.barrel, '圆筒阻尼器'], [ids.rack, '齿条阻尼器'],

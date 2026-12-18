@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Form, Input, Modal, Select, Typography, Upload } from 'antd';
+import { InputNumber, Card, Alert, Button, Checkbox, Form, Input, Modal, Select, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd';
 import { encodeChangeAttachment } from '../../lib/engineeringChange';
 import { normalizeSampleTrackingNo, SAMPLE_ACTION, SAMPLE_CLOSURE_RESULTS, SAMPLE_TRACKING_PATTERN } from '../../../server/shared/sample-access.ts';
@@ -26,6 +26,30 @@ interface Props {
 function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'action' | 'options'>) {
   const form = Form.useFormInstance();
   switch (action) {
+    case 'scrap':
+    case 'cancel':
+      return <>
+        <Alert type="warning" showIcon title={action === 'cancel' ? '取消后整单终止。未制作或无需报废时，本次报废填 0。' :
+          '仅记录样品报废，不调整金蝶库存。数量不足时需重新制作并签字。'} />
+        {detail.lots?.map((lot, i) => <Card key={i} size="small"
+          title={[lot.index === undefined ? '原需求' : '样品 ' + (lot.index + 1), lot.model, lot.requestedTorque].filter(Boolean).join(' · ')}>
+          需求数量 {lot.quantity} · 累计报废 {lot.scrapped}
+          <div className={styles.grid}>
+            <Form.Item label="实际已制作（累计）" name={['scraps', i, 'produced']} initialValue={lot.produced}>
+              <InputNumber min={lot.produced} max={Math.max(lot.produced, lot.quantity + lot.scrapped)} precision={0}
+                readOnly={lot.index === undefined || !['pending_production','in_production'].includes(detail.status)} />
+            </Form.Item>
+            <Form.Item label="本次报废" name={['scraps', i, 'count']} initialValue={0}>
+              <InputNumber min={0} precision={0} />
+            </Form.Item>
+          </div>
+        </Card>)}
+        <Form.Item name="reason" label={action === 'cancel' ? '取消及报废原因' : '报废原因'} rules={required}>
+          <Select options={['客户取消需求','客户调整规格','客户调整数量','样品测试不合格','制作异常','其他'].map(value => ({ value }))} />
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate>{() => form.getFieldValue('reason') === '其他' &&
+          <Form.Item name="note" label="具体原因" rules={[{required: true, whitespace: true}]}><Input.TextArea maxLength={1000} /></Form.Item>}</Form.Item>
+      </>;
     case 'editTechnical':
       return <>
         {statesWithSignatures.has(detail.status) && <Alert type="warning" showIcon title="保存核对结果后将回到待制作，重新完成制作签字和审核。" />}
@@ -131,6 +155,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
     shippedOn: action === 'correctShipment' ? detail.shippedOn : today(), trackingNo: detail.business?.trackingNo,
   };
   async function submit(values: Record<string, unknown>) {
+    if (action === 'scrap' || action === 'cancel') values.note = values.reason === '其他' ? values.note : values.reason;
     if (action !== 'finishProduction') { await onSubmit(values); return; }
     setUploadError('');
     setEncoding(true);
@@ -167,7 +192,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
         </Form.Item>}
         <div className={styles.itemControls}>
           <Button onClick={onClose}>取消</Button>
-          <Button type="primary" danger={action === 'returnReview'} htmlType="submit" loading={busy || encoding}>
+          <Button type="primary" danger={['returnReview', 'cancel', 'scrap'].includes(action)} htmlType="submit" loading={busy || encoding}>
             {signing ? '确认签字' : title}
           </Button>
         </div>

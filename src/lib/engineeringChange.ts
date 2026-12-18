@@ -1,5 +1,6 @@
 import { api } from './api';
-import { allocationKey, allocationWarehouse, roundAffectedMaterials, scrapExecution, workInProgressScope } from '../../server/shared/engineering-change-content.ts';
+import type { SiteLine } from '../types/engineeringChange';
+import { siteMatches, allocationKey, allocationWarehouse, roundAffectedMaterials, scrapExecution, workInProgressScope } from '../../server/shared/engineering-change-content.ts';
 import type { ChangeAction, ChangeAllocation, ChangeAssessmentLine, ChangeAssessmentValues, ChangeAttachmentInput, ChangeConfig, ChangeDetail, ChangeDraftOptions, ChangeDraft, ChangeDraftTransfer, ChangeInventoryRow, ChangeListItem, ChangeMaterial, ChangeScrapDepartmentOption, ChangeReminderTarget, ChangeStatus, ChangeSummary, EngineeringChange } from '../types/engineeringChange';
 
 const base = '/api/engineering-changes';
@@ -19,6 +20,8 @@ export const changeApi = {
     api.post<{ data: EngineeringChange }>(base, { draft, ...transfer, submit }),
   act: (change: EngineeringChange, action: ChangeAction, values: object = {}) =>
     api.post<{ data: ChangeDetail }>(`${base}/${encodeURIComponent(change.id)}/actions`, { ...values, action, version: change.version }),
+  retryClosure: (id: string, generation?: string) =>
+    api.post<{ data: ChangeDetail }>(`${base}/${encodeURIComponent(id)}/retry-closure`, { generation, verified: true }),
   remind: (id: string, target: ChangeReminderTarget) =>
     api.post<{ data: ChangeDetail }>(`${base}/${encodeURIComponent(id)}/remind`, {
       task: target.key, userId: target.userId, generation: target.generation,
@@ -47,7 +50,7 @@ export function encodeChangeAttachment(file: File): Promise<ChangeAttachmentInpu
 }
 
 export const changeDeliveryStatuses: Record<string, string> = {
-  queued: '待发送', sending: '发送中', sent: '已发送', disabled: '推送已关闭', inactive: '账号已停用',
+  group_unverified: '待核实特澳内部群', queued: '待发送', sending: '发送中', sent: '已发送', disabled: '推送已关闭', inactive: '账号已停用',
   permission_missing: '未开通工程变更权限', unbound: '未绑定企微', link_unconfigured: '未设置站点地址', not_configured: '企微应用未配置',
   sample_suppressed: '样本未发送', cancelled: '待办已变化', failed: '发送失败', unknown: '送达状态未知', uncertain: '送达状态未知',
 };
@@ -88,18 +91,34 @@ export function blankAllocation(materialId: string): ChangeAssessmentLine {
   return { materialId, warehouse: '', batch: '', stock: '0', wip: '0', scrap: '0', source: '', disposition: '' };
 }
 
+export function siteAllocation(department: string, line: SiteLine): ChangeAssessmentLine {
+  return { ...blankAllocation(line.materials[0].id), warehouseScope: workInProgressScope, warehouse: line.location,
+    wip: line.quantity, batch: line.batch, scrap: line.scrap, needsScrap: true, sourceKind: '现场盘点',
+    source: department + ' · ' + line.location, disposition: '隔离待处理' };
+}
+
 export function initialAssessment(change: EngineeringChange): ChangeAssessmentValues {
   const round = change.rounds.at(-1);
-  const materials = round ? roundAffectedMaterials(round) : [];
-  const lines = (round?.lines ?? []).filter(row => materials.some(material => material.id === row.materialId)).map(row => ({
+  const materials = round ? [...roundAffectedMaterials(round)] : [];
+  const lines: ChangeAssessmentLine[] = (round?.lines ?? []).filter(row => materials.some(material => material.id === row.materialId)).map(row => ({
     ...row, checkedAt: undefined, originalWarehouse: row.warehouse,
     needsScrap: Number(row.scrap) > 0, legacyMixed: Number(row.stock) > 0 && Number(row.wip) > 0,
   }));
+  for (const reviewer of round?.reviewers ?? []) {
+    if (!reviewer.siteCheck?.needsReview || !round) continue;
+    for (const line of reviewer.siteCheck.lines) {
+      if (!Number(line.scrap) || siteMatches(line, round)) continue;
+      const material = line.materials[0];
+      if (!materials.some(m => m.id === material.id)) materials.push(material);
+      // 关联差异可能与原明细重叠，由 PMC 核对后决定是否另计在制品。
+      if (line.linkedLine == null) lines.push(siteAllocation(reviewer.name, line));
+    }
+  }
   return {
     note: round?.note ?? '',
     scrapDepartment: round?.scrapDepartment,
     materials,
-    noImpact: Boolean(round?.noImpact),
+    noImpact: Boolean(round?.noImpact && !lines.length),
     lines: [...lines, ...materials.filter(material => !lines.some(row => row.materialId === material.id)).map(material => blankAllocation(material.id))],
   };
 }

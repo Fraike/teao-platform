@@ -21,7 +21,7 @@ let store: ReturnType<typeof createEngineeringChangeStore> | undefined;
 export function engineeringChanges() {
   if (!store) {
     const organization = organizationStore();
-    store = createEngineeringChangeStore(getDB(), getUserById, organization.routingConfig, () => true, organization.scrapDepartments);
+    store = createEngineeringChangeStore(getDB(), getUserById, organization.routingConfig, () => true, organization.scrapDepartments, organization.linkedDepartment);
   }
   return store;
 }
@@ -95,7 +95,10 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
     return search(req);
   }));
   app.get(`${base}/:id/materials`, route(req => {
-    assessable(req);
+    const change = store.get(req.user, String(req.params.id));
+    if (!tasks(change).some(t => t.userId === req.user.id && (t.key === 'assessment' || t.key.startsWith('review:')))) {
+      fail(403, '当前单据未分派给你评估或会签');
+    }
     return search(req);
   }));
   app.get(`${base}/:id/scrap-departments`, route(req => {
@@ -143,6 +146,12 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
   app.post(`${base}/:id/actions`, route(req => {
     const id = String(req.params.id);
     store.act(req.user, id, req.body);
+    worker.wake();
+    return store.detail(req.user, id);
+  }));
+  app.post(`${base}/:id/retry-closure`, adminAuth, route(req => {
+    const id = String(req.params.id);
+    store.retryClosure(req.user, id, req.body);
     worker.wake();
     return store.detail(req.user, id);
   }));
