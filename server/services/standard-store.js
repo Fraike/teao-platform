@@ -464,12 +464,30 @@ export function getStandardHistory(id, { onlyPublished = false, reviewerId = "",
   return { data, total, page, pageSize };
 }
 
-function publishAdministratorChange(d, id, user, now) {
-  if (actor(user).role !== "admin") return;
+export function canPublishStandard(user) {
+  return user?.role === "admin" || Boolean(user?.status === "active" && user.id &&
+    user.permissions?.includes("engineering_submit") && user.permissions.includes("engineering_publish"));
+}
+
+function shouldPublish(data, user, latest) {
+  if (actor(user).role === "admin") return true;
+  if (data.directPublish !== true) return false;
+  if (!canPublishStandard(user)) throw httpError(403, "无直接发布权限，请刷新后重试");
+  if (data.maintenance) throw httpError(400, "直接发布和校对不能同时执行");
+  if (latest && latest.status !== STANDARD_STATUS.PUBLISHED &&
+      !(latest.status === STANDARD_STATUS.DRAFT && latest.created_by_id === user.id &&
+        latest.updated_by_id === user.id && (!latest.submitted_by_id || latest.submitted_by_id === user.id))) {
+    throw httpError(403, "仅能直接发布本人草稿或修改已发布标准，其他人的申请请按原流程审核");
+  }
+  return true;
+}
+
+function publishSavedStandard(d, id, user, now) {
+  const label = actor(user).role === "admin" ? "管理员直接发布" : "授权直接发布";
   const latest = latestVersion(d, id);
   d.prepare("UPDATE product_standard_versions SET status='archived' WHERE standard_id=? AND status='published' AND id!=?").run(id,latest.id);
-  d.prepare(`UPDATE product_standard_versions SET status='published',reviewed_by=?,reviewed_by_id=?,reviewed_at=?,published_at=?,review_comment='管理员直接发布',revision=revision+1 WHERE id=?`).run(actor(user).name,actor(user).id,now,now,latest.id);
-  appendChange(d,id,{versionId:latest.id,description:"管理员保存并直接发布，保留历史版本"},user,now);
+  d.prepare(`UPDATE product_standard_versions SET status='published',reviewed_by=?,reviewed_by_id=?,reviewed_at=?,published_at=?,review_comment=?,revision=revision+1 WHERE id=?`).run(actor(user).name,actor(user).id,now,now,label,latest.id);
+  appendChange(d,id,{versionId:latest.id,description:label + "，保留历史版本"},user,now);
   queuePublishedStandard(d, id, user, { directPublish: true });
 }
 
@@ -484,6 +502,7 @@ function queuePublishedStandard(d, id, user, options = {}) {
 
 export function createStandard(data, user) {
   validatePayload(data);
+  const publish = shouldPublish(data, user);
   if (data.maintenance === true) throw httpError(400, "校对模式仅用于修改已有发布标准，新增仍需审核");
   if (!data.customer?.trim()) throw httpError(400, "客户名不能为空");
   if (!data.model?.trim()) throw httpError(400, "产品型号不能为空");
@@ -530,7 +549,7 @@ export function createStandard(data, user) {
     );
     d.prepare("UPDATE product_standard_versions SET created_by_id = ?, updated_by_id = ? WHERE id = ?").run(actor(user).id, actor(user).id, versionId);
     appendChange(d, standardId, { description: "新增标准" }, user, now);
-    publishAdministratorChange(d,standardId,user,now);
+    if (publish) publishSavedStandard(d,standardId,user,now);
   })();
 
   return getStandard(standardId);
@@ -571,6 +590,7 @@ function updateMaintainedStandard(id, data, user) {
 
 export function updateStandard(id, data, user) {
   validatePayload(data);
+  if (data.maintenance === true && data.directPublish === true) throw httpError(400, "直接发布和校对不能同时执行");
   if (data.maintenance === true) return updateMaintainedStandard(id, data, user);
   const d = getDB();
   const standard = findStandardById(d, id);
@@ -584,6 +604,7 @@ export function updateStandard(id, data, user) {
   }
 
   const now = new Date().toISOString();
+  const publish = shouldPublish(data, user, latest);
   const categoryKey = isValidCategory(data.categoryKey) ? data.categoryKey : standard.category_key;
   const standardType = normalizeStandardType(data.standardType ?? latest?.standard_type);
 
@@ -642,7 +663,7 @@ export function updateStandard(id, data, user) {
     );
     d.prepare("UPDATE product_standard_versions SET revision = revision + 1, updated_by_id = ? WHERE id = ?").run(actor(user).id, latest.id);
     for (const change of changes) appendChange(d, standard.id, change, user, now);
-    publishAdministratorChange(d,standard.id,user,now);
+    if (publish) publishSavedStandard(d,standard.id,user,now);
     })();
     return getStandard(standard.id);
   }
@@ -666,7 +687,7 @@ export function updateStandard(id, data, user) {
       categoryKey, now, standard.id
     );
     for (const change of changes) appendChange(d, standard.id, change, user, now);
-    publishAdministratorChange(d,standard.id,user,now);
+    if (publish) publishSavedStandard(d,standard.id,user,now);
   })();
 
   return getStandard(standard.id);

@@ -137,7 +137,7 @@ export function SystemSettingsPage() {
       </div>
       <Card className={styles.card}>
         <section className={styles.row} aria-label="标准发布推送设置">
-          <div className={styles.info}><div className={styles.rowHeading}><strong>标准发布公告</strong>{toggle('standardPublicationEnabled', '标准发布推送')}</div><p>审核通过或管理员直接发布后，向群内发送完整标准。</p></div>
+          <div className={styles.info}><div className={styles.rowHeading}><strong>标准发布公告</strong>{toggle('standardPublicationEnabled', '标准发布推送')}</div><p>审核通过或授权人员直接发布后，向群内发送完整标准。</p></div>
           <div className={styles.schedule}><span className={styles.label}>发送时机</span><span>标准发布后立即发送</span></div>
           <div className={styles.status}><span className={styles.label}>当前生效</span>{status(settings.standardPublicationEnabled)}</div>
         </section>

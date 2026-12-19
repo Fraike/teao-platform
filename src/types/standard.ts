@@ -286,6 +286,7 @@ export interface StandardRowSelectionStore {
 }
 
 export interface StandardPageResponse {
+  canPublish?: boolean;
   canMaintain?: boolean;
   maintenanceEnabled?: boolean;
   overallTotal: number;

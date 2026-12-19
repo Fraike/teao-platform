@@ -28,6 +28,10 @@ test('maintenance changes only existing edits; copies remain drafts and blocked 
   props={...props,open:false};await render();props={...props,open:true,initial:{...published,versions:[{...draft,createdById:'editor',updatedById:'editor'},...published.versions]}};await render();
   assert.equal(button('保存并生效（校对）').disabled,false);
   props={...props,maintenance:false};await render();assert.ok(button('保存草稿'));
+  props={...props,directPublish:true,maintenance:true,initial:published};await render();
+  await act(async()=>button('保存并发布').click());
+  assert.equal(calls.at(-1)?.body.directPublish,true);
+  assert.equal(calls.at(-1)?.body.maintenance,undefined);
  }finally{await act(()=>root.unmount());api.put=put;api.post=post;useAuthStore.setState({user:oldUser});}
 });
 

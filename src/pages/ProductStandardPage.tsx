@@ -137,11 +137,11 @@ function ProductStandardPageContent() {
   });
   const { data: pendingData, loading: pendingLoading, error: pendingError, refresh: refreshPending } = usePendingReviewOverview(authScope);
   const [pendingDrawer, setPendingDrawer] = useTabState<{ scope: string; category: string } | null>("standard:pendingDrawer",null);
-  const [access, setAccess] = useTabState<{ scope: string; canEdit: boolean; canReview: boolean; canRetire?: boolean; canMaintain?: boolean; maintenanceEnabled?: boolean } | null>("standard:access",()=>initial.cache&&typeof initial.cache.response.canEdit==='boolean'&&typeof initial.cache.response.canReview==='boolean'?{scope:authScope,canEdit:initial.cache.response.canEdit,canReview:initial.cache.response.canReview,canRetire:initial.cache.response.canRetire,canMaintain:initial.cache.response.canMaintain,maintenanceEnabled:initial.cache.response.maintenanceEnabled}:null);
+  const [access, setAccess] = useTabState<{ scope: string; canEdit: boolean; canReview: boolean; canRetire?: boolean; canPublish?: boolean; canMaintain?: boolean; maintenanceEnabled?: boolean } | null>("standard:access",()=>initial.cache&&typeof initial.cache.response.canEdit==='boolean'&&typeof initial.cache.response.canReview==='boolean'?{scope:authScope,canEdit:initial.cache.response.canEdit,canReview:initial.cache.response.canReview,canRetire:initial.cache.response.canRetire,canPublish:initial.cache.response.canPublish,canMaintain:initial.cache.response.canMaintain,maintenanceEnabled:initial.cache.response.maintenanceEnabled}:null);
   const canEdit = access?.scope === authScope ? access.canEdit : user?.role === "admin" || Boolean(user?.permissions?.includes("engineering_submit"));
   const canReview = access?.scope === authScope ? access.canReview : user?.role === "admin" || Boolean(user?.permissions?.includes("engineering_review"));
 
-  const canDirectPublish = user?.role === "admin";
+  const isAdmin = user?.role === "admin";
   const canMaintain = access?.scope === authScope && access.canMaintain === true;
   const maintenanceEnabled = access?.scope === authScope && access.maintenanceEnabled === true;
   const canRetire = access?.scope === authScope && typeof access.canRetire === "boolean" ? access.canRetire : user?.role === "admin" || Boolean(user?.permissions?.includes("engineering_retire"));
@@ -160,7 +160,7 @@ function ProductStandardPageContent() {
 
   const [activeCategory, setActiveCategory] = useTabState<string>("standard:activeCategory",initial.view.category);
   const [activeStatus, setActiveStatus] = useTabState<StandardStatus | "all">("standard:activeStatus",initial.view.status);
-  const visibleStatus = activeStatus === "deleted" && !canDirectPublish ? "all" : activeStatus;
+  const visibleStatus = activeStatus === "deleted" && !isAdmin ? "all" : activeStatus;
   const [activeType, setActiveType] = useTabState<StandardType | "all">("standard:activeType",initial.view.standardType);
   const [filters, setFilters] = useTabState("standard:filters",initial.view.filters);
   const [resetVersion, setResetVersion] = useTabState("standard:resetVersion",0);
@@ -206,7 +206,7 @@ function ProductStandardPageContent() {
   const [copySource, setCopySource] = useTabState<StandardDetail | null>("standard:copySource",null);
 
   const view=useMemo(()=>({category:activeCategory,status:activeStatus,standardType:activeType,filters,searchPage}),[activeCategory,activeStatus,activeType,filters,searchPage]);
-  const requestQuery=useMemo(()=>standardPageRequestQuery(view,canDirectPublish),[view,canDirectPublish]);
+  const requestQuery=useMemo(()=>standardPageRequestQuery(view,isAdmin),[view,isAdmin]);
   const completionQuery=JSON.stringify([requestQuery,authScope]);
   const [completedQuery,setCompletedQuery]=useTabState<string|null>("standard:completedQuery",null);
   const [displayedQuery, setDisplayedQuery] = useTabState("standard:displayedQuery", initial.cache?.query ?? "");
@@ -253,7 +253,7 @@ function ProductStandardPageContent() {
       setCompletedQuery(completionQuery);
       void refreshPending(response.version ?? "", force);
       if (typeof response.canEdit === "boolean" && typeof response.canReview === "boolean") {
-        setAccess({ scope: authScope, canEdit: response.canEdit, canReview: response.canReview, canRetire: response.canRetire, canMaintain: response.canMaintain, maintenanceEnabled: response.maintenanceEnabled });
+        setAccess({ scope: authScope, canEdit: response.canEdit, canReview: response.canReview, canRetire: response.canRetire, canPublish: response.canPublish, canMaintain: response.canMaintain, maintenanceEnabled: response.maintenanceEnabled });
       }
       setTotal(response.total ?? response.data.length);
       setOverallTotal(response.overallTotal ?? null);
@@ -327,13 +327,13 @@ function ProductStandardPageContent() {
   const urlStatus = searchParams.get("status");
   useEffect(() => {
     if(restoringHistoryEntry)return;
-    if (urlStatus !== "draft" && urlStatus !== "pending_review" && urlStatus !== "published" && urlStatus !== "obsolete" && !(urlStatus === "deleted" && canDirectPublish)) return;
+    if (urlStatus !== "draft" && urlStatus !== "pending_review" && urlStatus !== "published" && urlStatus !== "obsolete" && !(urlStatus === "deleted" && isAdmin)) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) { setActiveStatus((current) => current === urlStatus ? current : urlStatus); }
     });
     return () => { cancelled = true; };
-  }, [urlStatus, canDirectPublish,restoringHistoryEntry,location.key,setActiveStatus]);
+  }, [urlStatus, isAdmin,restoringHistoryEntry,location.key,setActiveStatus]);
 
   // 从 URL 参数初始化分类（通知「去处理」跳转到对应分类）
   const urlCategory = searchParams.get("category");
@@ -428,9 +428,9 @@ function ProductStandardPageContent() {
   const editStandard = useCallback(async (id: string) => {
     setPreparing(true);
     try {
-      const res = await api.get<{ ok: boolean; data: StandardDetail; canEdit?: boolean; canReview?: boolean; canMaintain?: boolean; maintenanceEnabled?: boolean }>(`/api/standards/${id}?summary=true`);
+      const res = await api.get<{ ok: boolean; data: StandardDetail; canEdit?: boolean; canReview?: boolean; canPublish?: boolean; canMaintain?: boolean; maintenanceEnabled?: boolean }>(`/api/standards/${id}?summary=true`);
       if (typeof res.canEdit === "boolean" && typeof res.canReview === "boolean") {
-        setAccess(previous => ({ ...previous, scope: authScope, canEdit: res.canEdit!, canReview: res.canReview!, canMaintain: res.canMaintain, maintenanceEnabled: res.maintenanceEnabled }));
+        setAccess(previous => ({ ...previous, scope: authScope, canEdit: res.canEdit!, canReview: res.canReview!, canPublish: res.canPublish, canMaintain: res.canMaintain, maintenanceEnabled: res.maintenanceEnabled }));
         if (!res.canEdit) { message.warning("编辑权限已变化，请刷新后查看"); return; }
       }
       setDetailOpen(false);
@@ -457,12 +457,12 @@ function ProductStandardPageContent() {
     const status = item.status === "obsolete" || item.status === "deleted" ? item.status : "all";
     const query = standardPageRequestQuery({
       category: item.categoryKey, status, standardType: "all", filters: emptyFilters,
-    }, canDirectPublish);
+    }, isAdmin);
     resetFilters();
     setActiveCategory(item.categoryKey);
     setActiveStatus(status);
     setLocationTarget({ id: item.id, query, scope: authScope });
-  }, [authScope, canDirectPublish, resetFilters, setActiveCategory, setActiveStatus, setLocationTarget]);
+  }, [authScope, isAdmin, resetFilters, setActiveCategory, setActiveStatus, setLocationTarget]);
 
   const target = locationTarget?.scope === authScope && locationTarget.query === requestQuery ? locationTarget : null;
   const locatedId = target && filtered.some(item => item.id === target.id) ? target.id : null;
@@ -496,7 +496,7 @@ function ProductStandardPageContent() {
               {!isMobile && <Tooltip title={record.status === "deleted" ? "查看删除归档" : "查看详情"}>
                 <Button type="text" size="small" aria-label={`查看标准 ${record.serialNo}`} icon={<EyeOutlined />} onClick={() => record.status === "deleted" ? openHistory(record.id) : openDetail(record.id)} />
               </Tooltip>}
-              {canEdit && (record.status !== "pending_review" || canDirectPublish) && record.status !== "obsolete" && record.status !== "deleted" && (
+              {canEdit && (record.status !== "pending_review" || isAdmin) && record.status !== "obsolete" && record.status !== "deleted" && (
                 <Tooltip title="编辑">
                   <Button type="text" size="small" aria-label={`编辑标准 ${record.serialNo}`} icon={<EditOutlined />} onClick={() => editStandard(record.id)} />
                 </Tooltip>
@@ -520,15 +520,15 @@ function ProductStandardPageContent() {
             {record.status === "draft" && getStandardDraftAction(record, user) && <div className={styles.reviewActions} aria-label="草稿操作">
               <StandardDraftActionButton target={record} action="discard-draft" hasPublished={record.hasPending} onCompleted={() => void fetchData()} />
             </div>}
-            {(isMyReview(record) || (record.status === "pending_review" && (canDirectPublish || Boolean(currentUserId && record.submittedById === currentUserId)))) && <div className={styles.reviewActions} aria-label="待审操作">
+            {(isMyReview(record) || (record.status === "pending_review" && (isAdmin || Boolean(currentUserId && record.submittedById === currentUserId)))) && <div className={styles.reviewActions} aria-label="待审操作">
               {getStandardDraftAction(record, user) === "withdraw" && <StandardDraftActionButton
                 target={record} action="withdraw" hasPublished={record.hasPending} onCompleted={() => void fetchData()} />}
               {isMyReview(record) && <Button type="primary" size="small" aria-label={`审核标准 ${record.serialNo}`} onClick={() => openDetail(record.id)}>审核</Button>}
-              {canDirectPublish && record.status === "pending_review" && <>
+              {isAdmin && record.status === "pending_review" && <>
                 <Button size="small" danger aria-label={`管理员驳回 ${record.serialNo}`} onClick={() => setPendingAction({ ...record, action: "reject" })}>驳回</Button>
                 <Button size="small" danger aria-label={`管理员删除待审 ${record.serialNo}`} onClick={() => setPendingAction({ ...record, action: "delete" })}>删除</Button>
               </>}
-              {record.status === "pending_review" && (canDirectPublish || Boolean(currentUserId && record.submittedById === currentUserId)) && <StandardRemindButton key={`${record.versionNo}:${record.updatedAt}`} standardId={record.id} versionNo={record.versionNo} serialNo={record.serialNo} />}
+              {record.status === "pending_review" && (isAdmin || Boolean(currentUserId && record.submittedById === currentUserId)) && <StandardRemindButton key={`${record.versionNo}:${record.updatedAt}`} standardId={record.id} versionNo={record.versionNo} serialNo={record.serialNo} />}
             </div>}
           </div>
         );
@@ -681,8 +681,8 @@ function ProductStandardPageContent() {
       },
       {
         title: "操作",
-        key: `action-${canEdit}-${canReview}-${canRetire}-${canDirectPublish}-${currentUserId}`,
-        width: canDirectPublish ? 280 : 180,
+        key: `action-${canEdit}-${canReview}-${canRetire}-${isAdmin}-${currentUserId}`,
+        width: isAdmin ? 280 : 180,
         fixed: "right",
         render: (_, record) => rowActions(record),
       },
@@ -690,7 +690,7 @@ function ProductStandardPageContent() {
     return result.filter(column => activeCategoryObj?.key !== "sanitary_damper" || !("dataIndex" in column && column.dataIndex === "customerPartNo"))
       .map((column) => ({ ...column, shouldCellUpdate: (record, previous) => record !== previous }));
   }, [isMobile,rememberRow,filters.serialNo, activeCategoryObj, globalSearch, locateStandard, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
-    filters.customerPartNo, canEdit, canReview, canRetire, canDirectPublish, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);
+    filters.customerPartNo, canEdit, canReview, canRetire, isAdmin, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);
 
   const handleSaved = (detail: StandardDetail) => {
     setFormOpen(false);
@@ -736,7 +736,7 @@ function ProductStandardPageContent() {
 
 
       {pendingDrawer?.scope === authScope && <StandardPendingReviewDrawer key={`${authScope}:${pendingDrawer.category}`}
-        open category={pendingDrawer.category} scope={authScope} version={pendingData?.version ?? ""} admin={canDirectPublish}
+        open category={pendingDrawer.category} scope={authScope} version={pendingData?.version ?? ""} admin={isAdmin}
         onClose={() => setPendingDrawer(null)} onOpen={openPendingProduct} />}
 
       <StandardCategoryTabs
@@ -744,7 +744,7 @@ function ProductStandardPageContent() {
         activeKey={globalSearch ? "" : activeCategory}
         onChange={selectCategory}
         pendingCounts={Object.fromEntries((pendingError ? [] : pendingData?.categories ?? []).map(category => [category.categoryKey, category.total]))}
-        extra={pendingError || pendingData?.overallTotal ? <StandardPendingOverview data={pendingData} loading={pendingLoading} error={pendingError} admin={canDirectPublish}
+        extra={pendingError || pendingData?.overallTotal ? <StandardPendingOverview data={pendingData} loading={pendingLoading} error={pendingError} admin={isAdmin}
           onRetry={() => void refreshPending("", true)} onOpen={openPendingProduct}
           onViewAll={(category = "") => setPendingDrawer({ scope: authScope, category })} /> : undefined}
       />
@@ -765,7 +765,7 @@ function ProductStandardPageContent() {
           className={styles.filterSelect}
           value={visibleStatus}
           onChange={(value) => { setLocationTarget(null); setActiveStatus(value); setSearchPage(1); }}
-          options={canDirectPublish ? [...STATUS_OPTIONS, { value: "deleted", label: "已删除（归档）" }] : STATUS_OPTIONS}
+          options={isAdmin ? [...STATUS_OPTIONS, { value: "deleted", label: "已删除（归档）" }] : STATUS_OPTIONS}
         />
         <Select
           size="small"
@@ -836,7 +836,7 @@ function ProductStandardPageContent() {
         </StandardRowSelectionProvider>
       </div>
 
-      {canDirectPublish && pendingAction && <StandardPendingActionModal key={`${authScope}:${pendingAction.id}:${pendingAction.action}`}
+      {isAdmin && pendingAction && <StandardPendingActionModal key={`${authScope}:${pendingAction.id}:${pendingAction.action}`}
         target={pendingAction} onClose={() => setPendingAction(null)} onCompleted={handleChanged} />}
       {(canRetire || canEdit) && retireTarget && <StandardRetireModal key={`${authScope}:${canRetire}:${retireTarget.id}:${retireTarget.versionNo}`} direct={canRetire} target={retireTarget}
         onClose={() => setRetireTarget(null)} onRetired={handleChanged} />}
@@ -847,7 +847,7 @@ function ProductStandardPageContent() {
         standardId={detailId}
         categories={categories}
         canEdit={canEdit}
-        allowDirectEdit={canDirectPublish}
+        allowDirectEdit={isAdmin}
         canReview={canReview}
         canRetire={canRetire}
         onClose={() => setDetailOpen(false)}
@@ -860,7 +860,7 @@ function ProductStandardPageContent() {
         onClose={() => setHistoryOpen(false)}
       />
       {canEdit && <StandardFormModal
-        directPublish={canDirectPublish}
+        directPublish={isAdmin || (access?.scope === authScope && access.canPublish === true)}
         maintenance={canMaintain}
         open={formOpen}
         categories={categories}

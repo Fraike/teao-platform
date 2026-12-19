@@ -63,7 +63,6 @@ export function StandardFormModal({
 }: StandardFormModalProps) {
   const currentUser = useAuthStore(state => state.user);
   const administrator = currentUser?.role === "admin";
-  const directPublish = publishOverride ?? administrator;
   const [form] = Form.useForm<FormValues>();
   const tab=useTabPage();
   const [dirty,setDirty]=useTabState("standard:form:dirty",false);
@@ -80,6 +79,10 @@ export function StandardFormModal({
   const isEdit = Boolean(initial);
   const isCopy = Boolean(copySource) && !isEdit;
   const workingVersion = pickSource(initial);
+  const ownDraft = workingVersion?.status === "draft" && workingVersion.createdById === currentUser?.id &&
+    workingVersion.updatedById === currentUser?.id && (!workingVersion.submittedById || workingVersion.submittedById === currentUser?.id);
+  const directPublish = (publishOverride ?? administrator) &&
+    (administrator || !isEdit || workingVersion?.status === "published" || ownDraft);
   const maintenanceEdit = Boolean(maintenance && !directPublish && isEdit && initial?.versions.some(version => version.status === "published"));
   const maintenanceBlocked = maintenanceEdit && workingVersion?.status !== "published"
     && !(workingVersion?.status === "draft" && workingVersion.createdById === currentUser?.id && workingVersion.updatedById === currentUser?.id);
@@ -152,6 +155,7 @@ export function StandardFormModal({
     try {
       const payload = {
         serialNo: values.serialNo.trim(),
+        ...(directPublish ? { directPublish: true } : {}),
         ...(maintenanceEdit ? { maintenance: true } : {}),
         ...(isCopy && canInheritDrawings && values.inheritDrawings ? { copyDrawingSourceId: copySource!.id } : {}),
         customer: values.customer?.trim() ?? "",
@@ -203,6 +207,7 @@ export function StandardFormModal({
       }
     >
       <div className={styles.body}>
+        {directPublish && !administrator && <Alert type="info" showIcon title="保存后标准立即生效，并按系统设置发送发布公告。" />}
         {maintenanceEdit && <Alert type={maintenanceBlocked ? "warning" : "info"} showIcon
           title={maintenanceBlocked ? "存在待审内容或其他人的修订草稿，请先处理后再校对" : "校对模式：保存后立即生效，保留历史，不发送企业微信通知"} />}
         {directPublish && pickSource(initial)?.status === "pending_review" && <p>此标准正在待审，保存后将直接发布并结束本次待审流程，操作记录保留。</p>}

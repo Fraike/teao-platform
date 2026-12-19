@@ -26,6 +26,7 @@ import {
   discardDraftStandard,
   previewStandardImport,
   confirmStandardImport,
+  canPublishStandard,
 } from "../services/standard-store.js";
 
 initDB();
@@ -103,7 +104,7 @@ export function registerStandardRoutes(app) {
         vehicleModel: req.query.vehicleModel, page: req.query.page, pageSize: req.query.all === "true" ? null : req.query.pageSize,
       });
       res.locals.responseRows = result.data.length;
-      res.json({ ok: true, ...result, version: viewerVersion(req.user), canEdit: canEdit(req.user), canReview: canReview(req.user), canImport: req.user.role === "admin", canRetire: canDirectRetire(req.user), canMaintain: canMaintainStandards(req.user), maintenanceEnabled: readStandardMaintenance().enabled });
+      res.json({ ok: true, ...result, version: viewerVersion(req.user), canEdit: canEdit(req.user), canPublish: canPublishStandard(req.user), canReview: canReview(req.user), canImport: req.user.role === "admin", canRetire: canDirectRetire(req.user), canMaintain: canMaintainStandards(req.user), maintenanceEnabled: readStandardMaintenance().enabled });
     } catch (err) {
       console.error("[standards] list error:", err);
       res.status(err.status || 500).json({ error: "查询失败", detail: err.message });
@@ -125,7 +126,7 @@ export function registerStandardRoutes(app) {
     try {
       const standard = getStandard(req.params.id, { onlyPublished: !canEdit(req.user) && !canReview(req.user), reviewerId:req.user.id, includeHistory: req.query.summary !== "true", includeCurrentComments: req.query.comments === "current", includeDeleted: req.user.role === "admin" && req.query.includeDeleted === "true" });
       if (!standard) return res.status(404).json({ error: "标准不存在" });
-      res.json({ ok: true, data: standard, canEdit: canEdit(req.user), canReview: canReview(req.user), canMaintain: canMaintainStandards(req.user), maintenanceEnabled: readStandardMaintenance().enabled, ...(req.query.comments === "current" ? { currentCommentsIncluded: true } : {}) });
+      res.json({ ok: true, data: standard, canEdit: canEdit(req.user), canPublish: canPublishStandard(req.user), canReview: canReview(req.user), canMaintain: canMaintainStandards(req.user), maintenanceEnabled: readStandardMaintenance().enabled, ...(req.query.comments === "current" ? { currentCommentsIncluded: true } : {}) });
     } catch (err) {
       console.error("[standards] detail error:", err);
       res.status(500).json({ error: "查询失败", detail: err.message });
@@ -146,7 +147,7 @@ export function registerStandardRoutes(app) {
   app.post("/api/standards", jwtAuth, currentUser, requirePermission("engineering_submit"), async (req, res) => {
     try {
       const data = createStandard(req.body, actorName(req));
-      const notification = req.user.role === "admin" ? await notifyReviewDone(data, { approve: true, directPublish: true, reviewerName: actorName(req).name }).catch(() => ({ status: "unknown", sentParts: 0, totalParts: 0 })) : undefined;
+      const notification = (req.user.role === "admin" || req.body.directPublish === true) ? await notifyReviewDone(data, { approve: true, directPublish: true, reviewerName: actorName(req).name }).catch(() => ({ status: "unknown", sentParts: 0, totalParts: 0 })) : undefined;
       res.status(201).json({ ok: true, data, notification });
     } catch (err) {
       console.error("[standards] create error:", err);
@@ -158,7 +159,7 @@ export function registerStandardRoutes(app) {
   app.put("/api/standards/:id", jwtAuth, currentUser, requirePermission("engineering_submit"), async (req, res) => {
     try {
       const data = updateStandard(req.params.id, req.body, actorName(req));
-      const notification = req.user.role === "admin" ? await notifyReviewDone(data, { approve: true, directPublish: true, reviewerName: actorName(req).name }).catch(() => ({ status: "unknown", sentParts: 0, totalParts: 0 })) : undefined;
+      const notification = (req.user.role === "admin" || req.body.directPublish === true) ? await notifyReviewDone(data, { approve: true, directPublish: true, reviewerName: actorName(req).name }).catch(() => ({ status: "unknown", sentParts: 0, totalParts: 0 })) : undefined;
       res.json({ ok: true, data, notification });
     } catch (err) {
       console.error("[standards] update error:", err);
