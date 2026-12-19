@@ -4,7 +4,7 @@ export type SampleStatus = 'pending_intake' | 'pending_production' | 'in_product
   | 'pending_review' | 'pending_shipment' | 'shipped' | 'completed' | 'cancelled';
 export type SampleView = 'sales' | 'engineering' | 'mine';
 export type SampleSignature = 'production' | 'inspection' | 'review';
-export type SampleAction = 'scrap' | 'cancel' | 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
+export type SampleAction = 'editRegistration' | 'scrap' | 'cancel' | 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
   | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'delegateProduction' | 'ship' | 'correctShipment' | 'followUp' | 'complete';
 export type SampleAssignment = 'intake' | 'maker' | 'sales';
 export interface SampleProduct { id: string; name: string; model: string; number: string; catalogModel?: string; category?: string; categoryKeys?: string[] }
@@ -112,12 +112,14 @@ export interface SampleOptions {
   engineers: SamplePerson[];
 }
 export interface SampleListItemSummary {
+  actualTorque?: string;
   model?: string;
   requestedTorque?: string;
   spec?: string;
   quantity?: number | string;
 }
 export interface SampleListRow {
+  contact?: Pick<SampleRecipient, 'name' | 'address' | 'phone'>;
   id: string;
   myTask?: boolean;
   actions?: SampleAction[];
@@ -136,6 +138,8 @@ export interface SampleListRow {
   overdue: boolean;
 }
 export interface SampleDetail extends Omit<SampleListRow, 'models' | 'itemSummaries'>, SampleRequest {
+  registrationNote?: string;
+  registrationTrackingNo?: string;
   lots?: SampleLot[];
   version: number;
   round: number;

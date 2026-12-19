@@ -244,7 +244,7 @@ export function StandardFormModal({
             <Input placeholder="客户名称" />
           </Form.Item>
 
-          <Form.Item name="vehicleModel" label="项目代号" hidden={categoryKey === "sanitary_damper"}>
+          <Form.Item name="vehicleModel" label="项目代号">
             <Input placeholder="如 URE、VF12（没有可留空）" />
           </Form.Item>
 

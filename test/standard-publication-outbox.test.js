@@ -13,7 +13,7 @@ const outbox = await import("../server/services/standard-publication-outbox.js")
 const {sendWecomMessage}=await import("../server/services/wecom.js");
 const nativeFetch=globalThis.fetch;let canceledFetches=0;
 globalThis.fetch=async()=>{canceledFetches++;return Response.json({errcode:0});};
-try {await assert.rejects(sendWecomMessage("https://example.invalid/cancel-before-http","content",{shouldSend:()=>false}),{code:"SEND_CANCELLED"});assert.equal(canceledFetches,0);}
+try {await assert.rejects(sendWecomMessage("https://example.invalid/cancel-before-http","content",{channel:"standardPublication",shouldSend:()=>false}),{code:"SEND_CANCELLED"});assert.equal(canceledFetches,0);}
 finally {globalThis.fetch=nativeFetch;}
 const standard = { id: "standard", serialNo: "SP-ONE", categoryKey: "gear_damper", sourceComments: [] };
 const version = { id: "version", versionNo: 1, customer: "客户", model: "RD-T001", fields: { test_standard: "12-18", extension: "长参数".repeat(1000) } };

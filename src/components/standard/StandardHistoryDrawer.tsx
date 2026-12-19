@@ -86,7 +86,8 @@ function StandardHistoryContent({ standardId, onClose, includeDeleted }: { stand
                         {key:"category",label:"分类",children:v.categoryName},
                         {key:"customer",label:"客户",children:v.customer || "—"},
                         {key:"model",label:"型号",children:v.model || "—"},
-                        ...(v.categoryKey === "sanitary_damper" ? [] : [{key:"part",label:"客户料号",children:v.customerPartNo || "—"},{key:"project",label:"项目代号",children:v.vehicleModel || "—"}]),
+                        ...(v.categoryKey === "sanitary_damper" ? [] : [{key:"part",label:"客户料号",children:v.customerPartNo || "—"}]),
+                        {key:"project",label:"项目代号",children:v.vehicleModel || "—"},
                         ...activeStandardFields(categories.find(c=>c.key===v.categoryKey), v.fields).filter(field => field.key !== "winter_test_standard").map(f=>({key:f.key,label:f.key === "test_standard" ? "测试标准" : f.label,children:f.key === "test_standard" ? <SeasonalTestStandard summer={v.fields.test_standard} winter={v.fields.winter_test_standard} /> : f.key === "gear_spec" ? <GearSpecification value={v.fields[f.key] || ""} /> : v.fields[f.key] || "—"})),
                       ]} />
                     ),

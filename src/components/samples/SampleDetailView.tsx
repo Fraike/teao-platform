@@ -1,3 +1,4 @@
+import { demandTorque } from '../../../server/shared/sample-torque.ts';
 import { Button, Card, Collapse, Descriptions, Space, Tag, Typography } from 'antd';
 import { SAMPLE_ACTION, SAMPLE_STATUS, SAMPLE_STAGES, sampleStatusLabel } from '../../../server/shared/sample-access.ts';
 import { displaySampleTime, samplesApi } from '../../lib/samples';
@@ -7,10 +8,10 @@ import { SampleReviewConfirm } from './SampleReviewConfirm';
 import styles from './Samples.module.css';
 
 const labels: Record<string, string> = {
-  lots: '样品台账', produced: '累计制作', scrapped: '累计报废', round: '轮次', categoryName: '产品分类', parameters: '制作规格',
+  registrationNote: '工程备注', lots: '样品台账', produced: '累计制作', scrapped: '累计报废', round: '轮次', categoryName: '产品分类', parameters: '制作规格',
   status: '状态', customer: '客户', project: '客户项目号', reason: '送样原因', dueOn: '预计送样日期',
   sampleOn: '送样日期', shippedOn: '实际寄出日', model: '需求型号', actualModel: '制作型号', partNo: '料号', spec: '需求规格',
-  requestedTorque: '需求扭矩', torqueSource: '扭矩原词', actualTorque: '实制扭矩', quantity: '数量',
+  requestedTorque: '需求扭矩', torqueSource: '扭矩原词', actualTorque: '实际扭矩', quantity: '数量',
   productName: '商品名称', productNumber: '商品料号',
   unassignedTorque: '待确认扭矩', oilType: '油型', oilAmount: '油量', material: '物料信息',
   weldDelay: '焊接延迟', weldTime: '焊接时间', pressure: '超声气压', weldHeight: '焊接高度',
@@ -54,7 +55,7 @@ const engineeringKeys = ['actualModel', 'partNo', 'actualTorque', 'oilType', 'oi
   'material', 'weldDelay', 'weldTime', 'pressure', 'weldHeight'] as const;
 function itemFields(item: SampleItem, keys: readonly (keyof SampleItem)[]) {
   return keys.map(key => {
-    const value = item[key];
+    const value = key === 'requestedTorque' ? demandTorque(item.requestedTorque) : item[key];
     const label = item.categoryKey === 'sanitary_damper' && key === 'oilType' ? '使用油号' : labels[key];
     return { key, label, children: <span className={styles.values}>
       {value == null || value === '' ? '—' : displayValue(key, value)}
@@ -141,14 +142,16 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
     </Card>}
     <Card size="small" title="样品需求">
       <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={info} />
+      {detail.registrationNote && <div className={styles.values}>工程备注：{detail.registrationNote}</div>}
+      {!detail.business && detail.registrationTrackingNo && <div>顺丰单号：{detail.registrationTrackingNo}</div>}
     </Card>
     {detail.lots?.some(lot => lot.scrapped) && <Card size="small" title="样品报废台账">
-      {detail.lots.map((lot, i) => <div key={i}>{lot.model} {lot.requestedTorque} · 第 {lot.round} 轮
+      {detail.lots.map((lot, i) => <div key={i}>{lot.model} {demandTorque(lot.requestedTorque)} · 第 {lot.round} 轮
         {lot.index === undefined ? '（原需求）' : ''} · 需求 {lot.quantity} · 累计制作 {lot.produced} · 已报废 {lot.scrapped}</div>)}
     </Card>}
     {detail.items.map((item, index) => <Card key={index} size="small" title={'样品 ' + (index + 1) + ' · ' + item.model}>
       <div className={styles.stack}>
-        <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={itemFields(item, requestKeys)} />
+        <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={itemFields(item, !engineeringAccess && item.actualTorque ? [...requestKeys, 'actualTorque'] : requestKeys)} />
         {item.spec && <div>规格补充 · {item.spec}</div>}
         {engineeringAccess && item.categoryName && <Descriptions size="small" title={item.categoryName} column={{ xs: 1, sm: 2 }}
           items={Object.entries(item.parameters ?? {}).map(([key, children]) => ({ key, label: item.parameterLabels?.[key] ?? key, children }))} />}

@@ -544,3 +544,34 @@ test('switching models after review clears old manufacturing results and preserv
     assert.match(JSON.stringify(next.history.at(-1)?.changes?.before.items), /12齿/);
   } finally { db.close(); }
 });
+
+test('随机扭矩逐项签字校验，业务可查实测值，清单不含邮箱', () => {
+  for (const phrase of ['选品阶段扭力随机', '扭矩随机', '随机扭矩']) {
+    assert.equal(parseSampleText('RD-T015 ' + phrase + ' 1个').items[0].requestedTorque, '随机扭矩');
+  }
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const contact = { name: '张三', phone: '13800138000', address: '测试地址' };
+    const order = store.create(sales, { customer: '测试客户', project: 'KX11', recipient: { ...contact, email: 'test@example.com' },
+      items: [{ model: 'RD-T015', quantity: 1, requestedTorque: '随机扭矩' },
+        { model: 'RD-T013B', quantity: 2, requestedTorque: '700 gf·cm' }] });
+    assert.equal(store.list(sales, { view: 'sales', page: 1, customer: 'kx11 EXAMPLE.COM' }).total, 1);
+    assert.equal(store.list(intake, { view: 'engineering', page: 1, customer: 'example.com' }).total, 0);
+    expectStatus(() => store.act(admin, order.id, { action: 'editRegistration', version: 1 }), 403);
+    const finish = (actualTorque?: string) => store.act(intake, order.id, {
+      action: 'finishProduction', confirm: true, version: order.version,
+      items: [{ categoryKey: 'gear_damper', actualTorque, oilType: 'A' }, { categoryKey: 'gear_damper' }],
+    });
+    for (const invalid of [undefined, '待测', '650', '650-700 gf·cm']) expectStatus(() => finish(invalid), 400);
+    const finished = finish('0.65 kgf·cm');
+    assert.equal(finished.status, 'pending_review');
+    const item = store.detail(sales, order.id).items[0];
+    assert.equal(item.actualTorque, '0.65 kgf·cm');
+    assert.equal(item.oilType, undefined);
+    const row = store.list(intake, { view: 'engineering', page: 1 }).rows[0];
+    assert.deepEqual(row.contact, contact);
+    assert.equal(row.itemSummaries[0].actualTorque, '0.65 kgf·cm');
+  } finally { db.close(); }
+});

@@ -222,7 +222,7 @@ export function StandardDetailDrawer({
             <Descriptions.Item label="客户">
               <CustomerName value={current.customer} />
             </Descriptions.Item>
-            {detail.categoryKey !== "sanitary_damper" && <Descriptions.Item label="项目代号">{current.vehicleModel || "-"}</Descriptions.Item>}
+            <Descriptions.Item label="项目代号">{current.vehicleModel || "-"}</Descriptions.Item>
             <Descriptions.Item label="型号">{current.model || "-"}</Descriptions.Item>
             {detail.categoryKey !== "sanitary_damper" && <Descriptions.Item label="客户料号">{current.customerPartNo || "-"}</Descriptions.Item>}
             <Descriptions.Item label="当前版本">V{current.versionNo}</Descriptions.Item>

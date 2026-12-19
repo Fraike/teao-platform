@@ -31,12 +31,12 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(new URLSearchParams(query).get('date'), 'shipped');
     return { data: { total: 4, rows: [{
       id: 'sample-1', number: 'SAMPLE-1', models: ['T013B', 'T013B'], createdAt: '2026-12-01T00:00:00Z',
-      status: 'completed', customer, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
-        { model: 'T013B', requestedTorque: '650 gf·cm', quantity: 10 },
+      status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], customer, contact: { address: '测试地址', name: '张三', phone: '13800138000' }, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
+        { model: 'T013B', requestedTorque: '选品阶段扭力随机 gf·cm', actualTorque: '650 gf·cm', quantity: 10 },
         { model: 'T013B', requestedTorque: '750 gf·cm', spec: '反向', quantity: 20 },
       ],
     }, { id: 'sample-2', number: 'SAMPLE-2', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
-      status: 'pending_production', dueOn: '2026-12-09', myTask: true, overdue: false, itemSummaries: [],
+      status: 'pending_production', contact: { phone: '13800138001' }, dueOn: '2026-12-09', myTask: true, overdue: false, itemSummaries: [],
       actions: ['finishProduction'],
     }, { id: 'sample-3', number: 'SAMPLE-3', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
       status: review.status, shippedOn: review.shippedOn, actions: review.actions, overdue: false, itemSummaries: [],
@@ -70,16 +70,44 @@ test('sample list shows each specification and offers direct shipment registrati
     const title = document.querySelector('th')?.parentElement?.textContent ?? '';
     assert.ok(document.querySelector('[data-table-scroll-root] .ant-table-content'));
     assert.equal(document.querySelector('[aria-label="左右拖动表格"]'), null);
-    assert.match(title, /需求扭矩数量/);
+    assert.match(title, /型号扭矩数量/);
     assert.match(title, /实际送样日期/);
     assert.doesNotMatch(title, /记录时间/);
-    const customerCell = [...document.querySelectorAll('td')].find(cell => cell.textContent === customer);
+    const customerCell = [...document.querySelectorAll('td')].find(cell => cell.textContent?.startsWith(customer));
     assert.ok(customerCell && !customerCell.classList.contains('ant-table-cell-ellipsis'));
+    assert.match(customerCell.textContent ?? '', /测试地址张三 13800138000/);
+    assert.equal(document.querySelector('a[href^="tel:"]'), null);
+    assert.match(button('SAMPLE-1')!.closest('td')!.textContent!, /工程寄样登记/);
+    assert.match(button('SAMPLE-2')!.closest('td')!.textContent!, /新建样品单/);
+    const clipboardBefore = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const width = window.innerWidth;
+    const resize = async (value: number) => act(async () => {
+      window.innerWidth = value;
+      window.dispatchEvent(new window.Event('resize'));
+    });
+    const copies: string[] = [];
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async (value: string) => { copies.push(value); } },
+      });
+      await act(async () => customerCell.querySelector<HTMLButtonElement>('[aria-label="复制收件信息"]')!.click());
+      await resize(390);
+      const mobile = document.querySelectorAll<HTMLButtonElement>('.ant-card [aria-label="复制收件信息"]');
+      assert.equal(mobile.length, 2);
+      await act(async () => mobile[0].click());
+      await act(async () => mobile[1].click());
+      const expected = '张三 13800138000\n测试地址\n' + customer;
+      assert.deepEqual(copies, [expected, expected, '13800138001']);
+    } finally {
+      await resize(width);
+      if (clipboardBefore) Object.defineProperty(navigator, 'clipboard', clipboardBefore);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
     assert.match(document.body.textContent ?? '', /2026-12-03/);
     assert.doesNotMatch(document.body.textContent ?? '', /2026-12-09/);
     assert.equal(button('SAMPLE-2')?.closest('tr')?.querySelector('li')?.textContent, 'T013B');
     const rows = [...button('SAMPLE-1')!.closest('tr')!.querySelectorAll('td li')].map(node => node.textContent);
-    assert.deepEqual(rows, ['T013B650 gf·cm10', 'T013B750 gf·cm20']);
+    assert.deepEqual(rows, ['T013B随机扭矩 · 实测 650 gf·cm10', 'T013B750 gf·cm20']);
     assert.ok(button('复寄'));
     await act(async () => button('制作完成并签字')!.click());
     assert.equal(document.querySelector('.ant-drawer'), null);
@@ -106,13 +134,13 @@ test('sample list shows each specification and offers direct shipment registrati
     await act(async () => popButton('取消')!.click());
     assert.deepEqual(submitted, []);
     await act(async () => button('审核并签字')!.click());
-    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实制扭矩 655 gf·cm/);
+    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实际扭矩 655 gf·cm/);
     review = { ...review, version: 2, round: 2, items: [{ ...review.items[0], actualTorque: '750 gf·cm' }] };
     await act(async () => popButton('确认签字')!.click());
     assert.deepEqual(submitted, [{ id: 'sample-3', version: 1, action: 'approve', values: { confirm: true } }]);
     assert.match(row('SAMPLE-3')?.textContent ?? '', /待审核/);
     await act(async () => button('审核并签字')!.click());
-    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实制扭矩 750 gf·cm/);
+    assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实际扭矩 750 gf·cm/);
     await act(async () => popButton('确认签字')!.click());
     assert.deepEqual(submitted[1], { id: 'sample-3', version: 2, action: 'approve', values: { confirm: true } });
     assert.doesNotMatch(row('SAMPLE-4')?.textContent ?? '', /登记寄出/);
@@ -130,13 +158,42 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.match(row('SAMPLE-3')?.textContent ?? '', /已寄出.*2026-12-04/);
     assert.equal((submitted[2] as { id: string }).id, 'sample-3');
     assert.equal((submitted[2] as { version: number }).version, 3);
+    const registered: SampleDetail = { ...baseDetail, id: 'sample-1', number: 'SAMPLE-1', version: 5,
+      status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], customer,
+      registrationNote: '原备注', registrationTrackingNo: 'SF1234567890123', shippedOn: '2026-12-03',
+      items: [{ model: 'T013B', quantity: 10, requestedTorque: '随机扭矩', actualTorque: '650 gf·cm' }] };
+    const savedGet = samplesApi.get;
+    const savedAct = samplesApi.act;
+    samplesApi.get = async () => ({ data: registered });
+    samplesApi.act = async (id, version, action, values) => {
+      submitted.push({ id, version, action, values });
+      return { data: { ...registered, version: version + 1 } };
+    };
+    await act(async () => button('编辑寄样')!.click());
+    assert.equal(document.querySelector<HTMLInputElement>('#items_0_actualTorque')?.value, '650');
+    assert.equal(document.querySelector<HTMLInputElement>('#trackingNo')?.value, registered.registrationTrackingNo);
+    assert.equal(document.querySelector<HTMLTextAreaElement>('#note')?.value, '原备注');
+    await act(async () => setFieldValue('items_0_actualTorque', '720'));
+    await act(async () => button('保存修改')!.click());
+    assert.equal(submitted.length, 4);
+    const edit = submitted[3] as { id: string; version: number; action: string; values: SampleRequest };
+    assert.deepEqual([edit.id, edit.version, edit.action], ['sample-1', 5, 'editRegistration']);
+    assert.equal(edit.values.items[0].actualTorque, '720 gf·cm');
+    samplesApi.get = savedGet;
+    samplesApi.act = savedAct;
     const register = button('工程寄样登记');
     assert.ok(register);
     assert.equal(button('新建样品单')?.nextElementSibling, register);
     await act(async () => register.click());
     const dialog = document.querySelector('[role="dialog"]');
     assert.match(dialog?.textContent ?? '', /工程寄样登记/);
-    assert.equal(dialog?.querySelector('details')?.open, true);
+    assert.deepEqual([...dialog!.querySelectorAll('section h3')].map(el => el.textContent),
+      ['样品信息', '寄样记录', '客户信息（选填）']);
+    assert.equal(dialog?.querySelector('details'), null);
+    await act(async () => button('新增样品')!.click());
+    assert.ok(dialog?.querySelector('#items_1_model'));
+    await act(async () => dialog!.querySelector<HTMLButtonElement>('[aria-label="移除第2项明细"]')!.click());
+    assert.equal(dialog?.querySelector('#items_1_model'), null);
     await act(async () => useAuthStore.setState({ user: { ...engineer, permissions: [SAMPLE_SALES] } }));
     assert.equal(button('工程寄样登记'), undefined);
     await act(async () => useAuthStore.setState({ user: { ...engineer, role: 'admin', permissions: [] } }));
@@ -377,7 +434,14 @@ test('the maker can fill a missing quantity and sign with no catalog product or 
       detail, action: 'finishProduction', busy: false, error: '', onClose: () => {},
       onSubmit: async values => { submissions.push(values); },
     })));
+    const toggle = [...document.querySelectorAll('label')].find(el => el.textContent === '随机扭矩')?.querySelector('input');
+    assert.ok(toggle);
+    await act(async () => toggle.click());
+    assert.equal(document.getElementById('items_0_requestedTorque'), null);
+    assert.ok(document.querySelector('[aria-label="实际扭矩单位"]'));
+    await act(async () => toggle.click());
     await act(async () => {
+      setFieldValue('items_0_requestedTorque', '750');
       setFieldValue('items_0_actualTorque', '700-800');
       setFieldValue('items_0_oilAmount', '0.21g');
       setFieldValue('items_0_quantity', '30');
@@ -493,7 +557,7 @@ test('sample details present the engineering fields and production remarks to en
     assert.doesNotMatch(engineeringText, /检验/);
     assert.doesNotMatch(engineeringText, /技术变更|更新制作要求/);
     assert.match(engineeringText, /审核退回/);
-    for (const field of ['实制扭矩', '工程油型', '超声气压', '3 mm', '本轮工程制作备注']) assert.ok(engineeringText.includes(field));
+    for (const field of ['实际扭矩', '工程油型', '超声气压', '3 mm', '本轮工程制作备注']) assert.ok(engineeringText.includes(field));
     await act(async () => root.render(render(false)));
     assert.doesNotMatch(document.body.textContent ?? '', /超声气压|工程油型|本轮工程制作备注/);
   } finally {

@@ -45,6 +45,10 @@ test('historical import requires confirmation, is idempotent and projects each s
   assert.deepEqual(history.commit(admin, input, approved, true), { merged: 2, standalone: 1, imported: 3 });
   assert.equal(history.commit(admin, input, approved, true).imported, 0);
   assert.equal(history.preview(admin, input).alreadyImported, 5);
+  const search = { view: 'sales', limit: 1, offset: 0, customer: '甲 private' };
+  assert.equal(history.list(sales, search).total, 1);
+  assert.equal(history.list(sales, { ...search, customer: 'FEEDBACK' }).total, 0);
+  assert.equal(history.list(engineer, { ...search, view: 'engineering' }).total, 0);
   const listing = history.list(engineer, { view: 'engineering', limit: 1, offset: 0, model: 'T-013' });
   assert.equal(listing.total, 1);
   assert.deepEqual(listing.rows[0].itemSummaries, [{ requestedTorque: '650', quantity: '10' }]);

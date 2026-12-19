@@ -1,3 +1,4 @@
+import { demandTorque } from '../../../server/shared/sample-torque.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Popconfirm, Space, Typography } from 'antd';
@@ -54,7 +55,7 @@ export function SampleReviewConfirm({ id, detail, busy, onConfirm, onOpenDetail,
       <Space orientation="vertical" size={4}>
         <Typography.Text strong>{snapshot.number} · 第 {snapshot.round} 轮</Typography.Text>
         {snapshot.items.map((item, index) => <Typography.Text key={index}>
-          {item.model} · {item.quantity ?? '—'} 个 · 需求扭矩 {item.requestedTorque || '—'} · 实制扭矩 {item.actualTorque || '未填写'}
+          {item.model} · {item.quantity ?? '—'} 个 · 需求扭矩 {demandTorque(item.requestedTorque) || '—'} · 实际扭矩 {item.actualTorque || '未填写'}
         </Typography.Text>)}
         <Typography.Text className={styles.values}>制作备注 {production?.note || '—'}</Typography.Text>
         {attachments.length > 0 && <Typography.Text>附件 {attachments.map(file => file.name).join('、')}</Typography.Text>}

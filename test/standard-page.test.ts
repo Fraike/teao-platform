@@ -212,7 +212,7 @@ test('sanitary page hides unused identity columns and groups covers before seats
   await act(async()=>root.render(createElement(MemoryRouter,{initialEntries:['/product-standards?category=sanitary_damper']},createElement(ProductStandardPage))));
   await wait(60);
   const headers=[...document.querySelectorAll('.ant-table-header th')].map(x=>x.textContent);
-  assert(!headers.includes('项目代号'));assert(!headers.includes('客户料号'));
+  assert(headers.includes('项目代号'));assert(!headers.includes('客户料号'));
   assert.deepEqual([...document.querySelectorAll('.ant-table-body .ant-table-row')].map(r=>r.querySelector('td')?.textContent),['SP0002-G','SP0009-G','SP0001-G','SP0010-G']);
  }finally{await act(()=>root.unmount());api.get=originalGet;clearStandardQueryCache();}
 });

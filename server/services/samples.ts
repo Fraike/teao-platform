@@ -1,3 +1,5 @@
+import { installSampleSearch } from './sample-search.ts';
+import { isRandomTorque, validMeasurement } from '../shared/sample-torque.ts';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { formatShanghaiDate } from '../config.js';
@@ -13,12 +15,12 @@ import { actionsFor, applySampleAction, assignSampleReviewer, canReadSampleBusin
 import type { Sample, SampleActor, SampleLookup } from './sample-workflow.ts';
 
 interface SampleQuery {
-  view: SampleView; page: number; customer?: string; model?: string; owner?: string;
+  view: SampleView; page: number; origin?: string; customer?: string; model?: string; owner?: string;
   status?: string; date?: string; from?: string; to?: string; pending?: boolean;
 }
 
 const privateActions = new Set(['followUp', 'ship', 'correctShipment', 'complete']);
-const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign', 'delegateProduction', 'engineeringRegister']);
+const engineeringActions = new Set(['assign', 'editTechnical', 'finishProduction', 'inspect', 'approve', 'returnReview', 'reassignReview', 'reassign', 'delegateProduction', 'engineeringRegister', 'editRegistration']);
 const canRead = (user: SampleActor, sample: Sample) => sampleAccess(user) &&
   (user.role === 'admin' || sampleEngineer(user) || sampleSales(user) || sample.creatorId === user.id);
 const engineeringView = (user: SampleActor) => user.role === 'admin' || sampleEngineer(user);
@@ -28,7 +30,7 @@ function sharedRecipient({ name, phone, address }: SampleRecipient): SampleRecip
 }
 
 function copyResendParameters(sample: Sample, source: Sample, submitted: unknown) {
-  // 已寄出原单的明细顺序固定，复寄表单可删除、移动明细或调整扭矩。
+  // 按复寄表单保留的来源行核对型号，防止错误沿用制作参数。
   const rows = Array.isArray(submitted) ? submitted : undefined;
   const hasLinks = rows?.some(row => obj(row).sourceLine != null);
   const used = new Set<number>();
@@ -72,8 +74,12 @@ function sampleHistory(actor: SampleActor, history: SampleHistory[]) {
       return [{ ...entry, changes: { before: clean(entry.changes.before), after: clean(entry.changes.after) } }];
     }
     if (!sales && entry.changes) {
-      const redact = (values: Record<string, unknown>) => values.recipient
-        ? { ...values, recipient: sharedRecipient(values.recipient as SampleRecipient) } : values;
+      const redact = (values: Record<string, unknown>) => {
+        const fields = { ...values };
+        delete fields.business;
+        if (fields.recipient) fields.recipient = sharedRecipient(fields.recipient as SampleRecipient);
+        return fields;
+      };
       return [{ ...entry, changes: { before: redact(entry.changes.before), after: redact(entry.changes.after) } }];
     }
     return [entry];
@@ -109,6 +115,7 @@ function historyChanges(before: Sample, after: Sample) {
 
 export function createSampleStore(db: Database.Database, lookup: SampleLookup, now = () => new Date(),
   productLookup: SampleProductLookup = () => undefined, staff: () => SampleActor[] = () => []) {
+  installSampleSearch(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS samples (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS samples_creator ON samples(json_extract(body,'$.creatorId'));
@@ -215,22 +222,41 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     return lookup(actor.id)?.name?.trim() || personName(actor) || actor.id;
   }
 
+  function registrationNoteOf(sample: Sample) {
+    return sample.history.some(h => h.action === 'editRegistration')
+      ? sample.registrationNote : sample.history.find(h => h.action === 'engineeringRegister')?.note;
+  }
+
+  function registrationFields(body: Record<string, unknown>, today: string, previous?: Sample) {
+    const shippedOn = sampleShippedOn(body.shippedOn, today, true);
+    const submitted = optional(body.trackingNo, '顺丰单号', 160);
+    const trackingNo = submitted && submitted !== previous?.business.trackingNo ? sampleTrackingNo(submitted) : submitted;
+    const salesId = optional(body.salesId, '跟单负责人', 120);
+    if (salesId && salesId !== previous?.salesId && !sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
+    const items = resolveSampleItems(sampleItems(body.items, false), productLookup);
+    const rows = body.items as unknown[];
+    items.forEach((item, index) => {
+      const actual = optional(obj(rows[index]).actualTorque, '实际扭矩', 80);
+      if (isRandomTorque(item.requestedTorque) && !validMeasurement(actual)) {
+        fail(400, '第 ' + (index + 1) + ' 项为随机扭矩，请填写实际扭矩和单位');
+      }
+      if (actual) item.actualTorque = actual;
+    });
+    const recipient = sampleRecipient(body.recipient);
+    if (previous) recipient.email = previous.recipient.email;
+    return { shippedOn, salesId, items, customer: optional(body.customer, '客户名称'), recipient,
+      registrationNote: optional(body.note, '工程备注', 2000), business: { ...previous?.business, trackingNo } };
+  }
+
   const registerShipment = db.transaction((actor: SampleActor, input: unknown) => {
     if (!sampleEngineer(actor) && !sampleAdmin(actor)) fail(403, '仅样品工程人员和管理员可以登记工程寄样');
-    const body = obj(input);
     const createdAt = now();
-    const shippedOn = sampleShippedOn(body.shippedOn, formatShanghaiDate(createdAt), true);
-    const submittedTracking = optional(body.trackingNo, '顺丰单号', 160);
-    const salesId = optional(body.salesId, '跟单负责人', 120);
-    if (salesId && !sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
     const sample: Sample = {
       id: randomUUID(), number: '', version: 1, round: 1, status: 'completed', engineeringRegistration: true,
-      createdAt: createdAt.toISOString(), creatorId: actor.id, shippedOn, salesId,
-      customer: optional(body.customer, '客户名称'), recipient: sampleRecipient(body.recipient),
-      items: resolveSampleItems(sampleItems(body.items, false), productLookup),
-      history: [], attachments: [], business: { trackingNo: submittedTracking ? sampleTrackingNo(submittedTracking) : undefined },
+      createdAt: createdAt.toISOString(), creatorId: actor.id, history: [], attachments: [],
+      ...registrationFields(obj(input), formatShanghaiDate(createdAt)),
     };
-    insertSample(sample, actor, 'engineeringRegister', optional(body.note, '工程备注', 2000));
+    insertSample(sample, actor, 'engineeringRegister', sample.registrationNote);
     return detail(actor, sample.id);
   }).immediate;
 
@@ -272,11 +298,24 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     if (sample.version !== body.version) fail(409, '样品单已更新，请刷新后再操作');
     const action = body.action as SampleAction;
     if (!actionsFor(sample, actor).includes(action)) fail(403, '当前人员或环节无权执行此操作');
+    const at = now().toISOString();
+    const today = formatShanghaiDate(new Date(at));
+    if (action === 'editRegistration') {
+      sample.registrationNote = registrationNoteOf(sample);
+      const before = structuredClone(sample);
+      Object.assign(sample, registrationFields(body, today, sample));
+      const changes = historyChanges(before, sample);
+      const fields = Object.keys(changes.after);
+      if (!fields.length) fail(400, '寄样信息没有变化');
+      sample.history.push({ action, actorId: actor.id, actorName: signatureName(actor), at,
+        version: ++sample.version, round: sample.round, fields, changes });
+      write.run(JSON.stringify(sample), id);
+      return detail(actor, id);
+    }
     const config = configuration();
     if (!config) fail(409, '样品流程尚未配置');
     const before = structuredClone(sample);
-    const at = now().toISOString();
-    const outcome = applySampleAction(sample, actor, action, body, config, lookup, productLookup, formatShanghaiDate(new Date(at)));
+    const outcome = applySampleAction(sample, actor, action, body, config, lookup, productLookup, today);
     if (action === 'finishProduction') sample.attachments.push(...attachments.add(id, sample.round, body.uploads));
     const changes = historyChanges(before, sample);
     const version = ++sample.version;
@@ -292,7 +331,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const sample = load(actor, id);
     const engineering = engineeringView(actor);
     const task = sampleTask(sample);
-    const { business, recipient, history, attachments: files, ...common } = sample;
+    const { business, recipient, history, registrationNote, attachments: files, ...common } = sample;
     const accounts = new Map<string, ReturnType<SampleLookup>>();
     function account(userId: string) {
       if (!accounts.has(userId)) accounts.set(userId, lookup(userId));
@@ -315,7 +354,12 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const people = [...new Set([sample.creatorId, sample.intakeId, sample.salesId, sample.makerId, sample.inspectorId, sample.reviewerId])]
       .flatMap(userId => userId ? [{ id: userId, name: personName(account(userId)) ?? userId }] : []);
     return {
-      ...common, lots: sampleLots(sample), items: engineering ? sample.items : sampleItems(sample.items, false),
+      ...(sample.engineeringRegistration && (engineering || actions.includes('editRegistration')) && {
+        registrationNote: registrationNote ?? registrationNoteOf(sample),
+      }),
+      ...(actions.includes('editRegistration') && { registrationTrackingNo: business.trackingNo }),
+      ...common, lots: sampleLots(sample), items: engineering ? sample.items : sampleItems(sample.items, false).map((item, index) =>
+        canReadSampleBusiness(actor) ? { ...item, actualTorque: sample.items[index].actualTorque } : item),
       recipient: canReadSampleBusiness(actor) ? recipient : sharedRecipient(recipient),
       ...(canReadSampleBusiness(actor) ? { business, followUps: followUpRecords(visibleHistory) } : {}),
       owner: task ? personName(account(task.userId)) ?? task.userId : undefined,
@@ -342,7 +386,15 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     }
     const owner = query.view === 'sales' ? "json_extract(s.body,'$.salesId')" : 't.userId';
     filter(owner + '=@owner', 'owner', query.owner);
-    filter("instr(lower(json_extract(s.body,'$.customer')),lower(@customer))>0", 'customer', query.customer);
+    if (query.origin === 'registration' || query.origin === 'request') {
+      where.push("COALESCE(json_extract(s.body,'$.engineeringRegistration'),0)=@registration");
+      params.registration = Number(query.origin === 'registration');
+    }
+    if (query.customer) {
+      where.push('sample_matches(s.body,@customer,@sales,@engineering,@actor)');
+      Object.assign(params, { customer: query.customer, sales: Number(canReadSampleBusiness(actor)),
+        engineering: Number(engineeringView(actor)), actor: actor.id });
+    }
     filter(`EXISTS (SELECT 1 FROM json_each(s.body,'$.items') i
       WHERE instr(lower(json_extract(i.value,'$.model')),lower(@model))>0
         OR instr(lower(json_extract(i.value,'$.productNumber')),lower(@model))>0
@@ -375,9 +427,10 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       if (ownerId && !names.has(ownerId)) names.set(ownerId, personName(lookup(ownerId)) ?? ownerId);
       const sample = JSON.parse(body) as Sample;
       const { id, number, customer, project, status, createdAt, dueOn, shippedOn, engineeringRegistration } = sample;
-      const itemSummaries = sample.items.map(({ model, requestedTorque, spec, quantity }) =>
-        ({ model, requestedTorque, spec, quantity }));
-      return { id, number, customer, project, status, createdAt, dueOn, shippedOn, engineeringRegistration,
+      const showMeasurement = engineeringView(actor) || canReadSampleBusiness(actor);
+      const itemSummaries = sample.items.map(({ model, requestedTorque, spec, quantity, actualTorque }) =>
+        ({ model, requestedTorque, spec, quantity, ...(showMeasurement && actualTorque && { actualTorque }) }));
+      return { id, number, customer, contact: sharedRecipient(sample.recipient ?? {}), project, status, createdAt, dueOn, shippedOn, engineeringRegistration,
         actions: actionsFor(sample, actor),
         myTask: Boolean(taskKey && taskUserId === actor.id && taskAllowed(taskKey, actor)),
         models: itemSummaries.map(item => item.model), itemSummaries, owner: ownerId ? names.get(ownerId) : undefined,

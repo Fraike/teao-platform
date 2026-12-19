@@ -1,7 +1,8 @@
+import { isRandomTorque, randomTorque } from '../../server/shared/sample-torque.ts';
 import { useIsMobile } from '../lib/useIsMobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Pagination, Empty, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeftOutlined, DownOutlined, FilterOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CopyOutlined, DownOutlined, FilterOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
 import type { MenuProps, TableProps } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { ResponsiveTable } from '../components/ResponsiveTable';
@@ -31,25 +32,63 @@ const initialRequest = (salesId?: string, source?: SampleDetail): RequestDraft =
     ({ sourceLine: String(index + 1), model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber })) ?? [{ model: '' }],
 });
 
+function CustomerInfo({ row }: { row: SampleListRow }) {
+  const { message, modal } = App.useApp();
+  const { address, name, phone } = row.contact ?? {};
+  const person = [name, phone].map(value => value?.trim()).filter(Boolean).join(' ');
+  const text = [person, address?.trim(), row.customer?.trim()].filter(Boolean).join('\n');
+  async function copyRecipient() {
+    try {
+      await navigator.clipboard.writeText(text);
+      void message.success('收件信息已复制');
+    } catch {
+      modal.info({ title: '请手动复制收件信息', okText: '关闭',
+        content: <Input.TextArea aria-label="收件信息" readOnly autoSize value={text}
+          onFocus={event => event.currentTarget.select()} /> });
+    }
+  }
+  return <div className={styles.customerName}>
+    <div><strong>{row.customer || (!text && '—')}</strong>
+      {text && <Button type="link" size="small" icon={<CopyOutlined />} aria-label="复制收件信息"
+        title="复制收件信息" onClick={copyRecipient} />}</div>
+    {address && <span>{address}</span>}
+    {person && <span>{person}</span>}
+  </div>;
+}
+
+function SampleNumber({ row, open }: { row: SampleListRow; open: (id: string) => void }) {
+  return <div className={styles.sampleNumber}>
+    <Button type="link" size="small" onClick={() => open(row.id)}>{row.number}</Button>
+    {row.historical ? <Tag>历史档案</Tag> : row.engineeringRegistration
+      ? <Tag color="orange">工程寄样登记</Tag> : <Tag color="blue">新建样品单</Tag>}
+  </div>;
+}
+
+function torqueSummary(item: SampleListRow['itemSummaries'][number], row: SampleListRow) {
+  const value = item.requestedTorque || (row.historical ? item.spec : undefined);
+  if (!isRandomTorque(value)) return value || '—';
+  if (item.actualTorque) return randomTorque + ' · 实测 ' + item.actualTorque;
+  return randomTorque + (['completed', 'shipped', 'cancelled'].includes(row.status) ? ' · 未记录' : ' · 待测量');
+}
+
 function columns(view: SampleView, open: (id: string) => void): NonNullable<TableProps<SampleListRow>['columns']> {
   return [
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
-      <Button type="link" size="small" onClick={() => open(row.id)}>{row.number}</Button> },
-    { title: '客户', dataIndex: 'customer', width: 260,
-      render: value => <span className={styles.customerName}>{value || '—'}</span> },
-    { title: <div className={styles.specQuantity}><span>型号</span><span>需求扭矩</span><span>数量</span></div>,
+      <SampleNumber row={row} open={open} /> },
+    { title: '客户信息', dataIndex: 'customer', width: 310,
+      render: (_, row) => <CustomerInfo row={row} /> },
+    { title: <div className={styles.specQuantity}><span>型号</span><span>扭矩</span><span>数量</span></div>,
       key: 'specQuantity', width: 375, render: (_, row) =>
         <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
           <li className={styles.specQuantity} key={index}>
-            <span>{item.model || '—'}</span>
-            <span>{item.requestedTorque || (row.historical ? item.spec : undefined) || '—'}</span>
+            <span>{item.model || row.models[index] || '—'}</span>
+            <span>{torqueSummary(item, row)}</span>
             <span>{item.quantity ?? '—'}</span>
           </li>) : row.models.map((model, index) => <li key={index}>{model}</li>)}</ul> },
     { title: '状态', key: 'status', width: 124, render: (_, row) => <Space size={3} wrap>
       <Tag color={row.historical ? undefined : row.status === 'shipped' || row.status === 'completed' ? 'green' : 'blue'}>
         {row.historical ? '历史已结束' : sampleStatusLabel(row.status, row.engineeringRegistration)}
       </Tag>
-      {row.engineeringRegistration && <Tag>工程寄样</Tag>}
       {row.overdue && <Tag color="red">逾期</Tag>}
     </Space> },
     { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 110, ellipsis: true,
@@ -405,8 +444,8 @@ export function SampleManagementPage() {
         </div>
         <div className={styles.filterBar}>
           <div className={styles.primaryFilters}>
-            <label className={styles.filter}><span className={styles.filterLabel}>客户</span>
-              <Input allowClear placeholder="搜索客户" value={filters.customer}
+            <label className={styles.filter}><span className={styles.filterLabel}>综合搜索</span>
+              <Input allowClear maxLength={160} placeholder="客户、联系人、电话、地址、单号…" title="支持客户、联系人、电话、地址、客户项目号、邮箱、样品单号及顺丰单号，多个关键词用空格分隔" value={filters.customer}
                 onChange={event => changeFilter({ customer: event.target.value })} /></label>
             <label className={styles.filter}><span className={styles.filterLabel}>产品型号</span>
               <Input allowClear placeholder="搜索型号" value={filters.model}
@@ -422,10 +461,10 @@ export function SampleManagementPage() {
             onClick={() => setShowAdvancedFilters(value => !value)}>{showAdvancedFilters ? '收起筛选' : '更多筛选'}</Button>
         </div>
         <div id="sample-advanced-filters" className={styles.advancedFilters} hidden={!showAdvancedFilters}>
-          <div className={styles.filter}><span className={styles.filterLabel} id="sample-origin-label">记录来源</span>
+          <div className={styles.filter}><span className={styles.filterLabel} id="sample-origin-label">单据来源</span>
             <Select aria-labelledby="sample-origin-label" value={filters.origin ?? 'all'} onChange={origin => changeFilter({ origin })}
               options={[{ value: 'all', label: '全部' }, { value: 'current', label: '现办' },
-                { value: 'history', label: '历史' }]} /></div>
+                { value: 'request', label: '新建样品单' }, { value: 'registration', label: '工程寄样登记' }, { value: 'history', label: '历史' }]} /></div>
           <div className={styles.filter}><span className={styles.filterLabel} id="sample-owner-label">负责人</span>
             <Select aria-labelledby="sample-owner-label" allowClear placeholder="全部负责人" value={filters.owner}
               onChange={owner => changeFilter({ owner })} showSearch={{ optionFilterProp: 'label' }}
@@ -443,17 +482,17 @@ export function SampleManagementPage() {
         {isMobile ? <>
           {!result && !listError ? <Spin /> : !result?.rows.length ? <Empty description="暂无样品单" /> :
             <div className={styles.mobileRecords}>{result.rows.map(row => <Card key={row.id} size="small"
-              title={row.customer || "样品单"} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
-              <Button type="link" onClick={() => pick(row.id)}>{row.number}</Button>
+              title={<SampleNumber row={row} open={pick} />} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
+              <CustomerInfo row={row} />
               <Typography.Text type="secondary">{[row.owner, row.shippedOn, row.overdue && "逾期"].filter(Boolean).join(" · ")}</Typography.Text>
               <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
-                <li key={index}>{[item.model, item.requestedTorque || (row.historical ? item.spec : undefined),
+                <li key={index}>{[item.model || row.models[index], torqueSummary(item, row),
                   item.quantity == null ? undefined : `数量 ${item.quantity}`].filter(Boolean).join(" · ")}</li>) :
                 row.models.map((model, index) => <li key={index}>{model}</li>)}</ul>
               {rowActions(row)}
             </Card>)}</div>}
           <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />
-        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1335} size="small" rowKey="id"
+        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1385} size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
           columns={[...columns(view, pick), { title: '操作', width: 190,
             render: (_, row) => rowActions(row) }]}
@@ -471,8 +510,16 @@ export function SampleManagementPage() {
         onNewRelated={() => openDraft(current)} onSource={pick} /> :
         opened && 'sources' in opened ? <SampleHistoryDetailView detail={opened} /> : !detailError && <Spin />}
     </Drawer>
-    {registrationOpen && <SampleShipmentRegistrationDialog people={options?.sales ?? []}
-      onClose={() => setRegistrationOpen(false)} onSaved={sample => {
+    {(registrationOpen || actionDialog?.action === 'editRegistration') && <SampleShipmentRegistrationDialog people={options?.sales ?? []}
+      existing={actionDialog?.action === 'editRegistration' ? actionDialog.detail : undefined} onConflict={bump}
+      onClose={() => { setRegistrationOpen(false); setActionDialog(undefined); }} onSaved={sample => {
+        if (actionDialog?.action === 'editRegistration') {
+          setActionDialog(undefined);
+          setDetail(previous => previous?.id === sample.id ? sample : previous);
+          bump();
+          void message.success('寄样记录已更新');
+          return;
+        }
         setRegistrationOpen(false);
         setDetail(sample);
         pick(sample.id);
@@ -486,7 +533,7 @@ export function SampleManagementPage() {
         busy={busy} error={formError} people={options?.sales ?? []}
         onCancel={() => setRequest(undefined)} onSave={values => void create(values)} />}
     </Modal>
-    {actionDialog && <SampleActionDialog key={actionDialog.detail.id + actionDialog.action}
+    {actionDialog && actionDialog.action !== 'editRegistration' && <SampleActionDialog key={actionDialog.detail.id + actionDialog.action}
       detail={actionDialog.detail} action={actionDialog.action} options={options}
       userId={user?.id} admin={admin} busy={busy} error={formError} onClose={() => setActionDialog(undefined)}
       onSubmit={values => run(actionDialog.detail, actionDialog.action, values)} />}

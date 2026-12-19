@@ -68,7 +68,7 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal(stored.status, 'completed');
   assert.equal(stored.engineeringRegistration, true);
   assert.deepEqual(stored.recipient, {});
-  assert.deepEqual(stored.actions, []);
+  assert.deepEqual(stored.actions, ['editRegistration']);
   assert.equal(stored.history[0].actorId, 'engineer');
   assert.equal(stored.history[0].actorName, named.engineer);
   assert.equal(stored.history[0].note, '工程记录');
@@ -78,6 +78,41 @@ test('sample routes honor live permissions and project private fields through th
     assert.equal(row.engineeringRegistration, true);
     assert.deepEqual(row.itemSummaries, record.items);
   }
+  const update = base + '/' + stored.id + '/actions';
+  const fields = { action: 'editRegistration', version: 1, customer: '长春测试公司', salesId: 'sales',
+    recipient: { name: '测试员', address: '西湖大路', phone: '138-0013-8000' },
+    trackingNo: 'SF1234567890123', shippedOn: '2026-12-02', note: '更新备注',
+    items: [{ model: 'RD-T018', quantity: 3, requestedTorque: '随机扭矩', actualTorque: '650 gf·cm' }] };
+  const edit = (actor, changes = {}) => call(actor, update, 'POST', { ...fields, ...changes });
+  assert.equal((await edit('otherEngineer')).status, 403);
+  assert.equal((await edit('sales')).status, 403);
+  assert.equal((await edit('engineer', { items: [{ ...fields.items[0], actualTorque: '' }] })).status, 400);
+  const updated = (await edit('engineer')).data.data;
+  assert.equal(updated.number, stored.number);
+  assert.equal(updated.status, 'completed');
+  assert.equal(updated.registrationNote, fields.note);
+  assert.equal(updated.registrationTrackingNo, fields.trackingNo);
+  assert.equal(updated.items[0].actualTorque, '650 gf·cm');
+  assert.equal(updated.history.at(-1).changes.before.items.length, 2);
+  assert.equal(updated.history.at(-1).changes.after.items.length, 1);
+  assert.equal((await edit('admin')).status, 409);
+  const search = async (actor, customer, origin = 'registration') => {
+    const params = new URLSearchParams({ customer, origin, model: '018', view: actor === 'sales' ? 'sales' : 'engineering' });
+    return (await call(actor, base + '?' + params)).data.data.total;
+  };
+  for (const q of ['长春 测试员', '西湖 8000', '13800138000', '138 0013 8000', stored.number, 'sf123456']) {
+    assert.equal(await search('engineer', q), 1, q);
+  }
+  assert.equal(await search('engineer', '长春 不匹配'), 0);
+  assert.equal(await search('admin', '长春', 'request'), 0);
+  assert.equal(await search('otherEngineer', fields.trackingNo), 0);
+  assert.equal(await search('sales', fields.trackingNo), 1);
+  assert.doesNotMatch(JSON.stringify(await call('otherEngineer', base + '/' + stored.id)), /SF1234567890123/);
+  assert.equal((await edit('sales', { version: 2, trackingNo: '', note: '' })).status, 200);
+  assert.equal(await search('sales', fields.trackingNo), 0);
+  const last = (await edit('admin', { version: 3, items: record.items })).data.data;
+  assert.equal(last.items.length, 2);
+  assert.equal(last.version, 4);
   assert.equal((await call('admin', registration, 'POST', record)).status, 200);
   assert.equal(wakes, 0);
   assert.equal((await call('engineer', '/api/notifications')).data.data.some(item => item.type === 'sample'), false);

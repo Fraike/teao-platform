@@ -85,14 +85,14 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
       return value.trim();
     };
     const origin = query('origin') ?? 'all';
-    if (!['all', 'current', 'history'].includes(origin)) fail(400, '无效的样品来源筛选');
+    if (!['all', 'current', 'history', 'registration', 'request'].includes(origin)) fail(400, '无效的样品来源筛选');
     const status = query('status');
-    const filters = { view, page, customer: query('customer'), model: query('model'), owner: query('owner'),
+    const filters = { view, page, origin, customer: query('customer'), model: query('model'), owner: query('owner'),
       status: status === 'historical' ? undefined : status, date: query('date'), from: query('from'), to: query('to'),
       pending: query('pending') === 'true' } as const;
     const current = samples.list(req.user, filters);
     const live = status === 'historical' || origin === 'history' ? { rows: [], total: 0 } : current;
-    if (origin === 'current' || filters.pending || view === 'mine' || (status && status !== 'historical')) return live;
+    if (['current', 'registration', 'request'].includes(origin) || filters.pending || view === 'mine' || (status && status !== 'historical')) return live;
     const history = getSampleHistoryStore().list(req.user, {
       ...filters, limit: 30 - live.rows.length, offset: Math.max(0, (page - 1) * 30 - live.total),
     });
@@ -135,7 +135,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
   }));
   app.post(base + '/:id/actions', respond(req => {
     const result = samples.act(req.user, String(req.params.id), req.body);
-    worker.wake();
+    if (!result.engineeringRegistration) worker.wake();
     return result;
   }));
   app.get(base + '/:id/attachments/:fileId', (req: Request, res: Response) => {

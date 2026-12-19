@@ -19,6 +19,7 @@ test('sanitary editor keeps cover and seat fields separate in one form', async (
   await act(async () => root.render(createElement(StandardFormModal,{open:true,categories,initial:null,defaultCategoryKey:'sanitary_damper',onClose(){},onSaved(){}})));
   assert.equal(document.querySelectorAll('section[aria-label="盖标准"] textarea').length,1);
   assert.equal(document.querySelectorAll('section[aria-label="座垫标准"] textarea').length,1);
+  assert(document.querySelector('input[id$="vehicleModel"]'));
   assert(document.querySelector('textarea[placeholder="客户型号"]'));
  } finally {await act(() => root.unmount());}
 });

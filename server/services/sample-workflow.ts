@@ -1,3 +1,4 @@
+import { isRandomTorque, validMeasurement } from '../shared/sample-torque.ts';
 import { SAMPLE_CLOSURE_RESULTS, SAMPLE_ENGINEERING, SAMPLE_SALES, hasSampleAccess } from '../shared/sample-access.ts';
 import type { SampleLot, SampleAction, SampleAssignment, SampleAttachment, SampleBusiness, SampleConfig, SampleHistory, SampleItem, SampleRequest, SampleStatus } from '../../src/types/samples.ts';
 import { fail, field, obj } from './engineering-change-rules.ts';
@@ -13,6 +14,7 @@ export interface Sample extends Omit<SampleRequest, 'salesId'> {
   creatorId: string; intakeId?: string; makerId?: string; inspectorId?: string; reviewerId?: string; salesId?: string;
   lots?: SampleLot[];
   engineeringRegistration?: boolean;
+  registrationNote?: string;
   createdAt: string; shippedOn?: string; business: SampleBusiness; attachments: SampleAttachment[]; history: SampleHistory[];
 }
 
@@ -46,6 +48,9 @@ export function actionsFor(sample: Sample, actor: SampleActor): SampleAction[] {
   const admin = sampleAdmin(actor);
   const signedActor = sampleEngineer(actor) || admin;
   const result: SampleAction[] = [];
+  if (sample.engineeringRegistration) {
+    return admin || sales || (sample.creatorId === actor.id && sampleEngineer(actor)) ? ['editRegistration'] : [];
+  }
   if (status === 'cancelled') return [];
   if (!['shipped', 'completed'].includes(status) && (admin || intake || sales || maker || actor.id === sample.creatorId)) {
     result.push('editRequest', 'scrap', 'cancel');
@@ -96,7 +101,7 @@ function resetRound(sample: Sample, config: SampleConfig, lookup: SampleLookup) 
   sample.round++;
   sample.reviewerId = selectSampleReviewer(sample, config, lookup, true);
   sample.status = 'pending_production';
-  sample.items = sample.items.map(item => ({ ...item, inspection: undefined, inspectionNote: undefined }));
+  sample.items = sample.items.map(item => ({ ...item, ...(isRandomTorque(item.requestedTorque) && { actualTorque: undefined }), inspection: undefined, inspectionNote: undefined }));
 }
 
 function requestFields(sample: Sample, body: Record<string, unknown>, actor: SampleActor, lookup: SampleLookup,
@@ -131,6 +136,12 @@ function signedItems(previous: SampleItem[], submitted: unknown) {
   });
   return sampleItems(rows, true).map((item, index) => {
     const old = previous[index];
+    if (isRandomTorque(old.requestedTorque) && !item.requestedTorque) {
+      fail(400, '第 ' + (index + 1) + ' 项请保留随机扭矩或填写指定扭矩');
+    }
+    if (isRandomTorque(item.requestedTorque) && !validMeasurement(item.actualTorque)) {
+      fail(400, '第 ' + (index + 1) + ' 项为随机扭矩，请填写实际扭矩和单位');
+    }
     for (const key of ['productId', 'partNo', 'actualModel', 'material'] as const) {
       if (item[key] !== old[key] && (item.model === old.model || item[key] !== undefined)) fail(400, '制作签字时不能直接修改商品绑定、料号或物料');
     }

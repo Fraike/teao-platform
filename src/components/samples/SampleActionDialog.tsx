@@ -1,3 +1,4 @@
+import { demandTorque } from '../../../server/shared/sample-torque.ts';
 import { useState } from 'react';
 import { InputNumber, Card, Alert, Button, Checkbox, Form, Input, Modal, Select, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd';
@@ -32,7 +33,7 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
         <Alert type="warning" showIcon title={action === 'cancel' ? '取消后整单终止。未制作或无需报废时，本次报废填 0。' :
           '仅记录样品报废，不调整金蝶库存。数量不足时需重新制作并签字。'} />
         {detail.lots?.map((lot, i) => <Card key={i} size="small"
-          title={[lot.index === undefined ? '原需求' : '样品 ' + (lot.index + 1), lot.model, lot.requestedTorque].filter(Boolean).join(' · ')}>
+          title={[lot.index === undefined ? '原需求' : '样品 ' + (lot.index + 1), lot.model, demandTorque(lot.requestedTorque)].filter(Boolean).join(' · ')}>
           需求数量 {lot.quantity} · 累计报废 {lot.scrapped}
           <div className={styles.grid}>
             <Form.Item label="实际已制作（累计）" name={['scraps', i, 'produced']} initialValue={lot.produced}>

@@ -687,7 +687,7 @@ function ProductStandardPageContent() {
         render: (_, record) => rowActions(record),
       },
     ];
-    return result.filter(column => activeCategoryObj?.key !== "sanitary_damper" || !("dataIndex" in column && (column.dataIndex === "vehicleModel" || column.dataIndex === "customerPartNo")))
+    return result.filter(column => activeCategoryObj?.key !== "sanitary_damper" || !("dataIndex" in column && column.dataIndex === "customerPartNo"))
       .map((column) => ({ ...column, shouldCellUpdate: (record, previous) => record !== previous }));
   }, [isMobile,rememberRow,filters.serialNo, activeCategoryObj, globalSearch, locateStandard, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
     filters.customerPartNo, canEdit, canReview, canRetire, canDirectPublish, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);

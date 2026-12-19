@@ -27,7 +27,8 @@
 .historyTitle { display: block; margin-bottom: 4px; }
 .values { white-space: pre-wrap; overflow-wrap: anywhere; }
 .approvalContent { max-width: min(420px, 76vw); max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
-.customerName { display: block; white-space: normal; overflow-wrap: anywhere; }
+.customerName > span { font-size: 13px; color: var(--ant-color-text-secondary, #626b78); }
+.customerName { display: grid; gap: 2px; white-space: normal; overflow-wrap: anywhere; }
 .specQuantity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px; gap: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .specQuantity > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .shipmentItems { white-space: normal; overflow-wrap: anywhere; list-style: none; padding: 0; margin: 0; }
@@ -128,4 +129,26 @@ details[open] > .resendSummary { margin-bottom: 8px; }
   .detailActions :global(.ant-btn) { min-height: 40px; }
   .actionModal :global(.ant-modal-footer) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .actionModal :global(.ant-modal-footer .ant-btn) { margin-inline-start: 0; }
+}
+
+.sampleNumber { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding-block: 6px; }
+.sampleNumber > button { padding-inline: 0; }
+.registration { container-type: inline-size; }
+.registration h3 { margin: 2px 0 8px; font-size: 15px; font-weight: 600; }
+.registration :global(.ant-form-item) { margin-bottom: 8px; }
+.registration :global(.ant-form-item-label) { padding-bottom: 3px; }
+.registration :global(.ant-picker) { width: 100%; }
+.registration .requestItemRow :global(.ant-space-compact) { flex: 1; min-width: 0; }
+.registration .requestItemRow :global(.ant-select) { min-width: 104px; }
+.registration .requestItemRow :global(.ant-checkbox-wrapper) { white-space: nowrap; }
+.registration .requestItemRow > button { align-self: start; margin-top: 25px; }
+@container (min-width: 660px) {
+  .registration .requestItemRow { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.15fr) minmax(82px, .4fr) auto; }
+  .registration .requestItemRow :global(.ant-form-item-control-input-content):has(:global(.ant-checkbox-wrapper)) {
+    display: flex; align-items: center; gap: 10px;
+  }
+}
+@container (max-width: 659px) {
+  .registration .requestItemRow, .registration .grid { grid-template-columns: minmax(0, 1fr); }
+  .registration .requestItemRow > button { justify-self: end; margin-top: 0; }
 }

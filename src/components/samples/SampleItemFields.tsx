@@ -1,5 +1,6 @@
+import { isRandomTorque, randomTorque, validMeasurement } from '../../../server/shared/sample-torque.ts';
 import { useEffect, useState } from 'react';
-import { Button, Card, Form, Input, InputNumber, Select, Space, Typography } from 'antd';
+import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { SampleItem, SampleProduct } from '../../types/samples';
 import { sampleModelMatchKey, sampleModelOptions, samplesApi, type SampleModelOption } from '../../lib/samples';
@@ -7,11 +8,11 @@ import { SampleProductPicker } from './SampleProductPicker';
 import { sampleCategories } from '../../../server/shared/standard-categories.ts';
 import styles from './Samples.module.css';
 
-interface Props { mode: 'request' | 'technical' | 'production' }
+interface Props { registration?: boolean; mode: 'request' | 'technical' | 'production' }
 
 const technicalFields = [['actualModel', '制作型号'], ['partNo', '料号']] as const;
 const productionFields = [
-  ['actualTorque', '实制扭矩'], ['oilType', '油型'], ['oilAmount', '油量'], ['material', '物料信息'],
+  ['actualTorque', '实际扭矩'], ['oilType', '油型'], ['oilAmount', '油量'], ['material', '物料信息'],
   ['weldDelay', '焊接延迟'], ['weldTime', '焊接时间'], ['pressure', '超声气压'], ['weldHeight', '焊接高度'],
 ] as const;
 
@@ -58,19 +59,26 @@ function SampleProductField({ index, id, onChange, catalog, catalogError, techni
       technical && item?.productName && <Typography.Text type="secondary">{item.productName} · {item.productNumber}</Typography.Text>}</>;
 }
 
-function TorqueInput({ id, value = '', onChange }: {
-  id?: string; value?: string; onChange?: (value: string) => void;
+function TorqueInput({ actual = false, id, value = '', onChange }: {
+  actual?: boolean; id?: string; value?: string; onChange?: (value: string) => void;
 }) {
   const [override, setOverride] = useState('gf·cm');
   const match = /\s+(kgf·cm|gf·cm)$/i.exec(value);
   const unit = match?.[1].toLowerCase() ?? override;
   const magnitude = match ? value.slice(0, match.index) : value;
-  return <Space.Compact block>
-    <Input id={id} aria-label="需求扭矩数值" value={magnitude} maxLength={70}
+  const label = actual ? '实际扭矩' : '需求扭矩';
+  const random = !actual && isRandomTorque(value);
+  const editor = <Space.Compact block>
+    <Input id={id} aria-label={label + '数值'} value={magnitude} maxLength={70}
       onChange={event => onChange?.(event.target.value ? event.target.value + ' ' + unit : '')} />
-    <Select aria-label="需求扭矩单位" value={unit} options={[{ value: 'gf·cm' }, { value: 'kgf·cm' }]}
+    <Select aria-label={label + '单位'} value={unit} options={[{ value: 'gf·cm' }, { value: 'kgf·cm' }]}
       onChange={next => { setOverride(next); if (magnitude) onChange?.(magnitude + ' ' + next); }} />
   </Space.Compact>;
+  if (actual) return editor;
+  return <>
+    {!random && editor}
+    <Checkbox checked={random} onChange={event => onChange?.(event.target.checked ? randomTorque : '')}>随机扭矩</Checkbox>
+  </>;
 }
 
 function CategoryFields({ index, catalog }: { index: number; catalog?: SampleModelOption[] }) {
@@ -91,7 +99,7 @@ function CategoryFields({ index, catalog }: { index: number; catalog?: SampleMod
     <Form.Item name={[index, 'categoryKey']} label="产品分类" rules={[{ required: true, message: '请选择产品分类' }]}>
       <Select options={sampleCategories.map(c => ({ value: c.key, label: c.name }))} />
     </Form.Item>
-    <Form.Item name={[index, 'actualTorque']} label={key === 'sanitary_damper' ? '实际扭矩' : '实制扭矩'}><Input maxLength={80} /></Form.Item>
+    <ActualTorqueField index={index} />
     <Form.Item name={[index, 'oilType']} label={key === 'sanitary_damper' ? '使用油号' : '油型'}><Input maxLength={100} /></Form.Item>
     {category?.fields.map(f => <Form.Item key={f.key} name={[index, 'parameters', f.key]} label={f.label}>
       <Input maxLength={500} />
@@ -99,7 +107,16 @@ function CategoryFields({ index, catalog }: { index: number; catalog?: SampleMod
   </>;
 }
 
-export function SampleItemFields({ mode }: Props) {
+function ActualTorqueField({ index }: { index: number }) {
+  const form = Form.useFormInstance();
+  const random = isRandomTorque(Form.useWatch(['items', index, 'requestedTorque'], form));
+  return <Form.Item name={[index, 'actualTorque']} label="实际扭矩" required={random}
+    rules={random ? [{ validator: (_, value) => validMeasurement(value) ? Promise.resolve() : Promise.reject(new Error('请输入实测数值并选择单位')) }] : undefined}>
+    {random ? <TorqueInput actual /> : <Input placeholder="选填，如 650 gf·cm" maxLength={80} />}
+  </Form.Item>;
+}
+
+export function SampleItemFields({ mode, registration }: Props) {
   const production = mode === 'production';
   const [catalog, setCatalog] = useState<SampleModelOption[]>();
   const [catalogError, setCatalogError] = useState(false);
@@ -136,7 +153,10 @@ export function SampleItemFields({ mode }: Props) {
           <Form.Item name={[name, 'productNumber']} hidden><Input /></Form.Item>
           <Form.Item name={[name, 'torqueSource']} hidden><Input /></Form.Item>
         </>}
-        <Form.Item name={[name, 'spec']} label="规格补充"><Input maxLength={500} placeholder="选填" /></Form.Item>
+        <div className={registration ? styles.grid : undefined}>
+          <Form.Item name={[name, 'spec']} label="规格补充"><Input maxLength={500} placeholder="选填" /></Form.Item>
+          {registration && <ActualTorqueField index={name} />}
+        </div>
         {mode !== 'request' && <Card size="small" title="制作参数">
           <div className={styles.grid}>
             {!production && <>

@@ -1,7 +1,8 @@
+import { isRandomTorque, randomTorque } from '../../server/shared/sample-torque.ts';
 import type { SampleItem, SampleRequest } from '../types/samples.ts';
 
 const modelPattern = /(?<![A-Z0-9-])(?:[A-Z]{1,8}(?:-[A-Z0-9]{1,12})*-[A-Z]{0,7}|[A-Z]{1,8})\d[A-Z0-9]*(?:-[A-Z0-9]+)*(?![A-Z0-9-])|(?<=型号\s*[:：]?\s*)[A-Z0-9-]*\d[A-Z0-9-]*/gi;
-const torquePattern = /(?:需求扭矩|扭矩)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克(?:力[·.]?厘米)?|g(?![a-z]))|(?<![\d.])\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克力[·.]?厘米|克\s*扭矩|g(?![a-z]))/gi;
+const torquePattern = /(?:选品阶段)?(?:扭[矩力]\s*[:：]?\s*随机|随机扭[矩力])|(?:需求扭矩|扭矩)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克(?:力[·.]?厘米)?|g(?![a-z]))|(?<![\d.])\d+(?:\.\d+)?\s*(?:kgf\s*[.·]\s*cm|kg(?![a-z])|gf\s*[.·]\s*cm|克力[·.]?厘米|克\s*扭矩|g(?![a-z]))/gi;
 const addressPattern = /(?:收件地址|寄送地址|地址\s*[:：]|寄往|寄到|收货地址)\s*[:：]?\s*([^，,；;\n]+?)(?=\s*(?:[，,；;\n]|型号\s*[:：]?|电话\s*[:：]?|收件人\s*[:：]?|$))/;
 const phonePattern = /(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)/;
 const labeledPhone = /(?:电话|手机|联系方式)\s*[:：]?\s*(\+?\d[\d ()-]{5,24}\d)/;
@@ -118,7 +119,7 @@ export function parseSampleText(raw: string): Pick<SampleRequest, 'customer' | '
           delete item.torqueSource;
           continue;
         }
-        item.requestedTorque = source.match(/\d+(?:\.\d+)?/)?.[0] + (/kg/i.test(source) ? ' kgf·cm' : ' gf·cm');
+        item.requestedTorque = isRandomTorque(source) ? randomTorque : source.match(/\d+(?:\.\d+)?/)?.[0] + (/kg/i.test(source) ? ' kgf·cm' : ' gf·cm');
         item.torqueSource = source;
       }
       if (!targets.length) unassigned.push(source);

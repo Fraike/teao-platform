@@ -1,3 +1,4 @@
+import { installSampleSearch } from './sample-search.ts';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,6 +56,7 @@ export function createSampleHistoryStore(directory: string, archives: () => Arch
   try { closeSync(openSync(file, 'wx', 0o600)); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const db = new Database(file);
+  installSampleSearch(db);
   db.pragma('journal_mode=WAL');
   db.pragma('foreign_keys=ON');
   db.exec(`
@@ -197,12 +199,15 @@ export function createSampleHistoryStore(directory: string, archives: () => Arch
     if (!mayRead(actor, department)) fail(403, '无权查看该样品清单');
     const where = ['1=1'];
     const args: Record<string, string | number> = {};
-    function contains(key: 'customer' | 'model', value?: string) {
-      if (!value) return;
-      where.push('instr(lower(' + key + '),lower(@' + key + '))>0'); args[key] = value;
+    if (query.customer) {
+      where.push('sample_matches(body,@customer,@sales,@engineering,@actor)');
+      Object.assign(args, { customer: query.customer, sales: Number(mayRead(actor, 'sales')),
+        engineering: Number(mayRead(actor, 'engineering')), actor: actor.id });
     }
-    contains('customer', query.customer);
-    contains('model', query.model);
+    if (query.model) {
+      where.push('instr(lower(model),lower(@model))>0');
+      args.model = query.model;
+    }
     if (query.owner) {
       if (department !== 'sales') return { rows: [], total: 0 };
       where.push('owner=@owner');
@@ -223,7 +228,9 @@ export function createSampleHistoryStore(directory: string, archives: () => Arch
       if (!source) return { ...summary, itemSummaries: [] };
       const { spec } = important(source);
       const fields = source.department === 'engineering' ? { requestedTorque: spec || undefined } : { spec: spec || undefined };
-      return { ...summary, itemSummaries: [{ ...fields, quantity }] };
+      const sales = sources.find(row => row.department === 'sales')?.values;
+      const contact = sales && { name: sales['联系人'], address: sales['地址'], phone: sales['电话'] };
+      return { ...summary, contact, itemSummaries: [{ ...fields, quantity }] };
     }) };
   }
   return { preview, commit, list, detail, close: () => db.close() };
