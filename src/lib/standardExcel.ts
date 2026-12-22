@@ -27,7 +27,7 @@ function attachComments(sheet: WorkSheet, products: StandardPrintProduct[], iden
   products.forEach((product, index) => {
     for (const note of product.standard.sourceComments || []) {
       if (note.versionId !== product.version.id) continue;
-      const spec = specKeys.indexOf(note.fieldKey);
+      const spec = specKeys.indexOf(product.version.categoryKey === "air_pull_cord" && note.fieldKey === "import_note" ? "remark" : note.fieldKey);
       const column = spec < 0 ? identityKeys.indexOf(note.fieldKey) : identityKeys.length + spec;
       if (column < 0) continue;
       const address = encode({ r: index + 1, c: column });

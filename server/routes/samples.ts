@@ -135,7 +135,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
   }));
   app.post(base + '/:id/actions', respond(req => {
     const result = samples.act(req.user, String(req.params.id), req.body);
-    if (!result.engineeringRegistration) worker.wake();
+    if (!result.engineeringRegistration && req.body.action !== 'editShipment') worker.wake();
     return result;
   }));
   app.get(base + '/:id/attachments/:fileId', (req: Request, res: Response) => {

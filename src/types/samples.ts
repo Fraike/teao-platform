@@ -4,7 +4,7 @@ export type SampleStatus = 'pending_intake' | 'pending_production' | 'in_product
   | 'pending_review' | 'pending_shipment' | 'shipped' | 'completed' | 'cancelled';
 export type SampleView = 'sales' | 'engineering' | 'mine';
 export type SampleSignature = 'production' | 'inspection' | 'review';
-export type SampleAction = 'editRegistration' | 'scrap' | 'cancel' | 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
+export type SampleAction = 'editShipment' | 'editRegistration' | 'scrap' | 'cancel' | 'assign' | 'editRequest' | 'editTechnical' | 'setSchedule' | 'start' | 'finishProduction'
   | 'approve' | 'returnReview' | 'reassignReview' | 'reassign' | 'delegateProduction' | 'ship' | 'correctShipment' | 'followUp' | 'complete';
 export type SampleAssignment = 'intake' | 'maker' | 'sales';
 export interface SampleProduct { id: string; name: string; model: string; number: string; catalogModel?: string; category?: string; categoryKeys?: string[] }

@@ -50,7 +50,7 @@ test('sample list shows each specification and offers direct shipment registrati
     items: [{ model: 'T013B', requestedTorque: '650 gf·cm', spec: '旧规格', torqueSource: '旧原词', productName: '旧商品', productNumber: '旧料号' }],
     people: [], reviewCandidates: [], attachments: [], history: [], actions: ['finishProduction', 'editTechnical'],
   };
-  let review: SampleDetail = { ...baseDetail, id: 'sample-3', number: 'SAMPLE-3', status: 'pending_review',
+  let review: SampleDetail = { ...baseDetail, customer: '示例公司', recipient: { name: '李工', phone: '13800138000' }, id: 'sample-3', number: 'SAMPLE-3', status: 'pending_review',
     items: [{ ...baseDetail.items[0], actualTorque: '655 gf·cm' }],
     actions: ['approve', 'returnReview', 'reassignReview'] };
   const submitted: unknown[] = [];
@@ -106,6 +106,8 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.match(document.body.textContent ?? '', /2026-12-03/);
     assert.doesNotMatch(document.body.textContent ?? '', /2026-12-09/);
     assert.equal(button('SAMPLE-2')?.closest('tr')?.querySelector('li')?.textContent, 'T013B');
+    assert.equal(button('SAMPLE-1')?.closest('tr')?.cells[0].textContent, '1');
+    assert.equal(button('SAMPLE-2')?.closest('tr')?.cells[0].textContent, '2');
     const rows = [...button('SAMPLE-1')!.closest('tr')!.querySelectorAll('td li')].map(node => node.textContent);
     assert.deepEqual(rows, ['T013B随机扭矩 · 实测 650 gf·cm10', 'T013B750 gf·cm20']);
     assert.ok(button('复寄'));
@@ -212,7 +214,7 @@ test('sample list shows each specification and offers direct shipment registrati
       });
       await act(async () => button('复制审核链接')!.click());
       const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="样品审核链接"]');
-      assert.equal(field?.value, '请审核样品单 SAMPLE-3\n' + new URL('/samples?sampleId=sample-3', window.location.origin).href);
+      assert.equal(field?.value, '请审核样品单 SAMPLE-3\n寄给：示例公司 · 李工\n型号与数量：T013B 数量未定 650 gf·cm\n' + new URL('/samples?sampleId=sample-3', window.location.origin).href);
       await act(async () => button('关闭')!.click());
     } finally {
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
@@ -563,4 +565,39 @@ test('sample details present the engineering fields and production remarks to en
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+test('shipped corrections keep source rows, default the reason and require free text for other', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  const load = samplesApi.catalog;
+  samplesApi.catalog = async () => ({ data: [] });
+  const detail: SampleDetail = {
+    id: 'sample', number: 'S001', createdAt: '2026-12-01T00:00:00Z', status: 'shipped', overdue: false,
+    version: 2, round: 1, creatorId: 'sales', items: [{ model: 'T015', quantity: 1 }, { model: 'T016', quantity: 2 }],
+    recipient: { name: '李工', phone: '13800138000' }, customer: '测试客户', actions: ['editShipment'],
+    shippedOn: '2026-12-01', people: [], reviewCandidates: [], attachments: [], history: [],
+  };
+  const submitted: Record<string, unknown>[] = [];
+  const submit = () => document.querySelector<HTMLButtonElement>('.ant-modal button[type=submit]')!.click();
+  try {
+    await act(async () => root.render(createElement(SampleActionDialog, { detail, action: 'editShipment', busy: false,
+      error: '', onClose() {}, onSubmit: async values => { submitted.push(values); } })));
+    assert.equal(document.querySelector('#trackingNo'), null);
+    assert.equal(document.querySelector('#recipient_email'), null);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除第1项明细"]')!.click());
+    await act(async () => submit());
+    assert.equal(submitted[0].note, '录入信息有误');
+    const select = document.getElementById('correctionReason')!;
+    await act(async () => select.closest('.ant-select')!.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })));
+    const other = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(node => node.textContent === '其他');
+    await act(async () => other!.click());
+    await act(async () => submit());
+    assert.equal(submitted.length, 1);
+    await act(async () => setFieldValue('note', '重复登记'));
+    await act(async () => submit());
+    assert.equal(submitted[1].note, '重复登记');
+    assert.equal(submitted[0].shippedOn, detail.shippedOn);
+    assert.equal((submitted[0].items as SampleRequest['items'])[0].sourceLine, '2');
+    assert.equal(submitted[0].trackingNo, undefined);
+  } finally { await act(() => root.unmount()); samplesApi.catalog = load; }
 });

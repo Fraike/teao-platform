@@ -287,3 +287,38 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+
+.compactTorque {
+  overflow-x: auto;
+  font-variant-numeric: tabular-nums;
+}
+.tableWrap[data-cord] .compactTorque { overflow: visible; }
+.compactTorque, .compactTorque span { white-space: pre; }
+.compactTorque > div { width: max-content; }
+
+/* Two seasons with separate directions can also exceed the usual row height. */
+.tableWrap :global(.ant-table.ant-table-small .ant-table-tbody-virtual .ant-table-row):has(.compactTorque) > :global(.ant-table-cell),
+.tableWrap[data-cord] :global(.ant-table.ant-table-small .ant-table-tbody-virtual .ant-table-row > .ant-table-cell) {
+  min-height: var(--standard-row-height);
+  height: auto;
+}
+.cordValue {
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.cordValue, .cordValue span { white-space: pre; }
+.cordValue > div { width: max-content; }
+
+/* The virtual list hides its own draggable bar after inactivity. Keep that one bar visible. */
+.tableWrap[data-cord] :global(.ant-table-tbody-virtual-scrollbar-horizontal) {
+  visibility: visible !important;
+  height: 12px !important;
+  background: #edf0f3;
+  border-radius: 6px;
+  z-index: 5;
+}
+.tableWrap[data-cord] :global(.ant-table-tbody-virtual-scrollbar-horizontal .ant-table-tbody-virtual-scrollbar-thumb) {
+  background: #919aa5 !important;
+  cursor: ew-resize !important;
+}
+.tableWrap[data-cord] :global(.ant-table-body)::-webkit-scrollbar:horizontal { height: 0; }

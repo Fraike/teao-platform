@@ -39,3 +39,16 @@
   color: #0958d9;
   flex-shrink: 0;
 }
+
+.period {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 15px;
+  padding-left: 3px;
+}
+
+.season[data-active="true"] .value {
+  background: #e6f4ff;
+  color: #0958d9;
+  box-shadow: inset 0 0 0 1px #91caff;
+}

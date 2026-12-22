@@ -30,8 +30,8 @@ test("air categories keep mapped late columns and preserve unmapped explanations
   const { records } = parseStandardImportRows([["空气拉绳阻尼器"], row, ["空气拉柄阻尼器"], ["SP001-F", "客户", "型号", "", "", "", "", "拉柄", "", "另注", "", "", "", "", "", "备注", "", "临时标准"]]);
   assert.equal(records[0].fields.axis_core, "轴芯");
   assert.equal(records[0].fields.pull_cord, "拉绳");
-  assert.equal(records[0].fields.remark, "胶圈");
-  assert.equal(records[0].fields.import_note, "另注\n注意包装\n尾注");
+  assert.equal(records[0].fields.remark, "胶圈\n另注\n注意包装\n尾注");
+  assert.equal(records[0].fields.import_note, undefined);
   assert.equal(records[0].standardType, "new_pending");
   assert.equal(records[1].fields.material, "拉柄");
   assert.equal(records[1].fields.import_note, "另注");
@@ -64,7 +64,8 @@ test("mid-table lock direction headers are respected and do not leak into the ne
   ]);
   assert.equal(records[0].fields.lock_direction, "锁装右边");
   assert.equal(records[1].fields.lock_direction, undefined);
-  assert.equal(records[1].fields.import_note, "未映射说明");
+  assert.equal(records[1].fields.remark, "未映射说明");
+  assert.equal(records[1].fields.import_note, undefined);
 });
 
 for (const bookType of ["xls", "xlsx"] as const) {

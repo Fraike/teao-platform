@@ -351,7 +351,8 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     assert.match(messages[0], /预计送样日期：2026-12-05/);
     assert.match(messages[0], /登记结果并签字/);
     assert.ok(messages[0].includes(`https://teao.test/samples?sampleId=${row.id}`));
-    assert.doesNotMatch(messages[0], /测试收件人|13800138000|测试客户/);
+    assert.match(messages[0], /寄给：测试客户 · 测试收件人/);
+    assert.doesNotMatch(messages[0], /13800138000/);
     now = new Date('2026-12-06T02:00:00Z');
     await worker.drain();
     assert.equal(messages.length, 1);
@@ -409,7 +410,7 @@ test('workday review summaries group only current pending samples by reviewer an
     assert.match(grouped, /当前有 2 张/);
     assert.ok(grouped.includes(first.id) && grouped.includes(second.id));
     assert.ok(!grouped.includes(third.id) && !grouped.includes(late.id));
-    assert.match(grouped, /RD-T015 · 预计送样 2026-12-20/);
+    assert.match(grouped, /测试客户 · 测试人 · RD-T015 × 2 .*预计送样 2026-12-20/);
     assert.ok(summaries.find(item => item.id === backup.id)?.body.includes(third.id));
     store.act(reviewer, first.id, { action: 'approve', version: first.version, confirm: true });
     now = new Date('2026-12-15T01:00:00Z');
@@ -573,5 +574,56 @@ test('随机扭矩逐项签字校验，业务可查实测值，清单不含邮�
     const row = store.list(intake, { view: 'engineering', page: 1 }).rows[0];
     assert.deepEqual(row.contact, contact);
     assert.equal(row.itemSummaries[0].actualTorque, '0.65 kgf·cm');
+  } finally { db.close(); }
+});
+
+test('post-shipment corrections keep signed evidence, task state and private fields separate', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup, () => new Date('2026-12-07T04:00:00Z'), products);
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [backup.id] });
+    const recipient = { name: '李工', phone: '13800138000', email: 'private@example.test' };
+    const { id } = store.create(stranger, { customer: '原客户', salesId: sales.id, recipient,
+      items: [definition, { model: 'RD-T018', quantity: 3 }] });
+    const run = (user: typeof admin, action: string, data = {}) =>
+      store.act(user, id, { action, version: store.detail(admin, id).version, ...data });
+    expectStatus(() => run(intake, 'editShipment'), 403);
+    run(intake, 'delegateProduction', { userId: maker.id, note: '改派' });
+    run(maker, 'finishProduction', { confirm: true, uploads: [png], items: [
+      { categoryKey: 'gear_damper', actualTorque: '710 gf·cm' }, { categoryKey: 'rack_damper', actualTorque: '650 gf·cm' }] });
+    run(reviewer, 'approve', { confirm: true });
+    run(sales, 'ship', { trackingNo: '755123456789' });
+    const original = run(admin, 'followUp', { result: '收到', feedback: 'private-feedback', nextFollowUpOn: '2026-12-10' });
+    const tasks = () => ['sample_tasks', 'sample_messages'].map(table => db.prepare('SELECT * FROM ' + table).all());
+    const pending = tasks();
+    for (const user of [admin, sales, stranger, intake, maker]) assert(store.detail(user, id).actions.includes('editShipment'));
+    const edit = { customer: '新客户', recipient: { name: '张工', phone: '13800138001' }, note: '补录漏项',
+      items: [{ model: 'RD-T018', quantity: 4, sourceLine: '2' }, { model: 'NEW', quantity: 1, actualTorque: '伪造值' }],
+      shippedOn: '2026-12-06' };
+    for (const user of [reviewer, otherSales]) expectStatus(() => run(user, 'editShipment', edit), 403);
+    expectStatus(() => run(maker, 'editShipment', { ...edit, trackingNo: '755123456780' }), 403);
+    for (const invalid of [{ note: ' ' }, { shippedOn: '2026-12-09' }, { items: [] }, { items: [edit.items[0], edit.items[0]] }])
+      expectStatus(() => run(maker, 'editShipment', { ...edit, ...invalid }), 400);
+    const edited = run(maker, 'editShipment', edit);
+    assert.equal(edited.status, 'shipped');
+    assert.equal(edited.items[0].actualTorque, '650 gf·cm');
+    assert.equal(edited.items[1].actualTorque, undefined);
+    assert.deepEqual(edited.history.at(-1)?.changes?.before.items, original.items);
+    assert.deepEqual(edited.attachments, original.attachments);
+    assert.deepEqual(edited.history.filter(h => h.signature), original.history.filter(h => h.signature));
+    assert.deepEqual(tasks(), pending);
+    assert.equal(store.detail(admin, id).recipient.email, recipient.email);
+    assert.deepEqual(store.detail(admin, id).business, original.business);
+    expectStatus(() => run(maker, 'editShipment', { ...edit, items: [{ ...edit.items[0], sourceLine: '1' }, { ...edit.items[1], sourceLine: '2' }] }), 400);
+    expectStatus(() => run(maker, 'editShipment', { ...edit, version: original.version }), 409);
+    run(sales, 'complete', { closureResult: '其他', closureNote: '已结案' });
+    const closed = run(sales, 'editShipment', { ...edit, recipient, trackingNo: '755123456780', note: 'private-tracking',
+      items: [{ model: 'CORRECTED', requestedTorque: '500 gf·cm', quantity: 5, sourceLine: '1' }] });
+    assert.equal(closed.status, 'completed');
+    assert.equal(closed.business?.trackingNo, '755123456780');
+    assert.equal(closed.business?.closureNote, '已结案');
+    assert.deepEqual(closed.followUps, original.followUps);
+    assert.equal(store.pending(sales).total, 0);
+    for (const user of [maker, stranger]) assert.doesNotMatch(JSON.stringify(store.detail(user, id)), /private|75512345678/);
   } finally { db.close(); }
 });

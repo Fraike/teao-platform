@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, ConfigProvider, Form, Input, Select, Space, Typography } from 'antd';
 import { FileImageOutlined, ScanOutlined } from '@ant-design/icons';
-import { nextSampleDate, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_EMAIL_PATTERN, SAMPLE_REASON_OPTIONS, validSamplePhone } from '../../../server/shared/sample-access.ts';
+import { normalizeSampleTrackingNo, SAMPLE_TRACKING_PATTERN, nextSampleDate, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_EMAIL_PATTERN, SAMPLE_REASON_OPTIONS, validSamplePhone } from '../../../server/shared/sample-access.ts';
 import { parseSampleText } from '../../lib/sampleText';
 import { sampleError } from '../../lib/samples';
 import type { SampleDraftInput, SamplePerson, SampleRequest, SampleStatus } from '../../types/samples';
@@ -12,12 +12,14 @@ import styles from './Samples.module.css';
 
 interface Props {
   initial: SampleRequest; people: SamplePerson[]; busy: boolean; error: string;
+  shipment?: { shippedOn?: string; trackingNo?: string; editTracking: boolean; showEmail: boolean };
   allowSalesOwner?: boolean; isEditing?: boolean; status?: SampleStatus; sourceNumber?: string;
   draftId?: string; draftText?: string; onSaveDraft?: (value: SampleDraftInput) => void;
   onCancel: () => void; onSave: (value: SampleRequest) => void;
 }
 
-type RequestValues = SampleRequest & { reasonNote?: string };
+const correctionReasons = ['录入信息有误', '客户信息更正', '产品型号更正', '扭矩或规格更正', '寄样数量更正', '寄出日期或快递单号更正', '其他'];
+type RequestValues = SampleRequest & { correctionReason?: string; reasonNote?: string; shippedOn?: string; trackingNo?: string; note?: string };
 const requestTheme = { components: { Form: { itemMarginBottom: 6, verticalLabelPadding: '0 0 2px' } } };
 
 function initialReason(value?: string) {
@@ -25,9 +27,10 @@ function initialReason(value?: string) {
   return { reason: '其他', reasonNote: value.replace(/^其他[：:]\s*/, '') };
 }
 
-export function SampleRequestForm({ initial, people, busy, error, allowSalesOwner = true, isEditing, status, sourceNumber,
+export function SampleRequestForm({ initial, shipment, people, busy, error, allowSalesOwner = true, isEditing, status, sourceNumber,
   draftId, draftText, onCancel, onSave, onSaveDraft }: Props) {
   const [form] = Form.useForm<RequestValues>();
+  const correctionReason = Form.useWatch('correctionReason', form);
   const reason = Form.useWatch('reason', form);
   const resending = !isEditing && Boolean(initial.sourceId);
   const [showCustomer, setShowCustomer] = useState(() => !initial.customer || !initial.recipient.name ||
@@ -89,7 +92,8 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
   }
 
   function requestValues(values: RequestValues) {
-    const { reasonNote, ...value } = values;
+    const { reasonNote, correctionReason, ...value } = values;
+    if (shipment && correctionReason !== '其他') value.note = correctionReason;
     const items = resending ? value.items.map(item => item.torqueSource && !initial.items.some(original =>
       item.torqueSource === original.torqueSource && item.requestedTorque === original.requestedTorque)
       ? { ...item, torqueSource: undefined } : item) : value.items;
@@ -103,7 +107,9 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
         rules={[{ required: true, whitespace: true }]}><Input maxLength={240} /></Form.Item>
       <Form.Item name="project" label="客户项目号"
         tooltip="有车型项目代号时填写，例如 KX11。"><Input maxLength={120} placeholder="如 KX11（选填）" /></Form.Item>
-      <Form.Item name="dueOn" label="预计送样日期" rules={[{ required: true, message: '请选择预计送样日期' }]}><SampleDatePicker /></Form.Item>
+      {shipment ? <Form.Item name="shippedOn" label="实际寄出日" rules={[{ required: true, message: '请填写实际寄出日' }]}>
+        <SampleDatePicker maxDate={today} />
+      </Form.Item> : <Form.Item name="dueOn" label="预计送样日期" rules={[{ required: true, message: '请选择预计送样日期' }]}><SampleDatePicker /></Form.Item>}
     </div>
     <div className={styles.recipientGrid}>
       <Form.Item name={['recipient', 'name']} label="收件人" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} /></Form.Item>
@@ -112,13 +118,15 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
         <Input type="tel" maxLength={60} />
       </Form.Item>
       <Form.Item name={['recipient', 'address']} label="收件地址" className={styles.address}><Input maxLength={500} /></Form.Item>
-      <Form.Item name={['recipient', 'email']} label="邮箱"
-        rules={[{ pattern: SAMPLE_EMAIL_PATTERN, message: '邮箱格式无效' }]}><Input maxLength={160} /></Form.Item>
+      {(!shipment || shipment.showEmail) && <Form.Item name={['recipient', 'email']} label="邮箱"
+        rules={[{ pattern: SAMPLE_EMAIL_PATTERN, message: '邮箱格式无效' }]}><Input maxLength={160} /></Form.Item>}
     </div>
   </>;
 
   return <ConfigProvider theme={requestTheme}><div className={styles.formLayout}>
     <Form<RequestValues> form={form} layout="vertical" initialValues={{ ...initial,
+      ...(shipment && { correctionReason: correctionReasons[0], shippedOn: shipment.shippedOn, trackingNo: shipment.trackingNo,
+        items: initial.items.map((item, index) => ({ ...item, sourceLine: String(index + 1) })) }),
       ...initialReason(initial.reason ?? (!isEditing ? '客户送样' : undefined)), dueOn,
       salesId: isEditing || draftId ? initial.salesId : resending ? initial.salesId ?? defaultOwner : defaultOwner ?? initial.salesId }}
       onFinish={values => onSave(requestValues(values))} onFinishFailed={({ errorFields }) => {
@@ -179,18 +187,24 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
         <Alert type="warning" showIcon title="改型号、规格、扭矩或数量后，整单回到待制作，需重新签字审核。只改收件信息保留当前进度。" />}
       {isEditing && initial.unassignedTorque && <Alert className={styles.inlineNotice} type="info"
         title={'旧单扭矩参考：' + initial.unassignedTorque} />}
-      <SampleItemFields mode="request" />
+      {shipment && <Alert className={styles.inlineNotice} type="info" showIcon
+        title="仅更正实际寄样记录，保留原签字和流程状态。再次送样请使用复寄。" />}
+      <SampleItemFields mode="request" requireQuantity={Boolean(shipment)} />
       </section>
       <section className={styles.formSection} aria-label="跟单与送样原因">
       <Typography.Title level={5}>跟单与送样原因</Typography.Title>
       <div className={styles.grid}>
-        <Form.Item name="salesId" label="跟单负责人" rules={[{ required: true }]}>
+        {!shipment && <Form.Item name="salesId" label="跟单负责人" rules={[{ required: true }]}>
           <Select disabled={!allowSalesOwner} showSearch={{ optionFilterProp: 'label' }}
             options={[
               ...people.map(person => ({ value: person.id, label: person.name })),
               ...(!people.some(person => person.name === '王模君') ? [{ value: '__pending_sales_wang__', label: '王模君（待开通账号权限）', disabled: true }] : []),
             ]} />
-        </Form.Item>
+        </Form.Item>}
+        {shipment?.editTracking && <Form.Item name="trackingNo" label="顺丰单号" rules={[{
+          validator: (_, value?: string) => value === shipment.trackingNo || SAMPLE_TRACKING_PATTERN.test(normalizeSampleTrackingNo(value ?? ''))
+            ? Promise.resolve() : Promise.reject(new Error('顺丰单号须为 SF 加 13 位数字，或 12 位纯数字')),
+        }]}><Input maxLength={160} /></Form.Item>}
         <Form.Item name="reason" label="送样原因">
           <Select allowClear={!resending} placeholder="选择送样原因" options={SAMPLE_REASON_OPTIONS.map(value => ({ value, label: value }))} />
         </Form.Item>
@@ -204,12 +218,18 @@ export function SampleRequestForm({ initial, people, busy, error, allowSalesOwne
         <Typography.Title level={5}>客户信息</Typography.Title>
         {customerFields}
       </section>}
+      {shipment && <Form.Item name="correctionReason" label="更正原因" rules={[{ required: true }]}>
+        <Select options={correctionReasons.map(value => ({ value, label: value }))} />
+      </Form.Item>}
+      {shipment && correctionReason === '其他' && <Form.Item name="note" label="其他原因" rules={[{ required: true, whitespace: true, message: '请填写更正原因' }]}>
+        <Input.TextArea rows={2} maxLength={1000} placeholder="请说明录入错误及更正内容" />
+      </Form.Item>}
       <div className={styles.requestActions}>
         <Button onClick={onCancel}>取消</Button>
         {onSaveDraft && <Button disabled={ocr?.progress !== undefined} onClick={() => onSaveDraft({
           request: requestValues(form.getFieldsValue()), sourceNumber, text,
         })}>暂存草稿</Button>}
-        <Button htmlType="submit" type="primary" loading={busy}>{isEditing ? '保存需求' : resending ? '提交复寄需求' : '提交需求'}</Button>
+        <Button htmlType="submit" type="primary" loading={busy}>{shipment ? '保存更正' : isEditing ? '保存需求' : resending ? '提交复寄需求' : '提交需求'}</Button>
       </div>
     </Form>
     <SampleFlow status={status} />

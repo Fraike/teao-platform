@@ -8,7 +8,7 @@ import { SampleProductPicker } from './SampleProductPicker';
 import { sampleCategories } from '../../../server/shared/standard-categories.ts';
 import styles from './Samples.module.css';
 
-interface Props { registration?: boolean; mode: 'request' | 'technical' | 'production' }
+interface Props { requireQuantity?: boolean; registration?: boolean; mode: 'request' | 'technical' | 'production' }
 
 const technicalFields = [['actualModel', '制作型号'], ['partNo', '料号']] as const;
 const productionFields = [
@@ -116,7 +116,7 @@ function ActualTorqueField({ index }: { index: number }) {
   </Form.Item>;
 }
 
-export function SampleItemFields({ mode, registration }: Props) {
+export function SampleItemFields({ mode, registration, requireQuantity }: Props) {
   const production = mode === 'production';
   const [catalog, setCatalog] = useState<SampleModelOption[]>();
   const [catalogError, setCatalogError] = useState(false);
@@ -140,7 +140,7 @@ export function SampleItemFields({ mode, registration }: Props) {
             <TorqueInput />
           </Form.Item>
           <Form.Item name={[name, 'quantity']} label="数量"
-            rules={production ? [{ required: true, message: '请填写数量' }] : undefined}>
+            rules={production || requireQuantity ? [{ required: true, message: '请填写数量' }] : undefined}>
             <InputNumber min={1} precision={0} />
           </Form.Item>
           {!production && fields.length > 1 && <Button type="link" danger aria-label={'移除第' + (name + 1) + '项明细'}

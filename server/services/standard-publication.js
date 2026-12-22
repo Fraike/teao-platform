@@ -1,15 +1,16 @@
 import { greaseCategoryFields } from "../shared/standard-grease.ts";
-import { isStandardFieldApplicable, seasonalStandardFields, standardBusinessFields } from "./standard-fields.js";
+import { cordDefinitions, isStandardFieldApplicable, seasonalStandardFields, standardBusinessFields } from "./standard-fields.js";
 export function publicationSections(standard, version, category) {
   const fields = standardBusinessFields(standard.categoryKey, version.fields || {});
   const paired = !fields.part_type && Object.keys(fields).some(key => /^(lid|seat)_/.test(key));
+  const seasonal = seasonalStandardFields(cordDefinitions(standard.categoryKey, category?.fields ?? []));
   const definitions = (Object.hasOwn(fields, "grease_amount_g")
-    ? greaseCategoryFields(version.categoryKey || standard.categoryKey, seasonalStandardFields(category?.fields))
-    : seasonalStandardFields(category?.fields)).filter(field => isStandardFieldApplicable(standard.categoryKey, field.key)
+    ? greaseCategoryFields(version.categoryKey || standard.categoryKey, seasonal)
+    : seasonal).filter(field => isStandardFieldApplicable(standard.categoryKey, field.key)
     && (!field.variant || field.variant === (paired ? "paired" : "component")));
   const labels = new Map([["test_standard", "夏季／常规测试标准"], ["winter_test_standard", "冬季测试标准"], ...definitions.map(field => [field.key, field.label])]);
   const keys = [...new Set([...definitions.map(field => field.key), ...Object.keys(fields)])]
-    .filter(key => key !== "winter_test_standard" || String(fields[key] ?? "").trim());
+    .filter(key => !["winter_test_standard", "winter_spring"].includes(key) || String(fields[key] ?? "").trim());
   const parameters = keys.map(key => [labels.get(key) || key, fields[key]]);
   return [{ title: "完整标准参数", rows: parameters }];
 }

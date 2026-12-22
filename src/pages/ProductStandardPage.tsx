@@ -1,3 +1,5 @@
+import { standardWinterPeriod } from "../lib/standardWinterPeriod";
+import { columnUnit, compactStandardTorque } from "../../server/shared/standard-torque.ts";
 import { useIsMobile } from '../lib/useIsMobile';
 import {useTabPageSession,useTabState,useTabPageAdapter,useTabBusy,useTabInitialEffect} from "../lib/tabPageContext";
 import {openStandardPageSession,initialStandardPageView,standardPageRequestQuery,STANDARD_SEARCH_PAGE_SIZE} from '../lib/standardPageSession';
@@ -57,14 +59,6 @@ import styles from "./ProductStandardPage.module.css";
 
 const { Title } = Typography;
 
-const TEST_STANDARD_COLUMN_TITLES: Record<string, string> = {
-  gear_damper: "测试标准（gf.cm）",
-  barrel_damper: "测试标准（gf.cm）",
-  rack_damper: "测试标准（gf.cm）",
-  air_pull_cord: "测试标准（Kgf.cm）",
-  air_pull_handle: "测试标准（Kgf.cm）",
-};
-
 function createColumnFilterControl() {
   const inputRef = createRef<InputRef>();
   let frame: number | undefined;
@@ -88,13 +82,14 @@ const FIELD_COLUMN_WIDTHS: Record<string, number> = {
   gear_spec: 220, marking: 160, remark: 180, import_note: 160,
 };
 
-const COMPACT_STANDARD_WIDTHS = { torque_standard: 96, test_standard: 100 };
+const COMPACT_STANDARD_WIDTHS = { torque_standard: 118, test_standard: 132 };
 const COMPACT_MARKING_WIDTHS = { ...COMPACT_STANDARD_WIDTHS, marking: 144 };
 const CATEGORY_FIELD_COLUMN_WIDTHS: Record<string, Record<string, number>> = {
   gear_damper: { ...COMPACT_STANDARD_WIDTHS, gear_spec: 190 },
   barrel_damper: COMPACT_MARKING_WIDTHS,
-  rack_damper: COMPACT_MARKING_WIDTHS,
+  rack_damper: { ...COMPACT_MARKING_WIDTHS, test_standard: 145 },
   air_pull_handle: COMPACT_MARKING_WIDTHS,
+  air_pull_cord: { ...COMPACT_STANDARD_WIDTHS, test_standard: 145, marking: 220, seat: 110, axis_core: 140, spring: 240, pull_cord: 292, remark: 240 },
   sanitary_damper: { part_type: 88, oil_no: 88, fall_time: 92, step: 92, length: 92 },
 };
 
@@ -550,18 +545,32 @@ function ProductStandardPageContent() {
     </div> }];
 
     const fields = activeStandardFields(activeCategoryObj).filter(field =>
-      field.key !== "winter_test_standard"
+      field.key !== "winter_test_standard" && field.key !== "winter_spring"
       && !(field.key === "import_note"
-        && ["barrel_damper", "rack_damper", "lock_sync", "air_pull_handle"].includes(activeCategoryObj?.key || "")));
+        && ["barrel_damper", "rack_damper", "lock_sync", "air_pull_handle", "air_pull_cord"].includes(activeCategoryObj?.key || "")));
+    const unit = columnUnit(activeCategoryObj?.key ?? "");
+    const suffix = unit ? "（" + unit + "）" : "";
     const toFieldColumn = (field: (typeof fields)[number]) => ({
       title: field.key === "test_standard"
-        ? TEST_STANDARD_COLUMN_TITLES[activeCategoryObj?.key ?? ""] ?? "测试标准"
+        ? "测试标准" + suffix
+        : field.key === "torque_standard" ? "扭矩标准" + suffix
         : field.label,
       key: field.key,
       width: CATEGORY_FIELD_COLUMN_WIDTHS[activeCategoryObj?.key ?? ""]?.[field.key]
         ?? FIELD_COLUMN_WIDTHS[field.key] ?? (field.key.endsWith("_torque") ? 108 : 136),
       render: (_: unknown, record: StandardListItem) => field.key === "test_standard"
-        ? <SeasonalTestStandard summer={record.fields.test_standard} winter={record.fields.winter_test_standard} />
+        ? <div translate="no" className={styles.compactTorque}>
+            <SeasonalTestStandard separatePeriod summer={compactStandardTorque(record.fields.test_standard, unit)}
+              winter={compactStandardTorque(record.fields.winter_test_standard, unit)} />
+          </div>
+        : field.key === "torque_standard"
+        ? <div translate="no" className={styles.compactTorque}>{compactStandardTorque(record.fields.torque_standard, unit) || "—"}</div>
+        : activeCategoryObj?.key === "air_pull_cord" && field.key === "spring"
+        ? <div translate="no" className={styles.cordValue}>
+            <SeasonalTestStandard separatePeriod dates={standardWinterPeriod(record.fields)} summer={record.fields.spring} winter={record.fields.winter_spring} />
+          </div>
+        : activeCategoryObj?.key === "air_pull_cord" && ["axis_core", "pull_cord", "seat"].includes(field.key)
+        ? <div translate="no" className={styles.cordValue}>{record.fields[field.key] || "—"}</div>
         : field.key === "gear_spec"
         ? <GearSpecification value={record.fields[field.key] || ""} />
         : <span className={styles.parameterValue}>{record.fields[field.key] || (field.key === "part_type" && (record.fields.lid_standard || record.fields.seat_standard) ? "旧版盖＋座" : "—")}</span>,
@@ -626,7 +635,7 @@ function ProductStandardPageContent() {
         title: "产品型号",
         dataIndex: "model",
         width: 120,
-        render: (value: string) => <span className={value ? styles.modelValue : styles.parameterValue}>{value || "—"}</span>,
+        render: (value: string) => <span translate="no" className={value ? styles.modelValue : styles.parameterValue}>{value || "—"}</span>,
         filterDropdown: filterDropdowns.model,
         filterDropdownProps: filterControls.model.dropdownProps,
         filterIcon: (filtered: boolean) => (
@@ -794,13 +803,13 @@ function ProductStandardPageContent() {
         </div>
       </div>
 
-      <div className={styles.tableWrap} data-table-height-boundary>
+      <div className={styles.tableWrap} data-cord={activeCategoryObj?.key === "air_pull_cord" || undefined} data-table-height-boundary>
         <StandardRowSelectionProvider selectionKey={requestQuery}>
         <ResponsiveTable
           columns={columns}
           loading={loading}
           fitViewport={!isMobile}
-          bottomScrollbar={false}
+          bottomScrollbar={!isMobile && !virtualTable && activeCategoryObj?.key === "air_pull_cord"}
           virtual={!isMobile && virtualTable}
           listItemHeight={80}
           components={!isMobile && virtualTable?virtualTableComponents:tableComponents}

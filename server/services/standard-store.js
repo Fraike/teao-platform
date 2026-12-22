@@ -1,3 +1,4 @@
+import { standardTorqueError, torqueFields, splitWinterPeriod } from "../shared/standard-torque.ts";
 import { canMaintainStandards } from "./standard-maintenance.ts";
 import { greaseCategoryFields, validateGreaseAmount } from "../shared/standard-grease.ts";
 import { CATEGORY_SEED } from "../shared/standard-categories.ts";
@@ -9,7 +10,7 @@ import { standardImportIdentity, normalizeStandardImportProject } from "./standa
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
-import { seasonalStandardFields, standardBusinessFields } from "./standard-fields.js";
+import { cordDefinitions, seasonalStandardFields, standardBusinessFields } from "./standard-fields.js";
 import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { initPublicationOutbox, enqueueStandardPublication, cancelStandardPublications } from "./standard-publication-outbox.js";
@@ -407,7 +408,7 @@ export function listCategories() {
   return d
     .prepare("SELECT * FROM standard_categories ORDER BY sort ASC")
     .all()
-    .map((row) => ({ key: row.key, name: row.name, fields: greaseCategoryFields(row.key, seasonalStandardFields(JSON.parse(row.fields))) }));
+    .map((row) => ({ key: row.key, name: row.name, fields: greaseCategoryFields(row.key, seasonalStandardFields(cordDefinitions(row.key, JSON.parse(row.fields)))) }));
 }
 
 export function listStandards(options = {}) {
@@ -500,8 +501,21 @@ function queuePublishedStandard(d, id, user, options = {}) {
 
 // ---- 变更 ----
 
+function validateChangedTorque(fields = {}, previous = {}) {
+  if (fields.winter_spring !== previous.winter_spring) {
+    const error = splitWinterPeriod(fields.winter_spring).error;
+    if (error) throw httpError(400, "冬季弹簧：" + error);
+  }
+  for (const key of torqueFields) {
+    if (fields[key] === previous[key]) continue;
+    const error = standardTorqueError(fields[key]);
+    if (error) throw httpError(400, (key === "torque_standard" ? "扭矩标准" : key === "test_standard" ? "测试标准" : "冬季测试标准") + "：" + error);
+  }
+}
+
 export function createStandard(data, user) {
   validatePayload(data);
+  validateChangedTorque(data.fields);
   const publish = shouldPublish(data, user);
   if (data.maintenance === true) throw httpError(400, "校对模式仅用于修改已有发布标准，新增仍需审核");
   if (!data.customer?.trim()) throw httpError(400, "客户名不能为空");
@@ -614,11 +628,13 @@ export function updateStandard(id, data, user) {
   if (!model.trim()) throw httpError(400, "产品型号不能为空");
   const customerPartNo = data.customerPartNo ?? latest?.customer_part_no ?? "";
   const vehicleModel = data.vehicleModel ?? latest?.vehicle_model ?? "";
-  const fields = data.fields ?? (latest ? parseFields(latest.fields) : {});
+  const oldFields = latest ? parseFields(latest.fields) : {};
+  const prevFields = latest?.category_key === "air_pull_cord" ? standardBusinessFields(latest.category_key, oldFields) : oldFields;
+  const fields = categoryKey === "air_pull_cord" ? standardBusinessFields(categoryKey, data.fields ?? prevFields) : data.fields ?? prevFields;
 
   // 计算本次修改相对上一版的字段差异，用于生成变更记录
   const changes = [];
-  const prevFields = latest ? parseFields(latest.fields) : {};
+  validateChangedTorque(fields, prevFields);
   const prevCustomer = latest?.customer ?? "";
   const prevModel = latest?.model ?? "";
   const prevPartNo = latest?.customer_part_no ?? "";
@@ -638,7 +654,7 @@ export function updateStandard(id, data, user) {
       description: diffDesc(STANDARD_TYPE_LABELS[prevType] || prevType, STANDARD_TYPE_LABELS[standardType] || standardType),
     });
   }
-  for (const field of greaseCategoryFields(categoryKey, CATEGORY_SEED.find((c) => c.key === categoryKey)?.fields ?? [])) {
+  for (const field of greaseCategoryFields(categoryKey, cordDefinitions(categoryKey, CATEGORY_SEED.find((c) => c.key === categoryKey)?.fields ?? []))) {
     const prev = prevFields[field.key] ?? "";
     const next = fields[field.key] ?? "";
     if (prev !== next) {
@@ -853,6 +869,13 @@ function validateImportRecords(records) {
       if (record.sourceRow !== undefined && (!Number.isInteger(record.sourceRow) || record.sourceRow < 1 || record.sourceRow > 10001)) throw httpError(400,"来源行号无效");
       initialStatus = resolveStandardImportStatus({ ...record, serialNo, categoryKey, customer: String(record.customer ?? "").trim(), model: String(record.model ?? "").trim() });
     } catch(error) { errors.push({row:index+1,message:error.message}); continue; }
+    try {
+      validateChangedTorque(record.fields);
+    } catch (error) {
+      const location = record.sourceRow ? (record.sourceSheet || "Excel") + " 第" + record.sourceRow + "行，" : "";
+      errors.push({ row: index + 1, message: location + serialNo + "，" + error.message });
+      continue;
+    }
     const project = normalizeStandardImportProject(record);
     normalized.push({
       initialStatus,

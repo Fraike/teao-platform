@@ -145,6 +145,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [encoding, setEncoding] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const requestForm = action === 'editRequest' || action === 'editShipment';
   const ownRequest = admin || detail.creatorId === userId || detail.salesId === userId;
   const title = action === 'editTechnical' ? '核对旧单扭矩' : SAMPLE_ACTION[action];
   const signing = action === 'finishProduction';
@@ -174,9 +175,11 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
     } finally { setEncoding(false); }
   }
 
-  return <Modal className={styles.actionModal} open title={title + ' · ' + detail.number} width={action === 'editRequest' ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
+  return <Modal className={styles.actionModal} open title={title + ' · ' + detail.number} width={requestForm ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
     footer={null} mask={{ closable: !busy && !encoding }} closable={!busy && !encoding} onCancel={onClose}>
-    {action === 'editRequest' ? <SampleRequestForm initial={detail} people={options?.sales ?? []} busy={busy} error={error}
+    {requestForm ? <SampleRequestForm initial={detail}
+      shipment={action === 'editShipment' ? { shippedOn: detail.shippedOn, trackingNo: detail.business?.trackingNo,
+        editTracking: detail.actions.includes('correctShipment'), showEmail: Boolean(detail.business) } : undefined} people={options?.sales ?? []} busy={busy} error={error}
       allowSalesOwner={ownRequest} isEditing status={detail.status} onCancel={onClose}
       onSave={(value: SampleRequest) => { void onSubmit({ ...value }); }} /> :
       <Form layout="vertical" initialValues={initial} disabled={busy || encoding} onFinish={value => void submit(value)}>

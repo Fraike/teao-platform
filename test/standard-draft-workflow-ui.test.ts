@@ -28,7 +28,7 @@ test('list withdraws then discards a revision and removes all working-copy marke
   await click('撤回审核');assert.equal(calls,0);await click('确认撤回');assert.equal(stage,1);
   assert(document.querySelector('.ant-table-row')?.textContent?.includes('有草稿'));
   await click('放弃修改');await click('确认放弃');assert.equal(calls,2);
-  const text=document.querySelector('.ant-table-row')!.textContent!;assert(text.includes('已发布'));assert(text.includes('10-20'));assert(!text.includes('草稿'));assert(!text.includes('待审核'));assert(!text.includes('90-100'));
+  const text=document.querySelector('.ant-table-row')!.textContent!;assert(text.includes('已发布'));assert(text.includes('10–20'));assert(!text.includes('草稿'));assert(!text.includes('待审核'));assert(!text.includes('90–100'));
  }finally{await act(()=>root.unmount());api.get=oldGet;api.post=oldPost;clearStandardQueryCache();await act(()=>useAuthStore.setState({user:null}));}
 });
 test('deleting a first draft from detail closes the removed record',async()=>{

@@ -1,9 +1,18 @@
+import { cordStandardFields } from "../shared/cord-standard.ts";
+
+export function cordDefinitions(categoryKey, fields) {
+  if (categoryKey !== "air_pull_cord") return fields;
+  return fields.filter(field => !["import_note", "winter_spring"].includes(field.key)).flatMap(field =>
+    field.key === "spring" ? [field, { key: "winter_spring", label: "冬季弹簧" }] : [field]);
+}
+
 export function isStandardFieldApplicable(categoryKey, fieldKey) {
   return fieldKey !== "lock_direction" || !["gear_damper", "lock_sync"].includes(categoryKey);
 }
 
 export function standardBusinessFields(categoryKey, fields) {
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) return {};
+  if (categoryKey === "air_pull_cord") return cordStandardFields(fields);
   if (isStandardFieldApplicable(categoryKey, "lock_direction") || !Object.hasOwn(fields, "lock_direction")) return fields;
   return Object.fromEntries(Object.entries(fields).filter(([key]) => isStandardFieldApplicable(categoryKey, key)));
 }

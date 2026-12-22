@@ -1,3 +1,4 @@
+import { sampleBrief } from '../../server/shared/sample-message.ts';
 import { isRandomTorque, randomTorque } from '../../server/shared/sample-torque.ts';
 import { useIsMobile } from '../lib/useIsMobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -57,7 +58,7 @@ function CustomerInfo({ row }: { row: SampleListRow }) {
 }
 
 function SampleNumber({ row, open }: { row: SampleListRow; open: (id: string) => void }) {
-  return <div className={styles.sampleNumber}>
+  return <div translate="no" className={styles.sampleNumber}>
     <Button type="link" size="small" onClick={() => open(row.id)}>{row.number}</Button>
     {row.historical ? <Tag>历史档案</Tag> : row.engineeringRegistration
       ? <Tag color="orange">工程寄样登记</Tag> : <Tag color="blue">新建样品单</Tag>}
@@ -71,15 +72,16 @@ function torqueSummary(item: SampleListRow['itemSummaries'][number], row: Sample
   return randomTorque + (['completed', 'shipped', 'cancelled'].includes(row.status) ? ' · 未记录' : ' · 待测量');
 }
 
-function columns(view: SampleView, open: (id: string) => void): NonNullable<TableProps<SampleListRow>['columns']> {
+function columns(view: SampleView, page: number, open: (id: string) => void): NonNullable<TableProps<SampleListRow>['columns']> {
   return [
+    { title: '序号', key: 'index', fixed: 'left', width: 56, align: 'center', render: (_, _row, index) => (page - 1) * 30 + index + 1 },
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
       <SampleNumber row={row} open={open} /> },
     { title: '客户信息', dataIndex: 'customer', width: 310,
       render: (_, row) => <CustomerInfo row={row} /> },
     { title: <div className={styles.specQuantity}><span>型号</span><span>扭矩</span><span>数量</span></div>,
       key: 'specQuantity', width: 375, render: (_, row) =>
-        <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
+        <ul translate="no" className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
           <li className={styles.specQuantity} key={index}>
             <span>{item.model || row.models[index] || '—'}</span>
             <span>{torqueSummary(item, row)}</span>
@@ -362,7 +364,8 @@ export function SampleManagementPage() {
   async function copyReviewLink(sample: SampleDetail) {
     if (sample.status !== 'pending_review' || sample.creatorId !== user?.id) return;
     const url = new URL(sampleLink(sample.id), window.location.origin).href;
-    const text = `请审核样品单 ${sample.number}\n${url}`;
+    const text = [`请审核样品单 ${sample.number}`, sampleBrief(sample),
+      sample.dueOn && '预计送样日期：' + sample.dueOn, url].filter(Boolean).join('\n');
     try {
       await navigator.clipboard.writeText(text);
       void message.success('已复制审核链接，可粘贴到企业微信');
@@ -481,20 +484,20 @@ export function SampleManagementPage() {
       {(!listError || result) && <div className={styles.listPanel}>
         {isMobile ? <>
           {!result && !listError ? <Spin /> : !result?.rows.length ? <Empty description="暂无样品单" /> :
-            <div className={styles.mobileRecords}>{result.rows.map(row => <Card key={row.id} size="small"
-              title={<SampleNumber row={row} open={pick} />} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
+            <div className={styles.mobileRecords}>{result.rows.map((row, index) => <Card key={row.id} size="small"
+              title={<Space>{(page - 1) * 30 + index + 1}<SampleNumber row={row} open={pick} /></Space>} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
               <CustomerInfo row={row} />
               <Typography.Text type="secondary">{[row.owner, row.shippedOn, row.overdue && "逾期"].filter(Boolean).join(" · ")}</Typography.Text>
-              <ul className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
+              <ul translate="no" className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
                 <li key={index}>{[item.model || row.models[index], torqueSummary(item, row),
                   item.quantity == null ? undefined : `数量 ${item.quantity}`].filter(Boolean).join(" · ")}</li>) :
                 row.models.map((model, index) => <li key={index}>{model}</li>)}</ul>
               {rowActions(row)}
             </Card>)}</div>}
           <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />
-        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1385} size="small" rowKey="id"
+        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1441} size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
-          columns={[...columns(view, pick), { title: '操作', width: 190,
+          columns={[...columns(view, page, pick), { title: '操作', width: 190,
             render: (_, row) => rowActions(row) }]}
           pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />}
       </div>}

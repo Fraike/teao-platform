@@ -1,9 +1,13 @@
+import { WinterPeriodPicker } from "./WinterPeriodPicker";
+import { applyWinterPeriod, standardWinterPeriod, defaultWinterPeriod, splitWinterPeriod, type WinterPeriod } from "../../lib/standardWinterPeriod";
+import { columnUnit, standardTorqueError, storedTorque, torqueFields } from "../../../server/shared/standard-torque.ts";
+import { StandardTorqueInput } from "./StandardTorqueInput";
 import { validateGreaseAmount } from "../../../server/shared/standard-grease";
 import {useTabPage,useTabBusy,useTabDirty,useTabState,useTabForm} from "../../lib/tabPageContext";
 import { groupStandardFields, activeStandardFields } from "../../lib/standardFieldGroups";
 import { useAuthStore } from "../../lib/authStore";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Form, Alert, Input, Select, Radio, Checkbox, Space, Button, Modal, message } from "antd";
+import { Form, Alert, Input, Select, Radio, Switch, Checkbox, Space, Button, Modal, message } from "antd";
 import { api } from "../../lib/api";
 import type {
   StandardCategory,
@@ -30,6 +34,8 @@ interface StandardFormModalProps {
 
 interface FormValues {
   inheritDrawings:boolean;
+  hasWinter?: boolean;
+  winterPeriod?: WinterPeriod;
   serialNo: string;
   categoryKey: string;
   standardType: StandardType;
@@ -76,6 +82,8 @@ export function StandardFormModal({
   const restoringDraft=useRef(restoredForm);
   const categoryDirty = useRef(savedCategoryDirty);
   const categoryKey = Form.useWatch("categoryKey", form);
+  const hasWinter = Form.useWatch("hasWinter", form);
+  const isCord = categoryKey === "air_pull_cord";
   const isEdit = Boolean(initial);
   const isCopy = Boolean(copySource) && !isEdit;
   const workingVersion = pickSource(initial);
@@ -120,6 +128,14 @@ export function StandardFormModal({
     setSavedCategoryDirty(false);
     const serialNo =
       isCopy && source?.serialNo ? `${source.serialNo}-副本` : (source?.serialNo ?? "");
+    const fields = { ...source?.fields };
+    const existingWinter = Boolean(fields.winter_test_standard?.trim() || fields.winter_spring?.trim());
+    const winterPeriod: WinterPeriod | undefined = existingWinter ? standardWinterPeriod(fields) ?? ["", ""] : undefined;
+    if (existingWinter) {
+      for (const key of ["winter_test_standard", "winter_spring"]) {
+        if (fields[key]) fields[key] = splitWinterPeriod(fields[key]).text;
+      }
+    }
     form.resetFields();
     form.setFieldsValue({
       serialNo,
@@ -130,11 +146,22 @@ export function StandardFormModal({
       vehicleModel: source?.vehicleModel ?? "",
       model: source?.model ?? "",
       customerPartNo: source?.customerPartNo ?? "",
-      fields: source?.fields ?? {},
+      hasWinter: existingWinter,
+      winterPeriod, fields,
     });
   }, [open, initial, copySource, isEdit, isCopy, defaultCategoryKey, categories, form, canInheritDrawings,setDirty,draftSession,setDraftSession,setSavedCategoryDirty]);
 
-  const displayedFields = activeStandardFields(activeCategory, pickSource(initial ?? copySource ?? null)?.fields);
+  const availableFields = activeStandardFields(activeCategory, pickSource(initial ?? copySource ?? null)?.fields);
+  const supportsWinter = availableFields.some(field => field.key === "winter_test_standard");
+  const displayedFields = availableFields.filter(field => hasWinter || !["winter_test_standard", "winter_spring"].includes(field.key));
+  const testFields = displayedFields.filter(field => torqueFields.includes(field.key));
+  const noteKeys = isCord
+    ? ["marking", "remark", ...(hasWinter ? ["grease_amount_g"] : [])]
+    : ["remark", "import_note"];
+  const specs = displayedFields.filter(field => !torqueFields.includes(field.key) && !noteKeys.includes(field.key));
+  const notes = displayedFields.filter(field => noteKeys.includes(field.key));
+  const groups = groupStandardFields(specs);
+  if (notes.length) groups.push({ name: isCord ? "工艺与备注" : "备注与说明", fields: notes });
 
   const endSession = () => {
     setDraftSession(null);
@@ -151,6 +178,17 @@ export function StandardFormModal({
     if (!values) return;
     const source = pickSource(initial ?? copySource ?? null);
     const existingFields = source?.categoryKey === values.categoryKey ? source.fields : {};
+    const fields = { ...existingFields, ...Object.fromEntries(displayedFields.map(field => [field.key, values.fields?.[field.key] ?? ""])) };
+    for (const key of torqueFields) {
+      const previous = key === "winter_test_standard" ? splitWinterPeriod(existingFields[key]).text : existingFields[key];
+      if (fields[key] && fields[key] !== previous) fields[key] = storedTorque(fields[key], columnUnit(values.categoryKey));
+    }
+    if (supportsWinter && values.hasWinter) {
+      applyWinterPeriod(fields, values.winterPeriod, existingFields);
+    } else if (supportsWinter) {
+      delete fields.winter_test_standard;
+      delete fields.winter_spring;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -164,7 +202,7 @@ export function StandardFormModal({
         customerPartNo: values.customerPartNo?.trim() ?? "",
         categoryKey: values.categoryKey,
         standardType: values.standardType,
-        fields: { ...existingFields, ...Object.fromEntries(displayedFields.map(field => [field.key, values.fields?.[field.key] ?? ""])) },
+        fields,
         ...(isEdit ? { versionId: pickSource(initial)?.id, revision: pickSource(initial)?.revision } : {}),
       };
       const result = isEdit
@@ -195,7 +233,8 @@ export function StandardFormModal({
       title={title}
       open={open}
       onCancel={handleClose}
-      width={640}
+      width={960}
+      centered
       destroyOnHidden
       footer={
         <Space>
@@ -213,60 +252,118 @@ export function StandardFormModal({
         {directPublish && pickSource(initial)?.status === "pending_review" && <p>此标准正在待审，保存后将直接发布并结束本次待审流程，操作记录保留。</p>}
         <Form form={form} layout="vertical" onValuesChange={(changed: Partial<FormValues>) => {
           setDirty(true);
+          if (changed.hasWinter && !form.getFieldValue("winterPeriod")) {
+            form.setFieldValue("winterPeriod", defaultWinterPeriod);
+          }
+          const winterKey = changed.fields?.winter_spring ? "winter_spring" : "winter_test_standard";
+          if (supportsWinter && changed.fields?.[winterKey]) {
+            const parsed = splitWinterPeriod(changed.fields[winterKey]);
+            if (parsed.dates) {
+              form.setFieldValue(["fields", winterKey], parsed.text);
+              form.setFieldValue("winterPeriod", parsed.dates);
+            }
+          }
           if (Object.hasOwn(changed, "categoryKey")) {
             categoryDirty.current = true;
             setSavedCategoryDirty(true);
           }
         }}>
-          <Form.Item
-            name="serialNo"
-            label="内部料号"
-            rules={[{ required: true, message: "请输入内部料号" }]}
-          >
-            <Input placeholder="如 SP0009-A" disabled={isEdit} />
-          </Form.Item>
-
-          {isCopy && <Form.Item name="inheritDrawings" valuePropName="checked" extra={canInheritDrawings ? "新标准发布后沿用原商品当前有效的通用图纸；不自动带入客户专用图。结构有变化时请取消。" : "来源标准尚未发布，暂不沿用图纸。"}><Checkbox disabled={!canInheritDrawings}>沿用原商品通用图纸</Checkbox></Form.Item>}
-
-          <Form.Item name="categoryKey" label="产品分类" rules={[{ required: true, message: "请选择分类" }]}>
-            <Select
-              options={categories.map((c) => ({ value: c.key, label: c.name }))}
-              disabled={isEdit}
-            />
-          </Form.Item>
-
-          <Form.Item name="standardType" label="拟发布性质" rules={[{ required: true }]}>
-            <Radio.Group>
-              {Object.entries(STANDARD_TYPE_LABELS).filter(([key]) => key !== "new_pending").map(([value, label]) => (
-                <Radio key={value} value={value}>
-                  {label}
-                </Radio>
+          <section className={styles.fieldGroup}>
+            <h4 className={styles.groupTitle}>基础信息</h4>
+            <div className={styles.grid}>
+              <Form.Item
+                name="serialNo"
+                label="内部料号"
+                rules={[{ required: true, message: "请输入内部料号" }]}
+              >
+                <Input placeholder="如 SP0009-A" disabled={isEdit} />
+              </Form.Item>
+              <Form.Item name="categoryKey" label="产品分类" rules={[{ required: true, message: "请选择分类" }]}>
+                <Select
+                  options={categories.map((c) => ({ value: c.key, label: c.name }))}
+                  disabled={isEdit}
+                />
+              </Form.Item>
+              <Form.Item name="standardType" label="拟发布性质" rules={[{ required: true }]}>
+                <Radio.Group>
+                  {Object.entries(STANDARD_TYPE_LABELS).filter(([key]) => key !== "new_pending").map(([value, label]) => (
+                    <Radio key={value} value={value}>
+                      {label}
+                    </Radio>
+                  ))}
+                </Radio.Group>
+              </Form.Item>
+            </div>
+            <div className={styles.grid} data-pair={categoryKey !== "sanitary_damper"}>
+              <Form.Item name="customer" label="客户名" rules={[{ required: true, whitespace: true, message: "请输入客户名" }]}>
+                <Input placeholder="客户名称" />
+              </Form.Item>
+              <Form.Item name="vehicleModel" label="项目代号">
+                <Input placeholder="如 URE、VF12（没有可留空）" />
+              </Form.Item>
+              <Form.Item name="model" label="产品型号" rules={[{ required: true, whitespace: true, message: "请输入产品型号" }]}>
+                <Input placeholder="型号" />
+              </Form.Item>
+              <Form.Item name="customerPartNo" label="客户料号" hidden={categoryKey === "sanitary_damper"}>
+                <Input placeholder="客户料号" />
+              </Form.Item>
+            </div>
+            {isCopy && <Form.Item name="inheritDrawings" valuePropName="checked" extra={canInheritDrawings ? "新标准发布后沿用原商品当前有效的通用图纸；不自动带入客户专用图。结构有变化时请取消。" : "来源标准尚未发布，暂不沿用图纸。"}><Checkbox disabled={!canInheritDrawings}>沿用原商品通用图纸</Checkbox></Form.Item>}
+          </section>
+          {testFields.length > 0 && <section className={styles.fieldGroup}>
+            <div className={styles.groupHeader}>
+              <h4 className={styles.groupTitle}>扭矩与测试标准</h4>
+              {supportsWinter && (
+                <div className={styles.toggle}>
+                  <label htmlFor="hasWinter">有冬季标准</label>
+                  <Form.Item noStyle name="hasWinter" valuePropName="checked">
+                    <Switch aria-label="有冬季标准" />
+                  </Form.Item>
+                </div>
+              )}
+            </div>
+            {supportsWinter && !hasWinter && (form.getFieldValue(["fields", "winter_spring"]) || form.getFieldValue(["fields", "winter_test_standard"])) &&
+              <div className={styles.warning}>保存后将移除本版冬季测试标准{isCord && "和冬季弹簧"}，重新打开开关可恢复填写内容。</div>}
+            <div className={styles.grid} data-pair={testFields.length === 2}>
+              {testFields.map(field => (
+                <Form.Item key={field.key} name={["fields", field.key]}
+                  label={(field.key === "winter_test_standard" ? "冬季测试标准（选填）" : field.label.replace(/gf\.cm$/i, "")) +
+                    (columnUnit(categoryKey) ? "（" + columnUnit(categoryKey) + "）" : "")}
+                  extra={columnUnit(categoryKey) ? field.key === "torque_standard"
+                    ? "如 15±10% 或 35-45，顺逆时针分行。"
+                    : "如 10-20，下限在前，无需写单位。"
+                    : field.key === "torque_standard" ? "例如 8N±1。顺时针和逆时针请分行填写。" : "例如 5-7N，或填写测试说明。"}
+                  validateTrigger="onBlur"
+                  rules={[{ validator: async (_, value?: string) => {
+                    if (workingVersion && value === workingVersion.fields[field.key]) return;
+                    const error = standardTorqueError(value);
+                    if (error) throw new Error(error);
+                  } }]}>
+                  <StandardTorqueInput key={categoryKey} unit={columnUnit(categoryKey)} range={field.key !== "torque_standard"} />
+                </Form.Item>
               ))}
-            </Radio.Group>
-          </Form.Item>
-
-          <Form.Item name="customer" label="客户名" rules={[{ required: true, whitespace: true, message: "请输入客户名" }]}>
-            <Input placeholder="客户名称" />
-          </Form.Item>
-
-          <Form.Item name="vehicleModel" label="项目代号">
-            <Input placeholder="如 URE、VF12（没有可留空）" />
-          </Form.Item>
-
-          <Form.Item name="model" label="产品型号" rules={[{ required: true, whitespace: true, message: "请输入产品型号" }]}>
-            <Input placeholder="型号" />
-          </Form.Item>
-
-          <Form.Item name="customerPartNo" label="客户料号" hidden={categoryKey === "sanitary_damper"}>
-            <Input placeholder="客户料号" />
-          </Form.Item>
-
-          {groupStandardFields(displayedFields).map(group => (
-            <section key={group.name} className={styles.fieldGroup} aria-label={group.name || "规格参数"}>
-              {group.name && <h4 className={styles.groupTitle}>{group.name}</h4>}
-              {group.fields.map(field => <Form.Item key={field.key} name={["fields", field.key]} label={field.key === "winter_test_standard" ? `${field.label}（选填）` : field.label} extra={field.key === "grease_amount_g" ? "请填写范围或公差，单位：克。例如 0.4–0.6、0.5±0.05、0.5+0.05/-0.02" : field.key === "gear_spec" ? "每行填写一种齿轮规格，按回车换行" : undefined} rules={field.key === "grease_amount_g" ? [{ validator: (_rule, value: string | undefined) => { const error = validateGreaseAmount(value); return error ? Promise.reject(new Error(error)) : Promise.resolve(); } }] : field.key === "part_type" ? [{required:true,message:"请选择盖或座"}] : undefined}>
-                {field.key === "part_type" ? <Select options={[{label:"盖",value:"盖"},{label:"座",value:"座"}]} placeholder="请选择盖或座" /> : <Input.TextArea autoSize={{ minRows: field.key === "gear_spec" ? 3 : 1, maxRows: field.key === "gear_spec" ? 8 : 4 }} placeholder={field.label} />}
-              </Form.Item>)}
+            </div>
+            {hasWinter && <Form.Item className={styles.period} name="winterPeriod" label="冬季生效时间"
+              extra="每年按北京时间生效，含首尾两天，可跨年。清空后不标记当前季节。"
+              rules={[{ validator: async (_, dates?: WinterPeriod) => {
+                if (Boolean(dates?.[0]) !== Boolean(dates?.[1])) throw new Error("请选择完整的起止日期，或清空");
+              } }]}>
+              <WinterPeriodPicker />
+            </Form.Item>}
+          </section>}
+          {groups.map(group => (
+            <section key={group.name} className={styles.fieldGroup} aria-label={group.name || "产品规格"}>
+              <h4 className={styles.groupTitle}>{group.name === "基本信息" ? "产品信息" : group.name || "产品规格"}</h4>
+              <div className={styles.grid} data-pair={group.fields.length === 2 || group.fields.length === 4}>
+                {group.fields.map(field => (
+                  <Form.Item key={field.key} name={["fields", field.key]} label={isCord && field.key === "spring" ? "夏季／常规弹簧" : field.key === "winter_spring" ? "冬季弹簧（选填）" : field.label} extra={field.key === "grease_amount_g" ? "如 0.4–0.6、0.5±0.05 或 0.5+0.05/-0.02" : field.key === "gear_spec" ? "每行填写一种齿轮规格，按回车换行" : undefined} rules={field.key === "winter_spring" ? [{ validator: async (_, value?: string) => {
+                    const error = splitWinterPeriod(value).error;
+                    if (error) throw new Error(error);
+                  } }] : field.key === "grease_amount_g" ? [{ validator: (_rule, value: string | undefined) => { const error = validateGreaseAmount(value); return error ? Promise.reject(new Error(error)) : Promise.resolve(); } }] : field.key === "part_type" ? [{required:true,message:"请选择盖或座"}] : undefined}>
+                  {field.key === "part_type" ? <Select options={[{label:"盖",value:"盖"},{label:"座",value:"座"}]} placeholder="请选择盖或座" /> : <Input.TextArea autoSize={{ minRows: field.key === "gear_spec" ? 3 : 1, maxRows: field.key === "gear_spec" ? 8 : 4 }} placeholder={field.label} />}
+                  </Form.Item>
+                ))}
+              </div>
             </section>
           ))}
         </Form>

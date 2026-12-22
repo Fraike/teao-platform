@@ -1,3 +1,4 @@
+import { sampleBrief } from '../shared/sample-message.ts';
 import type { recordWecomFailure } from './wecom-delivery-alerts.ts';
 import { formatShanghaiDate, isRestDay, readConfig } from '../config.js';
 import { shanghaiMinute } from '../shared/push-schedule.ts';
@@ -29,15 +30,10 @@ const sampleNextSteps: Partial<Record<SampleMessage['key'], string>> = {
 
 function reminderContent(store: ReturnType<typeof createSampleStore>, actor: SampleActor, message: SampleMessage, origin: string) {
   const detail = store.detail(actor, message.sampleId);
-  const items = detail.items.slice(0, 3).map(item => {
-    const model = item.model.replace(/[\r\n]+/g, ' ').slice(0, 70);
-    return item.quantity == null ? model : `${model} × ${item.quantity}`;
-  });
-  const remaining = detail.items.length - items.length;
   return [
     `【${sampleMessageTitle(message)}】`,
     `样品单 ${message.number}`,
-    items.length && `型号与数量：${items.join('、')}${remaining > 0 ? ` 等 ${detail.items.length} 项` : ''}`,
+    sampleBrief(detail),
     message.dueOn && `${message.key === 'shipped' ? '下次跟进日期' : '预计送样日期'}：${message.dueOn}`,
     sampleNextSteps[message.key],
     `处理入口：${new URL(sampleLink(message.sampleId), origin)}`,
@@ -61,8 +57,7 @@ export function createSampleReminderWorker(store: ReturnType<typeof createSample
     const lines: string[] = [];
     for (const task of tasks) {
       const detail = store.detail(actor, task.sampleId);
-      const models = [...new Set(detail.items.map(item => item.model.replace(/[\r\n]+/g, ' ')))].join('、').slice(0, 90);
-      const line = `${task.number} · ${models || '型号未填写'} · 预计送样 ${task.dueOn || '未定'}\n${new URL(sampleLink(task.sampleId), origin)}`;
+      const line = `${task.number} · ${sampleBrief(detail, true)} · 预计送样 ${task.dueOn || '未定'}\n${new URL(sampleLink(task.sampleId), origin)}`;
       if (Buffer.byteLength([header, ...lines, line, footer].join('\n'), 'utf8') > 1700) break;
       lines.push(line);
     }

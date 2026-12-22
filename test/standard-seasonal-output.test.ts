@@ -102,3 +102,24 @@ test('print displays complete winter only when supplied and never borrows it for
   assert(!summer.includes('冬季测试标准'));
   assert(!summer.includes('100-140'));
 });
+
+test('cord import and output keep winter springs and a single remark column', async () => {
+  const cord = { key: 'air_pull_cord', name: '空气拉绳阻尼器', fields: [
+    { key: 'spring', label: '弹簧' }, { key: 'winter_spring', label: '冬季弹簧' }, { key: 'remark', label: '备注' },
+  ] };
+  const { records } = parseStandardImportRows([
+    [cord.name], ['序号', '客户名', '型号', '客户料号', '弹簧', '冬季弹簧', '备注', '附加说明'],
+    ['SP0001-E', '客户', '型号', '', '23圈', '24.5圈', '保留', '绳扣外放'],
+    ['SP0002-E', '客户', '型号', '', '23圈/冬季标准弹簧24圈', '', '', '绳扣外放'],
+  ]);
+  assert.deepEqual(records[0].fields, { spring: '23圈', winter_spring: '24.5圈', remark: '保留\n绳扣外放' });
+  assert.deepEqual(records[1].fields, { spring: '23圈', winter_spring: '24圈', remark: '绳扣外放' });
+  const entry = { ...product, version: { ...product.version, categoryKey: cord.key, fields: records[0].fields } };
+  const book = await buildStandardWorkbook([entry], [cord], '2026-12-21');
+  const rows = XLSX.utils.sheet_to_json<string[]>(book.Sheets[cord.name], { header: 1 });
+  assert.equal(rows[1][rows[0].indexOf('冬季弹簧')], '24.5圈');
+  assert.equal(rows[1][rows[0].indexOf('备注')], '保留\n绳扣外放');
+  assert(!rows[0].includes('附加说明'));
+  const html = buildStandardPrintHtml([entry], [cord], { generatedAt: '2026-12-21', styleUrl: '/print.css' });
+  assert.match(html, /冬季弹簧.*24\.5圈.*保留\n绳扣外放/);
+});

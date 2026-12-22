@@ -1,3 +1,4 @@
+import { standardWinterPeriod } from "../../lib/standardWinterPeriod";
 import {useTabState,useTabInitialEffect,useTabPage,useTabBusy,useTabDirty} from "../../lib/tabPageContext";
 import { groupStandardFields, activeStandardFields } from "../../lib/standardFieldGroups";
 import { SeasonalTestStandard } from "./SeasonalTestStandard";
@@ -265,12 +266,12 @@ export function StandardDetailDrawer({
             />
           )}
 
-          {groupStandardFields(activeStandardFields(category, current.fields).filter(field => field.key !== "winter_test_standard")).map(group => <Descriptions
+          {groupStandardFields(activeStandardFields(category, current.fields).filter(field => field.key !== "winter_test_standard" && field.key !== "winter_spring")).map(group => <Descriptions
             key={group.name} column={1} size="small" bordered
             title={group.name || "规格参数"}
             items={group.fields.map(field => ({
               key: field.key, label: field.key === "test_standard" ? "测试标准" : field.label,
-              children: field.key === "test_standard" ? <SeasonalTestStandard summer={current.fields.test_standard} winter={current.fields.winter_test_standard} /> : field.key === "gear_spec" ? <GearSpecification value={current.fields[field.key] || ""} /> : current.fields[field.key] || "—",
+              children: field.key === "test_standard" ? <SeasonalTestStandard separatePeriod summer={current.fields.test_standard} winter={current.fields.winter_test_standard} /> : current.categoryKey === "air_pull_cord" && field.key === "spring" ? <SeasonalTestStandard separatePeriod dates={standardWinterPeriod(current.fields)} summer={current.fields.spring} winter={current.fields.winter_spring} /> : field.key === "gear_spec" ? <GearSpecification value={current.fields[field.key] || ""} /> : current.fields[field.key] || "—",
             }))}
           />)}
 

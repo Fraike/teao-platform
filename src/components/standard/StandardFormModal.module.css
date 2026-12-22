@@ -1,8 +1,70 @@
 .body {
-  max-height: 60vh;
+  container-type: inline-size;
+  max-height: calc(100dvh - 172px);
   overflow-y: auto;
-  padding-right: 4px;
+  padding: 2px 8px 4px 2px;
 }
 
-.fieldGroup { margin: 0; }
-.groupTitle { margin: 12px 0; padding: 7px 10px; background: #f5f7fa; border-radius: 4px; font-size: 14px; color: #334155; }
+.fieldGroup {
+  padding: 12px 0;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.fieldGroup:last-child { border: 0; }
+.groupHeader, .groupTitle {
+  display: flex;
+  align-items: center;
+  margin: 0 0 10px;
+}
+.groupHeader { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.groupHeader .groupTitle { margin: 0; }
+.groupTitle { font-size: 15px; color: #1e293b; gap: 8px; }
+.groupTitle::before {
+  content: "";
+  width: 3px;
+  height: 14px;
+  background: #1677ff;
+  border-radius: 2px;
+}
+
+.grid {
+  display: grid;
+  gap: 10px 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.grid[data-pair="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.grid > :only-child { grid-column: 1 / -1; }
+.body .fieldGroup :global(.ant-form-item) { margin-bottom: 0; min-width: 0; }
+.body .fieldGroup :global(.ant-form-item-label) { padding: 0 0 4px; }
+.body .fieldGroup :global(.ant-form-item-extra) {
+  min-height: 0;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #64748b;
+}
+.toggle { display: flex; gap: 8px; align-items: center; }
+.grid + .grid { margin-top: 10px; }
+@container (min-width: 680px) {
+  .body .period :global(.ant-form-item-row) { flex-direction: row; align-items: center; gap: 16px; }
+  .body .period :global(.ant-form-item-label) { flex: none; padding: 0; }
+  .body .period :global(.ant-form-item-control) { flex: 1; flex-flow: row wrap; gap: 8px; align-items: center; }
+  .body .period :global(.ant-form-item-extra) { flex: 1; margin: 0; }
+  .body .period :global(.ant-form-item-additional) { flex: 1; }
+}
+.period { margin-top: 10px; background: #f5f9ff; border-radius: 6px; padding: 8px 12px; }
+.warning { color: #ad4e00; margin-bottom: 8px; font-size: 13px; }
+@container (max-width: 760px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 520px) {
+  .fieldGroup .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+.monthDay :global(.ant-picker-year-btn),
+.monthDay :global(.ant-picker-header-super-prev-btn),
+.monthDay :global(.ant-picker-header-super-next-btn) { display: none; }

@@ -1,3 +1,4 @@
+import { editShippedSample } from './sample-shipment-edit.ts';
 import { installSampleSearch } from './sample-search.ts';
 import { isRandomTorque, validMeasurement } from '../shared/sample-torque.ts';
 import { randomUUID } from 'node:crypto';
@@ -62,13 +63,16 @@ function sampleHistory(actor: SampleActor, history: SampleHistory[]) {
   const sales = canReadSampleBusiness(actor);
   return history.flatMap(entry => {
     if (!sales && entry.action === 'followUp') return [];
+    if (!sales && entry.action === 'editShipment' && entry.changes?.after.business) {
+      entry = { ...entry, note: undefined, fields: entry.fields?.filter(key => key !== 'business') };
+    }
     if ((!sales && privateActions.has(entry.action)) || (!engineeringView(actor) && engineeringActions.has(entry.action))) {
       const { action, actorId, actorName, at, version, round, signature } = entry;
       return [{ action, actorId, actorName, at, version, round, signature }];
     }
     if (!engineeringView(actor) && entry.changes) {
       const clean = (values: Record<string, unknown>) => ({
-        ...values, ...(Array.isArray(values.items) && { items: sampleItems(values.items, false) }),
+        ...values, ...(!sales && values.business ? { business: undefined } : {}), ...(Array.isArray(values.items) && { items: sampleItems(values.items, false) }),
         ...(!sales && values.recipient ? { recipient: sharedRecipient(values.recipient as SampleRecipient) } : {}),
       });
       return [{ ...entry, changes: { before: clean(entry.changes.before), after: clean(entry.changes.after) } }];
@@ -300,15 +304,21 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     if (!actionsFor(sample, actor).includes(action)) fail(403, '当前人员或环节无权执行此操作');
     const at = now().toISOString();
     const today = formatShanghaiDate(new Date(at));
-    if (action === 'editRegistration') {
-      sample.registrationNote = registrationNoteOf(sample);
+    if (action === 'editShipment' || action === 'editRegistration') {
+      if (action === 'editRegistration') sample.registrationNote = registrationNoteOf(sample);
       const before = structuredClone(sample);
-      Object.assign(sample, registrationFields(body, today, sample));
+      let note: string | undefined;
+      if (action === 'editShipment') note = editShippedSample(sample, actor, body, today, productLookup);
+      else Object.assign(sample, registrationFields(body, today, sample));
       const changes = historyChanges(before, sample);
       const fields = Object.keys(changes.after);
       if (!fields.length) fail(400, '寄样信息没有变化');
+      if (action === 'editShipment' && fields.includes('business')) {
+        changes.before.business = { trackingNo: before.business.trackingNo };
+        changes.after.business = { trackingNo: sample.business.trackingNo };
+      }
       sample.history.push({ action, actorId: actor.id, actorName: signatureName(actor), at,
-        version: ++sample.version, round: sample.round, fields, changes });
+        version: ++sample.version, round: sample.round, note, fields, changes });
       write.run(JSON.stringify(sample), id);
       return detail(actor, id);
     }

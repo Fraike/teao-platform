@@ -114,7 +114,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
       {detail.sourceId && <Button type="link" onClick={() => onSource(detail.sourceId!)}>查看来源样品单</Button>}
     </Space>
     <Space wrap className={styles.detailActions}>
-      {detail.actions.filter(action => action !== 'start' && action !== 'editTechnical' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
+      {detail.actions.filter(action => action !== 'correctShipment' && action !== 'start' && action !== 'editTechnical' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
         .map(action => <Button key={action} onClick={() => onAction(action)} disabled={busy}
           type={['assign', 'finishProduction', 'ship'].includes(action) ? 'primary' : 'default'}>
           {action === 'assign' ? '接单制作' : SAMPLE_ACTION[action]}</Button>)}
@@ -149,6 +149,8 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
       {detail.lots.map((lot, i) => <div key={i}>{lot.model} {demandTorque(lot.requestedTorque)} · 第 {lot.round} 轮
         {lot.index === undefined ? '（原需求）' : ''} · 需求 {lot.quantity} · 累计制作 {lot.produced} · 已报废 {lot.scrapped}</div>)}
     </Card>}
+    {detail.history.some(entry => entry.action === 'editShipment' && entry.fields?.includes('items')) &&
+      <Typography.Text type="secondary">寄出后已更正样品明细。原审核明细请在「签字与操作记录」中查看首次明细更正前的内容。</Typography.Text>}
     {detail.items.map((item, index) => <Card key={index} size="small" title={'样品 ' + (index + 1) + ' · ' + item.model}>
       <div className={styles.stack}>
         <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={itemFields(item, !engineeringAccess && item.actualTorque ? [...requestKeys, 'actualTorque'] : requestKeys)} />

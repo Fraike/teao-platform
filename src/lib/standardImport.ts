@@ -1,3 +1,4 @@
+import { cordStandardFields } from "../../server/shared/cord-standard.ts";
 import { STANDARD_CATEGORY_ALIASES } from "../../server/shared/product-classification.ts";
 import type { StandardType } from "../types/standard";
 import { firstCommentDate } from "./standardCommentDate.ts";
@@ -59,7 +60,7 @@ const FIELD_HEADERS: Record<string, string[]> = {
   winter_test_standard: ["冬季测试标准", "冬季测试范围"],
   marking: ["打码", "喷码", "打点颜色/喷码", "打码/喷码", "打点颜色"],
   gear_spec: ["齿轮规格"], rib_return: ["筋条是否归位"], torque_direction: ["扭矩方向"],
-  lock_direction: ["装锁方向"], spring: ["弹簧"], clip: ["扣件"], seat: ["下座"],
+  lock_direction: ["装锁方向"], spring: ["弹簧", "夏季／常规弹簧", "夏季弹簧"], winter_spring: ["冬季弹簧", "冬季标准弹簧"], clip: ["扣件"], seat: ["下座"],
   axis_core: ["轴芯"], pull_cord: ["拉绳"], material: ["物料"], remark: ["备注"], import_note: ["附加说明"],
 };
 
@@ -69,7 +70,7 @@ function applyColumnHeaders(row: unknown[], category: CategoryColumnMap): Catego
     if (column < 4) return;
     const label = toCellText(cell).replace(/\s/g, "");
     const match = Object.entries(FIELD_HEADERS).find(([key, aliases]) =>
-      (key === "winter_test_standard" || key === "lock_direction" || Object.values(CATEGORY_COLUMNS[category.key].fields).includes(key))
+      ((category.key === "air_pull_cord" && ["winter_spring", "import_note"].includes(key)) || key === "winter_test_standard" || key === "lock_direction" || Object.values(CATEGORY_COLUMNS[category.key].fields).includes(key))
       && aliases.some(alias => label === alias || label.startsWith(`${alias}（`) || label.startsWith(`${alias}(`)
         || label === `${alias}gf.cm`));
     if (match) explicit[column] = match[0];
@@ -140,8 +141,8 @@ function importFields(row: unknown[], category: CategoryColumnMap): Record<strin
       if (note) notes.push(note);
     }
   });
-  if (notes.length) fields.import_note = notes.join("\n");
-  return fields;
+  if (notes.length) fields.import_note = [fields.import_note, ...notes].filter(Boolean).join("\n");
+  return category.key === "air_pull_cord" ? cordStandardFields(fields) : fields;
 }
 
 export function parseStandardImportRows(rows: unknown[][], options: ImportOptions = {}): {
@@ -190,7 +191,7 @@ export function parseStandardImportRows(rows: unknown[][], options: ImportOption
       warnings.push(`Excel 第 ${rowIndex + 1} 行（${serialNo}）含作废标记，请重点核查；服务端将按完整身份校验，确认的作废标准导入为停用，其他作废项阻止发布。`);
     }
 
-    const labels: Record<string, string> = { serial_no: "内部料号", customer: "客户名", model: "型号", customer_part_no: "客户料号", torque_standard: "扭矩标准", test_standard: "测试范围", winter_test_standard: "冬季测试标准", marking: "打码/喷码", gear_spec: "齿轮规格", torque_direction: "扭矩方向", lock_direction: "装锁方向", rib_return: "筋条是否归位", spring: "弹簧", clip: "扣件", seat: "下座", axis_core: "轴芯", pull_cord: "拉绳", material: "物料", remark: "备注", import_note: "附加说明" };
+    const labels: Record<string, string> = { serial_no: "内部料号", customer: "客户名", model: "型号", customer_part_no: "客户料号", torque_standard: "扭矩标准", test_standard: "测试范围", winter_test_standard: "冬季测试标准", marking: "打码/喷码", gear_spec: "齿轮规格", torque_direction: "扭矩方向", lock_direction: "装锁方向", rib_return: "筋条是否归位", spring: "弹簧", winter_spring: "冬季弹簧", clip: "扣件", seat: "下座", axis_core: "轴芯", pull_cord: "拉绳", material: "物料", remark: "备注", import_note: "附加说明" };
     const rowComments = [...(commentsByRow.get(rowIndex) ?? [])];
     for (const [column, anchorRow] of mergedSources.get(rowIndex) ?? []) {
       rowComments.push(...(commentsByRow.get(anchorRow) ?? []).filter(c => c.column === column));

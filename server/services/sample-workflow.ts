@@ -71,7 +71,10 @@ export function actionsFor(sample: Sample, actor: SampleActor): SampleAction[] {
   }
   if (admin && reassignableSampleRoles(status).length) result.push('reassign');
   if (status === 'pending_shipment' && (signedActor || sales)) result.push('ship');
-  if ((status === 'shipped' || status === 'completed') && (admin || sales)) result.push('correctShipment');
+  if (status === 'shipped' || status === 'completed') {
+    if (admin || sales || intake || maker || actor.id === sample.creatorId) result.push('editShipment');
+    if (admin || sales) result.push('correctShipment');
+  }
   if (status === 'shipped' && (admin || sales)) result.push('followUp', 'complete');
   return result;
 }
