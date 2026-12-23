@@ -114,7 +114,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
       {detail.sourceId && <Button type="link" onClick={() => onSource(detail.sourceId!)}>查看来源样品单</Button>}
     </Space>
     <Space wrap className={styles.detailActions}>
-      {detail.actions.filter(action => action !== 'correctShipment' && action !== 'start' && action !== 'editTechnical' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
+      {detail.actions.filter(action => action !== 'scrap' && action !== 'correctShipment' && action !== 'start' && action !== 'editTechnical' && action !== 'followUp' && action !== 'complete' && !confirmation.includes(action))
         .map(action => <Button key={action} onClick={() => onAction(action)} disabled={busy}
           type={['assign', 'finishProduction', 'ship'].includes(action) ? 'primary' : 'default'}>
           {action === 'assign' ? '接单制作' : SAMPLE_ACTION[action]}</Button>)}

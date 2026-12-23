@@ -27,8 +27,10 @@ test('sample list shows each specification and offers direct shipment registrati
   const customer = '广东省东莞市测试精密汽车零部件制造有限公司';
   samplesApi.options = async () => ({ data: { sales: [], engineers: [] } });
   samplesApi.draft = async () => ({ data: null });
+  let requestedSize: string | null = null;
   samplesApi.list = async query => {
     assert.equal(new URLSearchParams(query).get('date'), 'shipped');
+    requestedSize = new URLSearchParams(query).get('pageSize');
     return { data: { total: 4, rows: [{
       id: 'sample-1', number: 'SAMPLE-1', models: ['T013B', 'T013B'], createdAt: '2026-12-01T00:00:00Z',
       status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], trackingNo: 'SF1234567890123', customer, contact: { address: '测试地址', name: '张三', phone: '13800138000' }, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
@@ -48,18 +50,18 @@ test('sample list shows each specification and offers direct shipment registrati
     id: 'sample-2', number: 'SAMPLE-2', status: 'pending_production', createdAt: '2026-12-01T00:00:00Z', overdue: false,
     creatorId: 'sales', version: 1, round: 1, recipient: {},
     items: [{ model: 'T013B', requestedTorque: '650 gf·cm', spec: '旧规格', torqueSource: '旧原词', productName: '旧商品', productNumber: '旧料号' }],
-    people: [], reviewCandidates: [], attachments: [], history: [], actions: ['finishProduction', 'editTechnical'],
+    people: [], reviewCandidates: [], attachments: [], history: [], actions: ['finishProduction', 'editTechnical', 'scrap'],
   };
   let review: SampleDetail = { ...baseDetail, customer: '示例公司', recipient: { name: '李工', phone: '13800138000' }, id: 'sample-3', number: 'SAMPLE-3', status: 'pending_review',
     items: [{ ...baseDetail.items[0], actualTorque: '655 gf·cm' }],
-    actions: ['approve', 'returnReview', 'reassignReview'] };
+    actions: ['approve', 'returnReview', 'reassignReview', 'scrap', 'cancel'] };
   const submitted: unknown[] = [];
   samplesApi.get = async id => ({ data: id === review.id ? review : baseDetail });
   samplesApi.act = async (id, version, action, values) => {
     submitted.push({ id, version, action, values });
     if (version !== review.version) throw new ApiError('样品单已更新', 409);
     review = action === 'ship'
-      ? { ...review, version: version + 1, status: 'shipped', actions: [], shippedOn: '2026-12-04' }
+      ? { ...review, version: version + 1, status: 'shipped', actions: ['editShipment', 'followUp', 'complete'], shippedOn: '2026-12-04' }
       : { ...review, version: version + 1, status: 'pending_shipment', actions: ['ship'] };
     return { data: review };
   };
@@ -70,6 +72,7 @@ test('sample list shows each specification and offers direct shipment registrati
     const title = document.querySelector('th')?.parentElement?.textContent ?? '';
     assert.ok(document.querySelector('[data-table-scroll-root] .ant-table-content'));
     assert.equal(document.querySelector('[aria-label="左右拖动表格"]'), null);
+    assert.equal(requestedSize, '50');
     assert.match(title, /型号扭矩数量/);
     assert.match(title, /实际送样日期/);
     assert.doesNotMatch(title, /记录时间/);
@@ -96,6 +99,7 @@ test('sample list shows each specification and offers direct shipment registrati
       assert.equal(copies.pop(), 'SF1234567890123');
       await act(async () => customerCell.querySelector<HTMLButtonElement>('[aria-label="复制收件信息"]')!.click());
       await resize(390);
+      assert.equal(requestedSize, '20');
       await act(async () => copyTracking());
       assert.equal(copies.pop(), 'SF1234567890123');
       assert.doesNotMatch(document.querySelector('header')!.textContent!, /符立超/);
@@ -128,41 +132,46 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(button('SAMPLE-2')?.closest('tr')?.cells[0].textContent, '2');
     const rows = [...button('SAMPLE-1')!.closest('tr')!.querySelectorAll('td li')].map(node => node.textContent);
     assert.deepEqual(rows, ['T013B随机扭矩 · 实测 650 gf·cm10', 'T013B750 gf·cm20']);
-    assert.ok(button('复寄'));
-    assert.ok(button('修改需求'));
+    assert.equal(button('复寄'), undefined);
+    assert.equal(button('修改需求'), undefined);
+    assert.equal(button('修改寄样信息'), undefined);
+    assert.equal(button('SAMPLE-1')!.closest('tr')!.querySelector('td:last-child')!.querySelectorAll('button').length, 1);
     assert.equal(button('SAMPLE-1')?.closest('tr')?.querySelectorAll('[aria-label="复制顺丰单号"]').length, 1);
-    await act(async () => button('制作完成并签字')!.click());
+    await act(async () => button('制作签字')!.click());
     assert.equal(document.querySelector('.ant-drawer'), null);
     assert.equal((document.querySelector('.ant-modal #items_0_model') as HTMLInputElement).value, 'T013B');
     await act(async () => button('取消')!.click());
     await act(async () => button('SAMPLE-2')!.click());
     assert.ok(button('制作完成并签字'));
     assert.equal(button('更新制作要求'), undefined);
+    assert.equal(button('登记报废'), undefined);
     assert.doesNotMatch(document.querySelector('.ant-drawer-body')?.textContent ?? '', /商品名称|商品料号|扭矩原词|需求规格/);
     await act(async () => button('返回清单')!.click());
     const row = (number: string) => button(number)?.closest('tr');
     const more = row('SAMPLE-3')!.querySelector<HTMLButtonElement>('[aria-label="更多操作 SAMPLE-3"]')!;
     await act(async () => more.click());
     const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    assert.match(row('SAMPLE-3')!.textContent!, /审核退回/);
-    assert.ok(!menu.some(item => item.textContent === '审核退回'));
+    assert.doesNotMatch(row('SAMPLE-3')!.textContent!, /审核退回/);
+    assert.ok(menu.some(item => item.textContent === '审核退回'));
+    assert.ok(menu.some(item => item.textContent === '取消样品单'));
+    assert.ok(!menu.some(item => item.textContent === '登记报废'));
     await act(async () => menu.find(item => item.textContent === '改派审核人')!.click());
     assert.match(document.querySelector('.ant-modal-title')?.textContent ?? '', /改派审核人/);
     await act(async () => button('取消')!.click());
-    await act(async () => button('审核并签字')!.click());
+    await act(async () => button('审核签字')!.click());
     assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /确认由本人审核签字/);
     assert.equal(document.querySelector('.ant-modal'), null);
     const popButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('.ant-popconfirm button')]
       .find(node => node.textContent?.replace(/\s/g, '') === text);
     await act(async () => popButton('取消')!.click());
     assert.deepEqual(submitted, []);
-    await act(async () => button('审核并签字')!.click());
+    await act(async () => button('审核签字')!.click());
     assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实际扭矩 655 gf·cm/);
     review = { ...review, version: 2, round: 2, items: [{ ...review.items[0], actualTorque: '750 gf·cm' }] };
     await act(async () => popButton('确认签字')!.click());
     assert.deepEqual(submitted, [{ id: 'sample-3', version: 1, action: 'approve', values: { confirm: true } }]);
     assert.match(row('SAMPLE-3')?.textContent ?? '', /待审核/);
-    await act(async () => button('审核并签字')!.click());
+    await act(async () => button('审核签字')!.click());
     assert.match(document.querySelector('.ant-popconfirm')?.textContent ?? '', /实际扭矩 750 gf·cm/);
     await act(async () => popButton('确认签字')!.click());
     assert.deepEqual(submitted[1], { id: 'sample-3', version: 2, action: 'approve', values: { confirm: true } });
@@ -194,7 +203,12 @@ test('sample list shows each specification and offers direct shipment registrati
       submitted.push({ id, version, action, values });
       return { data: { ...registered, version: version + 1 } };
     };
-    await act(async () => button('修改寄样信息')!.click());
+    assert.match(row('SAMPLE-3')!.textContent!, /记录跟进/);
+    assert.doesNotMatch(row('SAMPLE-3')!.textContent!, /复寄|修改寄样信息|确认结案/);
+    await act(async () => button('SAMPLE-1')!.closest('tr')!.querySelector<HTMLButtonElement>('[aria-label="更多操作 SAMPLE-1"]')!.click());
+    const registrationMenu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    assert.ok(registrationMenu.some(item => item.textContent === '复寄'));
+    await act(async () => registrationMenu.find(item => item.textContent === '修改寄样信息')!.click());
     assert.equal(document.querySelector<HTMLInputElement>('#items_0_actualTorque')?.value, '650');
     assert.equal(document.querySelector<HTMLInputElement>('#trackingNo')?.value, registered.registrationTrackingNo);
     assert.equal(document.querySelector<HTMLTextAreaElement>('#note')?.value, '原备注');

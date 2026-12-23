@@ -1,12 +1,12 @@
 import { useIsMobile } from '../lib/useIsMobile';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Empty, Segmented, Space, Spin, Table, Tag, Typography } from 'antd';
-import { BookOutlined } from '@ant-design/icons';
+import { BookOutlined, DeleteOutlined, UndoOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../lib/authStore';
 import { isApiError } from '../lib/api';
 import { changeAction, changeApi, changeTime, errorText } from '../lib/engineeringChange';
-import type { ChangeAction, ChangeDetail, ChangeDraft, ChangeDraftTransfer, ChangeListItem, ChangeSummary } from '../types/engineeringChange';
+import type { ChangeCounts, ChangeScope, ChangeAction, ChangeDetail, ChangeDraft, ChangeDraftTransfer, ChangeListItem, ChangeSummary } from '../types/engineeringChange';
 import { ChangeSubmissionDelivery } from '../components/engineeringChange/ChangeSubmissionDelivery';
 import { ChangeUsageGuide } from '../components/engineeringChange/ChangeUsageGuide';
 import { ChangeDraftForm } from '../components/engineeringChange/ChangeDraftForm';
@@ -15,7 +15,9 @@ import { ChangeStateTag } from '../components/engineeringChange/ChangeStateTag';
 import { ChangeActionDialog } from '../components/engineeringChange/ChangeActionDialog';
 import styles from '../components/engineeringChange/EngineeringChange.module.css';
 
-type Scope = 'pending' | 'mine' | 'all';
+const scopes: { value: ChangeScope; label: string }[] = [
+  { value: 'pending', label: '待我处理' }, { value: 'mine', label: '我的申请' }, { value: 'all', label: '可查看单据' },
+];
 const blankDraft: ChangeDraft = { title: '', content: '', materials: [] };
 
 export function EngineeringChangePage() {
@@ -31,7 +33,9 @@ export function EngineeringChangePage() {
   useEffect(() => {
     if (selected && !viewDeliveries) pageTop.current?.scrollIntoView({ block: 'start' });
   }, [selected, viewDeliveries]);
-  const [scope, setScope] = useState<Scope>('pending');
+  const [scope, setScope] = useState<ChangeScope | 'trash'>('pending');
+  const admin = user?.role === 'admin';
+  const [counts, setCounts] = useState<ChangeCounts>();
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<ChangeListItem[]>([]);
   const [hasNext, setHasNext] = useState(false);
@@ -60,6 +64,8 @@ export function EngineeringChangePage() {
         } else {
           const { data } = await changeApi.list(scope, page, controller.signal);
           if (!controller.signal.aborted) {
+            setCounts(data.counts);
+            if (page > 1 && !data.rows.length) { setPage(page - 1); return; }
             setRows(data.rows);
             setHasNext(data.hasNext);
             setCanCreate(data.canCreate);
@@ -68,6 +74,7 @@ export function EngineeringChangePage() {
       } catch (reason) {
         if (!controller.signal.aborted) {
           const accessRevoked = isApiError(reason) && [401, 403, 404].includes(reason.status);
+          if (accessRevoked) { setCounts(undefined); setRows([]); }
           setDetail(current => !accessRevoked && current?.change.id === selected &&
             current.actions.includes('assess') ? current : undefined);
           setError(errorText(reason));
@@ -78,7 +85,7 @@ export function EngineeringChangePage() {
     };
     void load();
     return () => controller.abort();
-  }, [selected, drafting, scope, page, refresh, viewDeliveries]);
+  }, [selected, drafting, scope, page, refresh, viewDeliveries, user?.id]);
 
   const showAssessment = detail?.change.id === selected && detail.actions.includes('assess');
   const detailStatus = detail?.change.status;
@@ -217,23 +224,74 @@ export function EngineeringChangePage() {
     } finally { setBusy(false); }
   }
 
+  function switchScope(next: ChangeScope | 'trash') {
+    if (scope === next) return;
+    setRows([]);
+    setHasNext(false);
+    setPage(1);
+    setScope(next);
+  }
+
+  function recycleControl(row: ChangeListItem) {
+    if (!admin || !['draft', 'discarded', 'closed'].includes(row.status)) return null;
+    const operation = row.trash ? 'restore' : 'trash';
+    const label = row.trash ? '恢复' : '移入回收站';
+    const confirm = () => modal.confirm({
+      title: `确认${label}这张工程变更单？`,
+      content: <div className={styles.listCell}>
+        <strong>{row.number} · {row.title || '未命名草稿'}</strong>
+        {row.trash ? '恢复后，单据将按原状态回到清单。' : '移入后将从清单和待办中隐藏，附件和操作记录保留。'}
+      </div>,
+      okText: label, cancelText: '取消', okButtonProps: { danger: !row.trash },
+      onOk: async () => {
+        setBusy(true);
+        try {
+          await changeApi.recycle(row.id, row.version, operation);
+          void message.success(`已${label}`);
+        } catch (reason) {
+          void message.error(errorText(reason));
+        } finally {
+          setBusy(false);
+          setRefresh(value => value + 1);
+        }
+      },
+    });
+    return <>
+      {row.trash && <Typography.Text type="secondary">{row.trash.name} 移入 · {changeTime(row.trash.at)}</Typography.Text>}
+      <Button danger={!row.trash} type={row.trash ? 'primary' : 'default'} size="small"
+        className={row.trash ? undefined : styles.trashButton} icon={row.trash ? <UndoOutlined /> : <DeleteOutlined />}
+        disabled={busy} onClick={confirm}>{label}</Button>
+    </>;
+  }
+
   function watchSubmission({ id, version }: { id: string; version: number }) {
     setSubmissions(previous => [...previous, { id, version }]);
   }
 
   return <Space orientation="vertical" size="middle" className={editing ? styles.flowPage : styles.stack}>
     <div ref={pageTop}><Card size={editing ? "small" : "medium"}>
-      <Space wrap>
-        <Typography.Text strong>工程变更</Typography.Text>
+      <div className={styles.listHeader}>
+        <Typography.Text strong>工程变更{!editing && scope === 'trash' && '回收站'}</Typography.Text>
         {editing ? <Button onClick={() => open()} disabled={busy}>返回列表</Button> :
-          <Segmented<Scope> value={scope} options={[
-            { value: 'pending', label: '待我处理' }, { value: 'mine', label: '我的申请' }, { value: 'all', label: '可查看单据' },
-          ]} onChange={value => { setScope(value); setPage(1); }} />}
-        {!drafting && <Button onClick={() => setRefresh(value => value + 1)} disabled={busy} loading={loading}>刷新</Button>}
-        {!editing && canCreate && <Button type="primary" onClick={() => void create()} loading={busy}>新建申请</Button>}
+          scope === 'trash' ? <Button onClick={() => switchScope('all')}>返回清单</Button> :
+          <Segmented<ChangeScope> className={styles.scopes} block={isMobile} value={scope}
+            options={scopes.map(({ value, label }) => ({
+              value, label: <span className={styles.scopeLabel}>{label}
+                <span className={value === 'pending' && counts?.pending ? styles.pendingCount : styles.scopeCount}>
+                  {counts?.[value] ?? '—'}
+                </span>
+              </span>,
+            }))} onChange={switchScope} />}
+        {!drafting && <div className={styles.listActions}>
+          <Button onClick={() => setRefresh(value => value + 1)} disabled={busy} loading={loading}>刷新</Button>
+          {!editing && scope !== 'trash' && canCreate && <Button type="primary" onClick={() => void create()} loading={busy}>新建申请</Button>}
+        </div>}
         {submissions.some(row => row.id === selected) && <Tag color="processing">企微通知处理中</Tag>}
-        <Button icon={<BookOutlined />} onClick={() => setGuide(true)}>使用指南</Button>
-      </Space>
+        <div className={styles.headerTools}>
+          <Button type="text" icon={<BookOutlined />} onClick={() => setGuide(true)}>使用指南</Button>
+          {!editing && admin && scope !== 'trash' && <Button type="text" icon={<DeleteOutlined />} onClick={() => switchScope('trash')}>回收站</Button>}
+        </div>
+      </div>
     </Card></div>
     {error && !action && (!detail || drafting) && <Alert type="error" showIcon title={error} />}
     {drafting ? <ChangeDraftForm title="新建工程变更申请" creatorId={user?.id ?? ''} draft={blankDraft} busy={busy}
@@ -255,15 +313,18 @@ export function EngineeringChangePage() {
               {row.tasks?.map(task => <Typography.Text key={task.key} type="secondary">
                 {task.assignee || "处理人待核对"}
               </Typography.Text>)}
-              <Button type={scope === "pending" ? "primary" : "default"} onClick={() => open(row.id)}>
+              {!row.trash && <Button type={scope === "pending" ? "primary" : "default"} onClick={() => open(row.id)}>
                 {scope === "pending" ? "去处理" : "查看详情"}
-              </Button>
+              </Button>}
+              {recycleControl(row)}
             </div>
           </Card>)}</div> : !loading && <Empty description="暂无单据" />}
         </Spin> : <Table<ChangeListItem> loading={loading} rowKey="id" pagination={false} dataSource={rows} size="middle" scroll={{ x: scope === 'pending' ? 1036 : 940 }} columns={[
           { title: '变更单据', width: 310, render: (_, row) => <div className={styles.listCell}>
-            <Button className={styles.listTitle} type="link" onClick={() => open(row.id)}>{row.title || '未命名草稿'}</Button>
+            {row.trash ? <Typography.Text strong>{row.title || '未命名草稿'}</Typography.Text> :
+              <Button className={styles.listTitle} type="link" onClick={() => open(row.id)}>{row.title || '未命名草稿'}</Button>}
             <Typography.Text type="secondary">{row.number}</Typography.Text>
+            {recycleControl(row)}
           </div> },
           { title: '申请人 / 提交时间', width: 175, render: (_, row) => <div className={styles.listCell}>
             <Typography.Text strong>{row.creatorName || '未知申请人'}</Typography.Text>

@@ -190,3 +190,19 @@ details[open] > .resendSummary { margin-bottom: 8px; }
   margin-top: 8px; padding-top: 10px; border-top: 1px solid #e8edf3; }
 .exampleRoute small { display: block; font-size: 13px; font-weight: 400; color: #556274; }
 .exampleRoute span:last-child { text-align: right; }
+
+.rowActions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rowActions :global(.ant-btn) {
+  height: 24px;
+  padding-inline: 7px;
+  border-radius: 5px;
+  font-size: 13px;
+  flex: none;
+}
+.rowActions :global(.ant-btn-link) { padding-inline: 3px; gap: 4px; }
+.rowActions :global(.anticon-down) { font-size: 10px; }
+@media (max-width: 767px) {
+  .rowActions :global(.ant-btn) { min-height: 38px; }
+  .shipmentPage :global(.ant-pagination-simple) { flex-wrap: wrap; justify-content: center; row-gap: 8px; margin-block: 12px; }
+  .shipmentPage :global(.ant-pagination-simple .ant-pagination-options) { display: inline-block; margin-inline-start: 4px; }
+}

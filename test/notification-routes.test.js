@@ -31,8 +31,8 @@ test('real notification route caps items, excludes self/drafts, applies live per
   const original = console.info, logs = [];
   console.info = line => logs.push(JSON.parse(line));
   const token = jwt.sign(users[0], process.env.JWT_SECRET);
-  const call = async authorization => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/notifications`, { headers: authorization ? { authorization: `Bearer ${authorization}` } : {} });
+  const call = async (authorization, query = '') => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/notifications${query}`, { headers: authorization ? { authorization: `Bearer ${authorization}` } : {} });
     const text = await response.text(); return { status: response.status, text, body: JSON.parse(text) };
   };
   try {
@@ -41,7 +41,17 @@ test('real notification route caps items, excludes self/drafts, applies live per
     assert(!response.text.includes('SELF')); assert(!response.text.includes('DRAFT'));
     assert.equal(logs.at(-1).responseRows, 20);
     assert.equal(logs.at(-1).responseBytes, Buffer.byteLength(response.text));
+    response = await call(token, '?groups=true');
+    assert.equal(response.body.data.length, 1);
+    assert.equal(response.body.data[0].groupSize, 25);
+    const query = '?type=standard_review&title=' + encodeURIComponent('产品标准待审核') + '&offset=';
+    const pages = await Promise.all([0, 10, 20].map(n => call(token, query + n)));
+    assert.deepEqual(pages.map(page => page.body.data.length), [10, 10, 5]);
+    assert.equal(new Set(pages.flatMap(page => page.body.data.map(row => row.id))).size, 25);
+    assert.equal((await call(token, query + '-1')).status, 400);
+    assert(!response.text.includes('SELF') && !response.text.includes('DRAFT'));
     users = users.map(user => ({ ...user, permissions: [] })); saveUsers();
+    assert.equal((await call(token, query + 0)).body.data.length, 0);
     response = await call(token);
     assert.deepEqual(response.body, { ok: true, data: [], total: 0 });
     assert.equal(logs.at(-1).responseRows, 0);

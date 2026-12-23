@@ -13,7 +13,7 @@ const user = { id: 'reviewer', name: '乙', username: 'reviewer', role: 'user' a
   status: 'active' as const, permissions: ['engineering_review'] };
 const item = { id: 'standard_review:1', type: 'standard_review', title: '产品标准待审核',
   description: '客户 · 型号', time: '', link: '/product-standards?status=pending_review' };
-const page = (total = 25) => ({ ok: true, data: [item], total });
+const page = (total = 15) => ({ ok: true, data: Array.from({length: total}, (_, i) => ({...item, id: String(i)})), total });
 function visibility(value: 'hidden' | 'visible') {
   Object.defineProperty(document, 'visibilityState', { configurable: true, value });
   document.dispatchEvent(new window.Event('visibilitychange'));
@@ -52,17 +52,17 @@ test('hidden pages pause polling, visible resumes once, total drives badge and r
     await act(async () => clock.tick(60_000));
     assert.equal(pending.length, 1, 'only one request may be active');
     await act(async () => { pending[0].resolve(page()); });
-    assert.equal(document.querySelector('.ant-badge-count')?.getAttribute('title'), '25');
+    assert.equal(document.querySelector('.ant-badge-count')?.getAttribute('title'), '15');
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="通知"]')!.click());
-    assert.match(document.body.textContent!, /共 25 条/);
-    assert.match(document.body.textContent!, /查看标准审核/);
+    assert.match(document.body.textContent!, /共 15 条/);
+    assert.match(document.body.textContent!, /产品标准待审核/);
     await act(async () => visibility('hidden'));
     await act(async () => clock.tick(60_000));
     assert.equal(pending.length, 1);
     await act(async () => visibility('visible'));
     assert.equal(pending.length, 2);
     await act(async () => pending[1].reject(new Error('offline')));
-    assert.equal(document.querySelector('.ant-badge-count')?.getAttribute('title'), '25', 'network errors retain data');
+    assert.equal(document.querySelector('.ant-badge-count')?.getAttribute('title'), '15', 'network errors retain data');
     await act(async () => clock.tick(30_000));
     await act(async () => visibility('hidden'));
     assert.equal(pending[2].signal?.aborted, true, 'hiding cancels the outstanding check');
@@ -146,4 +146,38 @@ test('a delivery failure gives the initiating user one warning and stays in the 
     await act(async () => root.unmount());
     localStorage.removeItem('teao:wecom-alerts-seen:' + user.id);
   }
+});
+
+test('mobile drawer expands grouped tasks beyond the first 20 with urgent items first', async t => {
+  const width = window.innerWidth;
+  window.innerWidth = 375;
+  const full = [...page(24).data, { ...item, type: 'sample', id: 'urgent', title: '样品待审核（已逾期）', description: 'YP-123' }];
+  const offsets: number[] = [];
+  t.mock.method(api, 'get', async (url: string) => {
+    const params = new URL(url, 'https://example.test').searchParams;
+    if (params.has('type')) {
+      const offset = Number(params.get('offset'));
+      offsets.push(offset);
+      return { ok: true, data: full.slice(offset, offset + 10) };
+    }
+    return { ok: true, total: 25, data: params.has('groups')
+      ? [{ ...full[0], groupSize: 24 }, { ...full[24], groupSize: 1 }] : full.slice(0, 20) };
+  });
+  setToken('mobile'); useAuthStore.setState({ user }); visibility('visible');
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(createElement(ConfigProvider, { theme: { token: { motion: false } } }, createElement(MemoryRouter, null, createElement(NotificationBell)))));
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="通知"]')!.click());
+    const drawer = document.querySelector('.ant-drawer-bottom')!;
+    assert.match(drawer.textContent!, /共 25 条.*YP-123.*产品标准待审核24/);
+    const group = drawer.querySelector<HTMLButtonElement>('button[aria-expanded=false]')!;
+    assert.ok(!drawer.textContent?.includes(item.description));
+    await act(async () => group.click());
+    assert.match(drawer.textContent!, /客户 · 型号.*下一页/);
+    assert.deepEqual(offsets, [0]);
+    await act(async () => Array.from(drawer.querySelectorAll('button')).find(b => b.textContent === '下一页')!.click());
+    assert.deepEqual(offsets, [0, 10]);
+    await act(async () => group.click());
+    assert.ok(!drawer.textContent?.includes(item.description));
+  } finally { await act(async () => root.unmount()); window.innerWidth = width; }
 });

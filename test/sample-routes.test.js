@@ -64,6 +64,7 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal(await contacts([person, person]), null);
   assert.equal(await contacts([{ ...person, status: 'resigned' }]), null);
   for (const view of ['sales', 'engineering']) assert.equal((await call('admin', base + '?view=' + view)).status, 200);
+  assert.equal((await call('admin', base + '?pageSize=101')).status, 400);
   const config = { intakeId: 'engineer', reviewerId: 'reviewer', backupIds: [] };
   assert.equal((await call('other', base)).status, 403);
   const registration = base + '/engineering-registration';
@@ -235,6 +236,27 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal(shipped.shippedOn, shipment.shippedOn);
   assert.equal(shipped.trackingNo, shipment.trackingNo);
   assert.ok(!shipped.actions.includes('ship'));
+  const history = new Database(path.join(process.env.DATA_DIR, 'sample-history.db'));
+  const add = history.prepare('INSERT INTO historical_samples VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, 1, 0, ?, ?)');
+  for (let i = 0; i < 102; i++) {
+    const key = 'history-' + i;
+    add.run(key, JSON.stringify({ id: key, sources: [] }), '旧客户', 'X', 'admin', '2026-12-01');
+  }
+  history.close();
+  const list = async query => (await call('admin', base + '?view=engineering&' + query)).data.data;
+  const first = await list('');
+  assert.equal(first.rows.length, 50);
+  const live = await list('origin=current');
+  const expected = [...live.rows.map(row => row.id), ...Array.from({length:102}, (_, i) => 'history-' + i).sort()];
+  for (const size of [20, 50, 100]) {
+    const received = [];
+    for (let page = 1; page <= Math.ceil(first.total / size); page++) {
+      const result = await list('pageSize=' + size + '&page=' + page);
+      assert.equal(result.rows.length, Math.min(size, first.total - received.length));
+      received.push(...result.rows.map(row => row.id));
+    }
+    assert.deepEqual(received, expected);
+  }
   assert.equal((await setUserPermission('engineer', 'samples_engineering', false)).ok, true);
   assert.equal((await call('engineer', base + '?view=engineering')).status, 403);
   assert.equal((await call('engineer', base + '/' + id)).status, 404);

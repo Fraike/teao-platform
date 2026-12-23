@@ -89,22 +89,22 @@ function ShipmentTracking({ row, edit }: { row: SampleListRow; edit: ShipmentEdi
   </div>;
 }
 
-function columns(view: SampleView, page: number, open: (id: string) => void, tracking: (row: SampleListRow) => React.ReactNode): NonNullable<TableProps<SampleListRow>['columns']> {
+function columns(view: SampleView, page: number, pageSize: number, open: (id: string) => void, tracking: (row: SampleListRow) => React.ReactNode): NonNullable<TableProps<SampleListRow>['columns']> {
   return [
-    { title: '序号', key: 'index', fixed: 'left', width: 56, align: 'center', render: (_, _row, index) => (page - 1) * 30 + index + 1 },
+    { title: '序号', key: 'index', fixed: 'left', width: 56, align: 'center', render: (_, _row, index) => (page - 1) * pageSize + index + 1 },
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
       <SampleNumber row={row} open={open} /> },
-    { title: '客户信息', dataIndex: 'customer', width: 310,
+    { title: '客户信息', dataIndex: 'customer',
       render: (_, row) => <CustomerInfo row={row} /> },
     { title: <div className={styles.specQuantity}><span>型号</span><span>扭矩</span><span>数量</span></div>,
-      key: 'specQuantity', width: 375, render: (_, row) =>
+      key: 'specQuantity', render: (_, row) =>
         <ul translate="no" className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
           <li className={styles.specQuantity} key={index}>
             <span>{item.model || row.models[index] || '—'}</span>
             <span>{torqueSummary(item, row)}</span>
             <span>{item.quantity ?? '—'}</span>
           </li>) : row.models.map((model, index) => <li key={index}>{model}</li>)}</ul> },
-    { title: '状态', key: 'status', width: 124, render: (_, row) => <Space size={3} wrap>
+    { title: '状态', key: 'status', width: 104, render: (_, row) => <Space size={3} wrap>
       <Tag color={row.historical ? undefined : row.status === 'shipped' || row.status === 'completed' ? 'green' : 'blue'}>
         {row.historical ? '历史已结束' : sampleStatusLabel(row.status, row.engineeringRegistration)}
       </Tag>
@@ -112,7 +112,7 @@ function columns(view: SampleView, page: number, open: (id: string) => void, tra
     </Space> },
     { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 110, ellipsis: true,
       render: value => value || '—' },
-    { title: '实际送样日期', dataIndex: 'shippedOn', width: 200,
+    { title: '实际送样日期', dataIndex: 'shippedOn', width: 184,
       render: (value, row) => <>{value || '—'}{tracking(row)}</> },
     ...(view === 'sales' ? [{ title: '客户项目号', dataIndex: 'project', width: 112, ellipsis: true, responsive: ['xl' as const] }] : []),
   ];
@@ -153,6 +153,12 @@ export function SampleManagementPage() {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [filters, setFilters] = useState<Filters>({});
   const [page, setPage] = useState(1);
+  const [chosenSize, setChosenSize] = useState<number>();
+  const pageSize = chosenSize ?? (isMobile ? 20 : 50);
+  const changePage = (next: number, size: number) => {
+    if (size !== pageSize) setChosenSize(size);
+    setPage(size === pageSize ? next : 1);
+  };
   const [options, setOptions] = useState<SampleOptions>();
   const [optionsError, setOptionsError] = useState('');
   const [list, setList] = useState<{ query: string; rows: SampleListRow[]; total: number }>();
@@ -215,7 +221,7 @@ export function SampleManagementPage() {
   }, [user?.id]);
 
   const dateFilter = filters.date ?? 'shipped';
-  const query = new URLSearchParams({ view, page: String(page), date: dateFilter, ...(pending ? { pending: 'true' } : {}) });
+  const query = new URLSearchParams({ view, page: String(page), pageSize: String(pageSize), date: dateFilter, ...(pending ? { pending: 'true' } : {}) });
   for (const [key, value] of Object.entries({ ...filters, ...debounced })) if (value) query.set(key, value);
   const listQuery = query.toString();
   const bump = () => setRefresh(value => value + 1);
@@ -224,6 +230,8 @@ export function SampleManagementPage() {
     try {
       const { data } = await samplesApi.list(listQuery, signal);
       if (signal.aborted) return;
+      const last = Math.max(1, Math.ceil(data.total / pageSize));
+      if (page > last) { setPage(last); return; }
       setList({ query: listQuery, ...data });
       setListError('');
     } catch (error) {
@@ -231,7 +239,7 @@ export function SampleManagementPage() {
       setListError(sampleError(error));
       if (isApiError(error) && (error.status === 401 || error.status === 403)) setList(undefined);
     }
-  }, [listQuery]);
+  }, [listQuery, page, pageSize]);
   const detailRefresh = useCallback(async (signal: AbortSignal) => {
     if (!selected) return;
     try {
@@ -429,7 +437,7 @@ export function SampleManagementPage() {
     ...(archiveAccess && !archive
       ? [{ key: 'archive', label: '原表档案', onClick: () => setShowArchives(true) }] : []),
   ];
-  const rowActions = (row: SampleListRow) => <SampleRowActions mobile={isMobile} row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
+  const rowActions = (row: SampleListRow) => <SampleRowActions row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
               loading={loadingRowAction === row.id || loadingSource === row.id}
               onOpen={() => pick(row.id)} onAction={action => openRowAction(row, action)}
               onApprove={approveSample} onResend={() => void resendFrom(row.id)} />;
@@ -500,7 +508,7 @@ export function SampleManagementPage() {
         {isMobile ? <>
           {!result && !listError ? <Spin /> : !result?.rows.length ? <Empty description="暂无样品单" /> :
             <div className={styles.mobileRecords}>{result.rows.map((row, index) => <Card key={row.id} size="small"
-              title={<Space>{(page - 1) * 30 + index + 1}<SampleNumber row={row} open={pick} /></Space>} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
+              title={<Space>{(page - 1) * pageSize + index + 1}<SampleNumber row={row} open={pick} /></Space>} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
               <CustomerInfo row={row} />
               <Typography.Text type="secondary">{[row.owner, row.shippedOn, row.overdue && "逾期"].filter(Boolean).join(" · ")}</Typography.Text>
               <ShipmentTracking row={row} edit={openRowAction} />
@@ -510,12 +518,12 @@ export function SampleManagementPage() {
                 row.models.map((model, index) => <li key={index}>{model}</li>)}</ul>
               {rowActions(row)}
             </Card>)}</div>}
-          <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />
-        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1643} size="small" rowKey="id"
+          <Pagination simple current={page} pageSize={pageSize} total={result?.total ?? 0} onChange={changePage} showSizeChanger pageSizeOptions={[20, 50, 100]} />
+        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1300} tableLayout="fixed" size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
-          columns={[...columns(view, page, pick, row => <ShipmentTracking row={row} edit={openRowAction} />), { title: '操作', width: 296,
+          columns={[...columns(view, page, pageSize, pick, row => <ShipmentTracking row={row} edit={openRowAction} />), { title: '操作', width: 160,
             render: (_, row) => rowActions(row) }]}
-          pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />}
+          pagination={{ current: page, pageSize, total: result?.total ?? 0, showSizeChanger: true, pageSizeOptions: [20, 50, 100], onChange: changePage }} />}
       </div>}
     </>}
     <Drawer open={Boolean(selected)} title={opened ? '样品单 ' + opened.number : '样品单'} size={isMobile ? '100%' : 880}

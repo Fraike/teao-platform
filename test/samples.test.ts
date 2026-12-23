@@ -366,6 +366,10 @@ test('reminders deduplicate and check the current assignee and overdue slot', as
     assert.equal(failures[0].status, 'unknown');
     assert.equal(failures[0].actorId, undefined);
     assert.match(store.pending(maker).data[0].title, /逾期/);
+    const group = store.pending(maker, 'groups').data[0];
+    assert.equal(group.groupSize, 1);
+    assert.match(group.title, /逾期/);
+    assert.equal(store.pending(maker, { type: 'sample', title: group.title, offset: 0 }).data[0].id, group.id);
     snapshot = store.act(maker, row.id, { action: 'editTechnical', version: snapshot.version, items: [definition] });
     snapshot = store.act(maker, row.id, { action: 'start', version: snapshot.version });
     store.act(maker, row.id, { action: 'finishProduction', items: [{ categoryKey: 'gear_damper' }], version: snapshot.version, confirm: true, note: '制作完成' });

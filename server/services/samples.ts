@@ -1,3 +1,4 @@
+import type { NotificationWindow } from './notification-window.ts';
 import { editShippedSample } from './sample-shipment-edit.ts';
 import { installSampleSearch } from './sample-search.ts';
 import { isRandomTorque, validMeasurement } from '../shared/sample-torque.ts';
@@ -16,7 +17,7 @@ import { actionsFor, applySampleAction, assignSampleReviewer, canReadSampleBusin
 import type { Sample, SampleActor, SampleLookup } from './sample-workflow.ts';
 
 interface SampleQuery {
-  view: SampleView; page: number; origin?: string; customer?: string; model?: string; owner?: string;
+  view: SampleView; page: number; pageSize?: number; origin?: string; customer?: string; model?: string; owner?: string;
   status?: string; date?: string; from?: string; to?: string; pending?: boolean;
 }
 
@@ -429,8 +430,9 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     filter(date + '<=@to', 'to', sampleDate(query.to, '结束日期'));
     const from = ' FROM samples s LEFT JOIN sample_tasks t ON t.sampleId=s.id WHERE ' + where.join(' AND ');
     const { total } = db.prepare('SELECT count(*) AS total' + from).get(params) as { total: number };
+    const limit = query.pageSize ?? 50;
     const rows = db.prepare(`SELECT s.body, ${owner} AS ownerId, t.dueOn AS taskDue, t.userId AS taskUserId, t.key AS taskKey
-      ${from} ORDER BY s.seq DESC LIMIT 30 OFFSET @offset`).all({ ...params, offset: (query.page - 1) * 30 }) as
+      ${from} ORDER BY s.seq DESC LIMIT @limit OFFSET @offset`).all({ ...params, limit, offset: (query.page - 1) * limit }) as
       { body: string; ownerId: string | null; taskDue: string | null; taskUserId: string | null; taskKey: SampleStatus | null }[];
     const names = new Map<string, string>();
     const today = formatShanghaiDate(now());
@@ -458,7 +460,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
 
   return {
     create, registerShipment, act, detail, list, options, configuration, configure, tasks, notificationActor, getDraft, saveDraft,
-    pending: (actor: SampleActor) => tasks.pending(actor, now()),
+    pending: (actor: SampleActor, view?: NotificationWindow) => tasks.pending(actor, now(), view),
     attachment(actor: SampleActor, id: string, fileId: string) {
       const sample = load(actor, id);
       const file = engineeringView(actor) && sample.attachments.find(item => item.id === fileId);

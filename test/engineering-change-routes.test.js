@@ -72,15 +72,23 @@ test('authenticated engineering change routes and notification endpoint honor cr
     assert.equal((await call('pmc', url)).status, 200);
     assert.equal((await call('pmc', `${url}/inventory?materialId=other`)).status, 400);
     assert.equal((await call('eng', `${url}/inventory?materialId=m`)).status, 403);
+    const counts = async user => (await call(user, base + '?scope=all')).body.data.counts;
+    assert.deepEqual(await counts('pmc'), { pending: 1, mine: 0, all: 1 });
+    assert.deepEqual(await counts('eng'), { pending: 0, mine: 1, all: 1 });
+    assert.deepEqual(await counts('stranger'), { pending: 0, mine: 0, all: 0 });
+    assert.deepEqual(await counts('admin'), { pending: 0, mine: 0, all: 1 });
     const notices = await call('pmc', '/api/notifications');
     assert.equal(notices.body.total, 1);
     assert.equal(notices.body.data[0].link, `/engineering-changes?changeId=${created.body.data.id}`);
+    assert.equal((await call('admin', url + '/trash', 'POST', { version: 3 })).status, 409);
+    assert.equal((await call('eng', base + '?scope=trash')).status, 403);
     const assessment = { action: 'assess', version: 3, note: '无报废', materials: save.body.data.change.draft.materials,
       lines: [{ materialId: 'm', warehouseScope: '半成品仓', warehouse: '仓', stock: '0', semi: '0', wip: '0', scrap: '0', sourceKind: '现场盘点', source: '人工', checkedAt: '2026-11-24T01:00:00.000Z', disposition: '无剩余物料' }] };
     assert.equal((await call('pmc', `${url}/actions`, 'POST', assessment)).status, 200);
     assert.equal((await call('qa', `${base}?scope=pending`)).body.data.rows.length, 1);
     assert.equal((await call('qa', `${url}/actions`, 'POST', { siteCheck: { kind: 'none' }, action: 'approve', version: 4 })).body.data.change.status, 'closed');
     assert.equal((await call('qa', '/api/notifications')).body.total, 0);
+    assert.deepEqual(await counts('qa'), { pending: 0, mine: 0, all: 1 });
     assert.equal((await call('eng', `${base}/draft-check`)).body.data, null);
     assert.equal((await call('eng', base, 'POST', { draft: { title: ' ' } })).status, 400);
     assert.equal((await call('eng', base, 'POST', { submit: true, draft: { title: '未填正文' } })).status, 400);
@@ -91,6 +99,28 @@ test('authenticated engineering change routes and notification endpoint honor cr
     assert.equal((await call('eng', `${base}/draft-check`)).body.data.id, savedDraft.id);
     const discard = await call('eng', `${base}/${savedDraft.id}/actions`, 'POST', { action: 'discard', version: savedDraft.version });
     assert.equal(discard.body.data.change.status, 'discarded');
+    const closed = (await call('admin', url)).body.data.change;
+    for (const doc of [discard.body.data.change, closed]) {
+      const target = base + '/' + doc.id;
+      const payload = { version: doc.version };
+      assert.equal((await call('eng', target + '/trash', 'POST', payload)).status, 403);
+      assert.equal((await call('admin', target + '/trash', 'POST', payload)).status, 200);
+      assert.equal((await call('eng', target)).status, 404);
+      assert.equal((await counts('eng')).mine, 1);
+      const { rows, counts: totals } = (await call('admin', base + '?scope=trash')).body.data;
+      assert.equal(totals.all, 1);
+      assert.deepEqual(rows.map(row => row.id), [doc.id]);
+      assert.equal(rows[0].trash.name, 'admin');
+      assert.equal((await call('admin', target + '/restore', 'POST', payload)).status, 409);
+      const current = { version: rows[0].version };
+      assert.equal((await call('eng', target + '/restore', 'POST', current)).status, 403);
+      assert.equal((await call('admin', target + '/restore', 'POST', current)).status, 200);
+      const restored = (await call('eng', target)).body.data.change;
+      assert.equal(restored.status, doc.status);
+      assert.equal(restored.updatedAt, doc.updatedAt);
+      assert.deepEqual(restored.history.slice(-2).map(entry => entry.action), ['trash', 'restore']);
+      assert.equal((await counts('eng')).mine, 2);
+    }
     assert.equal((await call('eng', `${base}/draft-check`)).body.data, null);
   } finally {
     await worker.drain();

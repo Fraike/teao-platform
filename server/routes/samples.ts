@@ -1,3 +1,4 @@
+import type { NotificationWindow } from '../services/notification-window.ts';
 import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
@@ -73,11 +74,14 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     res.set('Cache-Control', 'private, no-store');
     next();
   });
-  registerSamplePending((user: SampleActor) => samples.pending(user));
+  registerSamplePending((user: SampleActor, view?: NotificationWindow) => samples.pending(user, view));
   app.get(base, respond(req => {
     const view = req.query.view ?? 'mine';
     if (view !== 'sales' && view !== 'engineering' && view !== 'mine') fail(400, '无效的清单视图');
     const page = Number(req.query.page ?? 1);
+    const size = req.query.pageSize ?? '50';
+    if (typeof size !== 'string' || !['20', '50', '100'].includes(size)) fail(400, '无效的每页条数');
+    const pageSize = Number(size);
     if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) fail(400, '无效的页码');
     const query = (key: string) => {
       const value = req.query[key];
@@ -88,14 +92,14 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     const origin = query('origin') ?? 'all';
     if (!['all', 'current', 'history', 'registration', 'request'].includes(origin)) fail(400, '无效的样品来源筛选');
     const status = query('status');
-    const filters = { view, page, origin, customer: query('customer'), model: query('model'), owner: query('owner'),
+    const filters = { view, page, pageSize, origin, customer: query('customer'), model: query('model'), owner: query('owner'),
       status: status === 'historical' ? undefined : status, date: query('date'), from: query('from'), to: query('to'),
       pending: query('pending') === 'true' } as const;
     const current = samples.list(req.user, filters);
     const live = status === 'historical' || origin === 'history' ? { rows: [], total: 0 } : current;
     if (['current', 'registration', 'request'].includes(origin) || filters.pending || view === 'mine' || (status && status !== 'historical')) return live;
     const history = getSampleHistoryStore().list(req.user, {
-      ...filters, limit: 30 - live.rows.length, offset: Math.max(0, (page - 1) * 30 - live.total),
+      ...filters, limit: pageSize - live.rows.length, offset: Math.max(0, (page - 1) * pageSize - live.total),
     });
     return { rows: [...live.rows, ...history.rows], total: live.total + history.total };
   }));

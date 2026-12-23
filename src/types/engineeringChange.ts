@@ -158,7 +158,14 @@ export interface ChangeSummary {
   updatedAt: string;
 }
 
+export type ChangeScope = 'pending' | 'mine' | 'all';
+export type ChangeCounts = Record<ChangeScope, number>;
+
+export interface ChangeTrashInfo { at: string; name: string }
+
 export interface ChangeListItem extends ChangeSummary {
+  version: number;
+  trash?: ChangeTrashInfo;
   creatorName?: string;
   submittedAt?: string;
   materials: ChangeMaterial[];
@@ -169,6 +176,7 @@ export interface ChangeListItem extends ChangeSummary {
 export type ChangeReviewMode = 'sequential' | 'parallel';
 
 export interface EngineeringChange extends ChangeSummary {
+  trash?: ChangeTrashInfo;
   reviewMode?: ChangeReviewMode;
   scrapMode?: 'legacy' | 'warehouse';
   version: number;

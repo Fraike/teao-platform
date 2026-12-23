@@ -155,7 +155,7 @@ export function assigned(change: EngineeringChange, id: string) {
   return (change.status !== 'draft' && change.status !== 'discarded' && changeCcRecipients(change).some(row => row.userId === id)) || change.creator === id || change.assignment?.pmc === id ||
     change.rounds.some(round => round.reviewers.some(row => row.userId === id) || round.qualityUserId === id || round.scrapRequest?.userId === id) ||
     (change.assignment?.warehouse === id && (change.status === 'verify' || change.records.length > 0)) ||
-    change.history.some(row => row.actor === id);
+    change.history.some(row => row.actor === id && row.action !== 'trash' && row.action !== 'restore');
 }
 
 function reviewTasks(change: EngineeringChange) {

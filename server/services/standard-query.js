@@ -134,22 +134,25 @@ export function getDashboardStandardCounts({ start, end }) {
   return { firstPublished, active, recent };
 }
 
-export function listPendingStandardNotifications(user,{limit=20}={}) {
+export function listPendingStandardNotifications(user,{limit=20,view}={}) {
   if(!user) return {total:0,items:[]};
+  const grouped = view === 'groups';
+  const size = grouped ? 1 : view ? 10 : Math.min(20, Math.max(1, Number(limit) || 20));
+  const offset = view?.offset ?? 0;
   const d=getDB(),params={userId:user.id,userName:user.name||user.username||''};
   const legacyAllowed=user.role==='admin'||user.permissions?.includes('engineering_review');
   const where=`WHERE v.status='pending_review' AND (v.assigned_reviewer_id=@userId ${legacyAllowed ? "OR COALESCE(v.assigned_reviewer_id,'')=''" : ""}) AND NOT (COALESCE(v.submitted_by_id,'')=@userId OR (COALESCE(v.submitted_by_id,'')='' AND COALESCE(v.submitted_by,'')=@userName))
     AND NOT EXISTS (SELECT 1 FROM product_standard_versions newer WHERE newer.standard_id=v.standard_id AND newer.status IN ('draft','pending_review') AND newer.version_no>v.version_no)`;
   const total=d.prepare(`SELECT COUNT(*) AS total FROM product_standard_versions v ${where}`).get(params).total;
-  const rows=d.prepare(`SELECT s.id,s.serial_no,v.customer,v.model,v.category_key,COALESCE(v.submitted_at,v.updated_at,v.created_at) AS time
-    FROM product_standard_versions v JOIN product_standards s ON s.id=v.standard_id ${where} ORDER BY time DESC,s.id ASC LIMIT @limit`).all({...params,limit:Math.min(20,Math.max(1,Number(limit)||20))});
+  const rows=view?.type === "standard_retirement" ? [] : d.prepare(`SELECT s.id,s.serial_no,v.customer,v.model,v.category_key,COALESCE(v.submitted_at,v.updated_at,v.created_at) AS time
+    FROM product_standard_versions v JOIN product_standards s ON s.id=v.standard_id ${where} ORDER BY time DESC,s.id ASC LIMIT @limit OFFSET @offset`).all({...params,limit:size,offset});
   const retirementWhere="WHERE r.status='pending' AND r.reviewer_id=@userId AND r.applicant_id<>@userId AND v.status='published' AND v.revision=r.version_revision";
   const retirementCount=canDirectRetire(user) ? d.prepare(`SELECT COUNT(*) AS total FROM standard_retirement_requests r JOIN product_standard_versions v ON v.id=r.version_id ${retirementWhere}`).get({userId:user.id}).total : 0;
-  const retirementRows=retirementCount ? d.prepare(`SELECT r.id AS request_id,s.id,s.serial_no,v.customer,v.model,v.category_key,r.created_at AS time
+  const retirementRows=retirementCount && view?.type !== "standard_review" ? d.prepare(`SELECT r.id AS request_id,s.id,s.serial_no,v.customer,v.model,v.category_key,r.created_at AS time
     FROM standard_retirement_requests r JOIN product_standards s ON s.id=r.standard_id JOIN product_standard_versions v ON v.id=r.version_id
-    ${retirementWhere} ORDER BY r.created_at DESC,r.id ASC LIMIT 20`).all({userId:user.id}) : [];
-  const items=[...rows.map(r=>({id:r.id,serialNo:r.serial_no,customer:r.customer,model:r.model,categoryKey:r.category_key,updatedAt:r.time})),
-    ...retirementRows.map(r=>({id:r.id,requestId:r.request_id,kind:'retirement',serialNo:r.serial_no,customer:r.customer,model:r.model,categoryKey:r.category_key,updatedAt:r.time}))]
-    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,Math.min(20,Math.max(1,Number(limit)||20)));
+    ${retirementWhere} ORDER BY r.created_at DESC,r.id ASC LIMIT @size OFFSET @offset`).all({userId:user.id, size,offset}) : [];
+  const items=[...rows.map(r=>({...(grouped ? {groupSize:total} : {}),id:r.id,serialNo:r.serial_no,customer:r.customer,model:r.model,categoryKey:r.category_key,updatedAt:r.time})),
+    ...retirementRows.map(r=>({...(grouped ? {groupSize:retirementCount} : {}),id:r.id,requestId:r.request_id,kind:'retirement',serialNo:r.serial_no,customer:r.customer,model:r.model,categoryKey:r.category_key,updatedAt:r.time}))]
+    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,grouped ? 2 : size);
   return {total:total+retirementCount,items};
 }

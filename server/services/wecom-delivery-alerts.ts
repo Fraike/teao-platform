@@ -1,3 +1,4 @@
+import { notificationWindow, type NotificationWindow } from './notification-window.ts';
 import type Database from 'better-sqlite3';
 import { getDB } from './standard-store.js';
 
@@ -68,7 +69,7 @@ export function recordWecomFailure(alert: FailureAlert, database?: Database.Data
   } catch { console.error('[wecom-delivery] 无法记录站内推送告警'); }
 }
 
-export function listWecomFailures(user: { id: string; role?: string; permissions?: string[] }, database?: Database.Database) {
+export function listWecomFailures(user: { id: string; role?: string; permissions?: string[] }, database?: Database.Database, view?: NotificationWindow) {
   const db = prepare(database ?? getDB());
   const args = { id: user.id, admin: Number(user.role === 'admin'),
     sample: Number(user.permissions?.includes('samples_access') ?? false),
@@ -76,13 +77,19 @@ export function listWecomFailures(user: { id: string; role?: string; permissions
     inventory: Number(user.permissions?.includes('inventory_count') ?? false),
     production: Number(user.permissions?.some(key => key === 'production' || key === 'reports') ?? false),
   };
+  // The notifications store also runs without the engineering module in isolated deployments.
+  const visible = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='engineering_changes'").get()
+    ? `AND (link NOT LIKE '/engineering-changes?changeId=%' OR NOT EXISTS (
+        SELECT 1 FROM engineering_changes c WHERE c.id=substr(link,length('/engineering-changes?changeId=')+1)
+          AND json_extract(c.body,'$.trash') IS NOT NULL))` : '';
   const where = `WHERE (@admin=1 OR ((actorId=@id OR recipientId=@id) AND (
     (@sample=1 AND link LIKE '/samples?%') OR (@engineering=1 AND link LIKE '/engineering-changes?%')
     OR (@inventory=1 AND link LIKE '/inventory-counts?%') OR (@production=1 AND link='/production-report')
-  ))) AND time >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')`;
+  ))) AND time >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days') ${visible}`;
   const { total } = db.prepare(`SELECT count(*) AS total FROM wecom_delivery_alerts ${where}`).get(args) as { total: number };
-  const data = db.prepare(`SELECT id, 'wecom_delivery' AS type, title, description, time, link,
+  const query = notificationWindow(`SELECT id, 'wecom_delivery' AS type, title, description, time, link,
     CASE WHEN actorId=@id AND inline=0 THEN 1 ELSE 0 END AS toast
-    FROM wecom_delivery_alerts ${where} ORDER BY time DESC, rowid DESC LIMIT 20`).all(args);
+    FROM wecom_delivery_alerts ${where}`, view);
+  const data = db.prepare(query.sql).all({ ...args, ...query.params });
   return { total, data };
 }

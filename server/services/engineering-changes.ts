@@ -1,8 +1,9 @@
+import { notificationWindow, type NotificationWindow } from './notification-window.ts';
 import { canAccessEngineeringChanges, changeCcRecipients, hasDraftContent, hasExecutedScrap, scrapFilingTitle } from '../shared/engineering-change-content.ts';
 import { createChangeAttachmentStore } from './engineering-change-attachments.ts';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { ChangeAction, ChangeConfig, ChangeDelivery, ChangeListItem, ChangeReminderTarget, ChangeSummary, ChangeTask, EngineeringChange } from '../../src/types/engineeringChange.ts';
+import type { ChangeAction, ChangeConfig, ChangeCounts, ChangeDelivery, ChangeListItem, ChangeReminderTarget, ChangeSummary, ChangeTask, EngineeringChange } from '../../src/types/engineeringChange.ts';
 import { closureContent } from './change-closure.ts';
 import { applyAction, readConfig, scrapDepartmentIssue, scrapMemberIds } from './engineering-change-actions.ts';
 import type { LookupUser, ScrapDepartments } from './engineering-change-actions.ts';
@@ -26,7 +27,8 @@ export function changeLink(id: string) {
 
 const contentColumns = ['title', 'content', 'reason', 'before', 'after', 'effective', 'references'];
 const legacyScrapFilingTitle = '待品质部开具报废申请单';
-const visibleChange = `(json_extract(c.body,'$.status') <> 'draft'
+const outsideTrash = "json_extract(c.body,'$.trash') IS NULL";
+const visibleChange = `${outsideTrash} AND (json_extract(c.body,'$.status') <> 'draft'
   OR json_extract(c.body,'$.assignment') IS NOT NULL
   OR json_extract(c.body,'$.submittedAt') IS NOT NULL
   OR coalesce(json_array_length(c.body,'$.draft.attachments'), 0) > 0
@@ -71,9 +73,10 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const attachments = createChangeAttachmentStore(db);
 
-  function load(id: string) {
+  function load(id: string, includeTrash = false) {
     const row = db.prepare('SELECT body FROM engineering_changes WHERE id=?').get(id) as { body: string } | undefined;
-    return row ? JSON.parse(row.body) as EngineeringChange : null;
+    const change = row ? JSON.parse(row.body) as EngineeringChange : null;
+    return !includeTrash && change?.trash ? null : change;
   }
 
   function get(actor: Actor, id: string) {
@@ -112,9 +115,13 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   function openDraft(actor: Actor) {
     if (!canSubmit(actor)) fail(403, '仅有工程提交权限的人员可发起');
+    return draftByCreator(actor.id);
+  }
+
+  function draftByCreator(creator: string) {
     const row = db.prepare(`SELECT c.id, json_extract(c.body,'$.number') AS number, json_extract(c.body,'$.title') AS title
       FROM engineering_changes c WHERE json_extract(c.body,'$.creator')=? AND json_extract(c.body,'$.status')='draft'
-        AND ${visibleChange} ORDER BY c.seq DESC LIMIT 1`).get(actor.id);
+        AND ${visibleChange} ORDER BY c.seq DESC LIMIT 1`).get(creator);
     return (row as Pick<ChangeSummary, 'id' | 'number' | 'title'> | undefined) ?? null;
   }
 
@@ -180,7 +187,7 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       const reason = ['return', 'difference', 'correct', 'reassign', 'recordAndVerify'].includes(event) && note ? `\n原因：${note.slice(0, 300)}` : '';
       const content = `【${task.title}】\n${change.number} · ${change.title}${reason}`;
       db.prepare('INSERT INTO engineering_change_tasks VALUES(?, ?, ?, ?, ?, ?)').run(change.id, task.key, task.userId, generation, task.title, change.updatedAt);
-      if (event === 'withdraw' && task.key === 'draft') continue;
+      if ((event === 'withdraw' || event === 'restore') && task.key === 'draft') continue;
       db.prepare("INSERT INTO engineering_change_messages (key,changeId,userId,task,generation,event,content,status,at,actorId) VALUES(?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)")
         .run(key, change.id, task.userId, task.key, generation, event, content, change.updatedAt, actorId);
     }
@@ -253,12 +260,51 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const act = actionTransaction.immediate;
 
+  const recycle = db.transaction((actor: Actor, id: string, input: unknown, restore: boolean) => {
+    if (actor.role !== 'admin') fail(403, '仅管理员可管理回收站');
+    const change = load(id, true);
+    if (!change) fail(404, '工程变更不存在');
+    if (obj(input).version !== change.version || Boolean(change.trash) !== restore) {
+      fail(409, '单据已更新，请刷新后再处理');
+    }
+    if (!['draft', 'discarded', 'closed'].includes(change.status)) fail(409, '流转中的单据不能移入回收站');
+    const at = new Date().toISOString();
+    const name = actorName(actor);
+    change.version++;
+    if (restore) {
+      if (change.status === 'draft' && draftByCreator(change.creator)) {
+        fail(409, '申请人已有其他草稿，请先处理该草稿再恢复');
+      }
+      delete change.trash;
+      syncTasks(change, 'restore', '', actor.id);
+    } else {
+      change.trash = { at, name };
+      db.prepare('DELETE FROM engineering_change_tasks WHERE changeId=?').run(id);
+      db.prepare("UPDATE engineering_change_messages SET status='cancelled' WHERE changeId=? AND status='queued'").run(id);
+    }
+    change.history.push({ action: restore ? 'restore' : 'trash', actor: actor.id, name, at, note: '' });
+    // Keep the business timestamp (also used as the closure date) and participant index intact.
+    db.prepare('UPDATE engineering_changes SET body=? WHERE id=?').run(JSON.stringify(change), id);
+    return { id, version: change.version };
+  }).immediate;
+
+  const conditions: Record<string, string> = {
+    mine: "json_extract(c.body,'$.creator')=?",
+    pending: 'EXISTS (SELECT 1 FROM engineering_change_tasks t WHERE t.changeId=c.id AND t.userId=?)',
+    all: 'EXISTS (SELECT 1 FROM engineering_change_people p WHERE p.changeId=c.id AND p.userId=?)',
+  };
+
+  function listCounts(actor: Actor) {
+    const admin = actor.role === 'admin';
+    return db.prepare(`SELECT
+      count(*) FILTER (WHERE ${conditions.pending}) AS pending,
+      count(*) FILTER (WHERE ${conditions.mine}) AS mine,
+      count(*) FILTER (WHERE ${admin ? '1' : conditions.all}) AS "all"
+      FROM engineering_changes c WHERE ${visibleChange}`)
+      .get(actor.id, actor.id, ...(admin ? [] : [actor.id])) as ChangeCounts;
+  }
+
   function readVisibleChanges(actor: Actor, scope: string, select: string, limit: number, offset: number) {
-    const conditions: Record<string, string> = {
-      mine: "json_extract(c.body,'$.creator')=?",
-      pending: 'EXISTS (SELECT 1 FROM engineering_change_tasks t WHERE t.changeId=c.id AND t.userId=?)',
-      all: 'EXISTS (SELECT 1 FROM engineering_change_people p WHERE p.changeId=c.id AND p.userId=?)',
-    };
     const unrestricted = scope === 'all' && actor.role === 'admin';
     const params = unrestricted ? [] : [actor.id];
     return db.prepare(`SELECT ${select} FROM engineering_changes c
@@ -267,18 +313,23 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
   }
 
   function list(actor: Actor, scope: string, page: number) {
-    const rows = readVisibleChanges(actor, scope, 'c.body', 31, (page - 1) * 30) as { body: string }[];
+    if (scope === 'trash' && actor.role !== 'admin') fail(403, '仅管理员可查看回收站');
+    const offset = (page - 1) * 30;
+    const rows = (scope === 'trash'
+      ? db.prepare(`SELECT c.body FROM engineering_changes c WHERE NOT (${outsideTrash})
+          ORDER BY json_extract(c.body,'$.trash.at') DESC, c.seq DESC LIMIT 31 OFFSET ?`).all(offset)
+      : readVisibleChanges(actor, scope, 'c.body', 31, offset)) as { body: string }[];
     return rows.map(({ body }): ChangeListItem => {
       const change = JSON.parse(body) as EngineeringChange;
       const { id, number, title, status, creator, updatedAt } = change;
       const materials = change.draft.materials ?? [];
       return {
-        id, number, title, status, creator, updatedAt,
+        id, number, title, status, creator, updatedAt, version: change.version, trash: change.trash,
         creatorName: change.history.find(row => row.action === 'create')?.name,
         submittedAt: change.submittedAt ?? change.history.findLast(row => row.action === 'submit')?.at,
         materials: materials.slice(0, 2),
         materialCount: materials.length,
-        tasks: tasks(change),
+        tasks: change.trash ? [] : tasks(change),
       };
     });
   }
@@ -352,18 +403,21 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     return { pending: pendingCount(actor), recent };
   }
 
-  function pending(actor: Actor) {
+  function pending(actor: Actor, view?: NotificationWindow) {
     const total = pendingCount(actor);
-    const rows = db.prepare(`SELECT t.changeId, t.task, t.title, t.at AS time, json_extract(c.body,'$.number') AS number,
-      json_extract(c.body,'$.title') AS subject
-      FROM engineering_change_tasks t JOIN engineering_changes c ON c.id=t.changeId
-      WHERE t.userId=? ORDER BY t.at DESC LIMIT 20`).all(actor.id) as {
-        changeId: string; task: string; title: string; time: string; number: string; subject: string;
+    const query = notificationWindow(`SELECT t.changeId, t.task, t.changeId || ':' || t.task AS id,
+      CASE WHEN t.title=@legacy THEN @current ELSE t.title END AS title, t.at AS time
+      FROM engineering_change_tasks t WHERE t.userId=@userId`, view);
+    const rows = db.prepare(`SELECT q.*, json_extract(c.body,'$.number') AS number,
+      json_extract(c.body,'$.title') AS subject FROM (${query.sql}) q
+      JOIN engineering_changes c ON c.id=q.changeId ORDER BY q.time DESC, q.id`)
+      .all({ userId: actor.id, legacy: legacyScrapFilingTitle, current: scrapFilingTitle(undefined, true), ...query.params }) as {
+        changeId: string; task: string; title: string; time: string; number: string; subject: string; groupSize?: number;
       }[];
     const handler = rows.length ? actorName(actor) : undefined;
     return { total, data: rows.map(row => ({
       id: `engineering_change:${row.changeId}:${row.task}`, type: 'engineering_change',
-      title: row.title === legacyScrapFilingTitle ? scrapFilingTitle(undefined, true) : row.title,
+      title: row.title, ...(row.groupSize ? { groupSize: row.groupSize } : {}),
       description: `${row.number} · ${row.subject} · 待处理人：${handler}`, time: row.time, link: changeLink(row.changeId),
     })) };
   }
@@ -401,10 +455,10 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
     const body = obj(input);
     const row = db.prepare("SELECT * FROM engineering_change_messages WHERE changeId=? AND event='closure' ORDER BY rowid DESC LIMIT 1")
       .get(id) as (ChangeMessage & { status: string }) | undefined;
-    if (!row || row.generation !== body.generation || !['uncertain', 'failed', 'group_unverified', 'link_unconfigured', 'disabled'].includes(row.status)) {
+    if (!row || row.generation !== body.generation || !['uncertain', 'cancelled', 'failed', 'group_unverified', 'link_unconfigured', 'disabled'].includes(row.status)) {
       fail(409, '投递记录已更新或无需补发，请刷新');
     }
-    if (row.status === 'uncertain' && body.verified !== true) fail(400, '请先核实特澳内部群未收到公告');
+    if (['uncertain', 'cancelled'].includes(row.status) && body.verified !== true) fail(400, '请先核实特澳内部群未收到公告');
     const generation = String(Number(row.generation) + 1);
     db.prepare(`INSERT INTO engineering_change_messages
       (key,changeId,userId,task,generation,event,content,status,at,actorId)
@@ -423,5 +477,5 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const attachment = (actor: Actor, id: string, fileId: string) => attachments.content(get(actor, id), fileId);
 
-  return { retryClosure, create, openDraft, get, detail, attachment, act, remind, list, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
+  return { recycle, retryClosure, create, openDraft, get, detail, attachment, act, remind, list, listCounts, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
 }

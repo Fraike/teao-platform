@@ -442,6 +442,7 @@ test('a new document needs content, refuses concurrent unfinished drafts and can
   db.prepare('INSERT INTO engineering_changes(id, body, updatedAt) VALUES(?, ?, ?)').run(old.id, JSON.stringify(old), old.updatedAt);
   assert.throws(() => store.create(eng, { draft: { title: ' ', routing: { departments: ['品质'] } } }), { status: 400 });
   assert.equal(store.list(eng, 'mine', 1).length, 0);
+  assert.deepEqual(store.listCounts(admin), { pending: 0, mine: 0, all: 0 });
   const one = store.create(eng, { draft: { title: '调整扭矩' } });
   assert.equal(store.openDraft(eng).id, one.id);
   assert.throws(() => store.create(eng, { draft: { content: '第二份' } }), { status: 409 });
@@ -718,5 +719,73 @@ test('closure is atomic, only sent once and uncertain results require verified a
   assert.equal(notices.length, 2);
   assert.equal(store.detail(admin, id).deliveries[0].status, 'sent');
   assert.throws(() => store.retryClosure(admin, id, { generation: '2', verified: true }), { status: 409 });
+  db.close();
+});
+
+test('scope totals count documents across pages, even with multiple tasks for a person', () => {
+  const { db, store, current } = fixture();
+  const doc = current();
+  const extra = db.prepare('INSERT INTO engineering_change_tasks VALUES (?, ?, ?, ?, ?, ?)');
+  extra.run(doc.id, 'extra', pmc.id, '1', '额外任务', doc.updatedAt);
+  assert.equal(store.listCounts(pmc).pending, 1);
+  const groups = store.pending(pmc, 'groups').data;
+  assert.equal(groups.length, 2);
+  const page = store.pending(pmc, { type: 'engineering_change', title: '额外任务', offset: 0 });
+  assert.deepEqual(page.data.map(row => row.title), ['额外任务']);
+  for (let i = 0; i < 32; i++) {
+    const id = 'copy-' + i;
+    db.prepare('INSERT INTO engineering_changes(id,body,updatedAt) VALUES(?,?,?)')
+      .run(id, JSON.stringify({ ...doc, id }), doc.updatedAt);
+    db.prepare('INSERT INTO engineering_change_people VALUES(?,?)').run(id, eng.id);
+  }
+  assert.equal(store.list(eng, 'mine', 2).length, 3);
+  assert.deepEqual(store.listCounts(eng), { pending: 0, mine: 33, all: 33 });
+  assert.deepEqual(store.listCounts(pmc), { pending: 1, mine: 0, all: 1 });
+  db.close();
+});
+
+test('trash hides a returned draft, protects files and restores its task without overwriting newer drafts', () => {
+  const { store, act } = fixture();
+  const draft = act(eng, 'withdraw');
+  const saved = act(eng, 'save', { draft: draft.draft, uploads: [proof.verificationPhoto] });
+  const file = saved.draft.attachments[0];
+  const hidden = store.recycle(admin, saved.id, { version: saved.version }, false);
+  assert.equal(store.pending(eng).total, 0);
+  assert.equal(store.openDraft(eng), null);
+  assert.throws(() => store.attachment(eng, saved.id, file.id), { status: 404 });
+  assert.throws(() => store.act(eng, saved.id, { version: saved.version, action: 'submit' }), { status: 404 });
+  const other = store.create(eng, { draft: { title: '另一张申请' } });
+  assert.throws(() => store.recycle(admin, saved.id, hidden, true), { status: 409 });
+  assert.equal(store.openDraft(eng).id, other.id);
+  store.act(eng, other.id, { version: other.version, action: 'discard' });
+  store.recycle(admin, saved.id, hidden, true);
+  assert.equal(store.openDraft(eng).id, saved.id);
+  assert.equal(store.pending(eng).total, 1);
+  assert.equal(store.attachment(eng, saved.id, file.id).bytes.toString('base64'), proof.verificationPhoto.base64);
+  assert.ok(!store.claimMessage());
+});
+
+test('restored closure requires verified, single admin retry and restores visibility of delivery alerts', async () => {
+  const { recordWecomFailure, listWecomFailures } = await import('../server/services/wecom-delivery-alerts.ts');
+  const { store, db, act } = fixture();
+  assess(act, '0');
+  act(qa, 'approve');
+  const doc = act(prod, 'approve');
+  recordWecomFailure({ key: 'warn', module: '工程变更', subject: doc.number, status: 'unbound',
+    link: '/engineering-changes?changeId=' + doc.id, recipientId: 'pmc' }, db);
+  const reader = { ...pmc, permissions: ['engineering_change'] };
+  assert.equal(listWecomFailures(reader, db, 'groups').data[0].groupSize, 1);
+  const hidden = store.recycle(admin, doc.id, { version: doc.version }, false);
+  assert.equal(listWecomFailures(reader, db).total, 0);
+  assert.equal(listWecomFailures(admin, db, 'groups').data.length, 0);
+  assert.throws(() => store.retryClosure(admin, doc.id, { generation: '1', verified: true }), { status: 404 });
+  store.recycle(admin, doc.id, hidden, true);
+  assert.equal(listWecomFailures(reader, db).total, 1);
+  assert.throws(() => store.retryClosure(admin, doc.id, { generation: '1' }), { status: 400 });
+  assert.throws(() => store.retryClosure(eng, doc.id, { generation: '1', verified: true }), { status: 403 });
+  store.retryClosure(admin, doc.id, { generation: '1', verified: true });
+  assert.throws(() => store.retryClosure(admin, doc.id, { generation: '1', verified: true }), { status: 409 });
+  assert.equal(store.claimMessage().generation, '2');
+  assert.ok(!store.claimMessage());
   db.close();
 });

@@ -1,3 +1,4 @@
+import type { NotificationWindow } from './notification-window.ts';
 import type Database from 'better-sqlite3';
 import { formatShanghaiDate } from '../config.js';
 import { INVENTORY_COUNT_PATH, INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
@@ -246,9 +247,11 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
     return row;
   }).immediate;
 
-  function pending(actor: CountActor) {
+  function pending(actor: CountActor, view?: NotificationWindow) {
+    const today = formatShanghaiDate(now());
     const tasks = inventoryCountEligible(actor) ? rows().filter(task => task.assigneeId === actor.id && task.state !== 'completed') : [];
-    return { total: tasks.length, data: tasks.slice(0, 20).map(task => ({
+    return { total: tasks.length, data: tasks.slice(0, view ? undefined : 20).map(task => ({
+      ...(task.dueOn < today ? { overdue: true } : {}),
       id: 'inventory-count-' + task.month, type: 'inventory_count', time: task.createdAt,
       title: task.state === 'analysis' ? '库存盘点待分析' : '库存盘点待办',
       description: task.month + ' · 截止 ' + task.dueOn, link: INVENTORY_COUNT_PATH + '?task=' + task.month,

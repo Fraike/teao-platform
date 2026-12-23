@@ -551,3 +551,53 @@
   .detailFooter { margin-block: 12px; padding: 0; justify-content: flex-start; border: 0; }
   .detailFooter :global(.ant-btn) { min-height: 40px; }
 }
+
+.listHeader {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.listActions, .headerTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.headerTools { margin-inline-start: auto; gap: 4px; }
+.headerTools :global(.ant-btn) { padding-inline: 8px; color: #475569; }
+.listCell .trashButton:not(:disabled) {
+  color: #c1232b;
+  background: #fff4f2;
+  border-color: #ffccc7;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.listCell .trashButton:not(:disabled):hover {
+  color: #a8071a;
+  background: #ffe2df;
+  border-color: #ff7875;
+}
+.scopeLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.scopeCount, .pendingCount {
+  padding-inline: 6px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.scopeCount { color: #475569; background: #e8edf3; }
+.pendingCount { color: #fff; background: #cf1322; font-weight: 600; }
+@container (max-width: 860px) {
+  .listHeader > :first-child, .headerTools { order: -1; }
+  .scopes { flex: 1 0 100%; min-width: 0; }
+}
+@container (max-width: 460px) {
+  .headerTools :global(.ant-btn) { padding-inline: 4px; gap: 4px; font-size: 13px; }
+  .scopes :global(.ant-segmented-item-label) { padding-inline: 2px; }
+  .scopeLabel { flex-direction: column; gap: 2px; padding-block: 5px; font-size: 13px; line-height: 20px; }
+}

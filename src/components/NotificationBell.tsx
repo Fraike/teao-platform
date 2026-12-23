@@ -1,14 +1,86 @@
 import { useEffect, useState } from "react";
-import { App, Badge, Button, Empty, List, Popover, Typography } from "antd";
-import { BellOutlined } from "@ant-design/icons";
+import { App, Badge, Button, Drawer, Empty, Popover } from "antd";
+import { BellOutlined, RightOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { api, getToken, isApiError } from "../lib/api";
 import { useAuthStore } from "../lib/authStore";
-import { hasSampleAccess, SAMPLE_PATH } from "../../server/shared/sample-access.ts";
+import { useIsMobile } from "../lib/useIsMobile";
 import type { NotificationItem } from "../types/notification";
 import styles from "./NotificationBell.module.css";
 
-const { Text } = Typography;
+function urgent(item: NotificationItem) {
+  return item.type === "wecom_delivery" || item.overdue || item.title.includes("逾期");
+}
+
+function groupNotifications(items: NotificationItem[]) {
+  const groups = new Map<string, NotificationItem[]>();
+  for (const item of items) {
+    const key = JSON.stringify([item.type, item.title]);
+    const entries = groups.get(key);
+    if (entries) entries.push(item);
+    else groups.set(key, [item]);
+  }
+  return Array.from(groups, ([key, rows]) => ({
+    key, title: rows[0].title, rows, priority: rows.some(urgent),
+  })).sort((a, b) => Number(b.priority) - Number(a.priority));
+}
+
+function Entries({ rows, go }: { rows: NotificationItem[]; go: (link: string) => void }) {
+  const [limit, setLimit] = useState(10);
+  return <>
+    {rows.slice(0, limit).map(item => <div key={item.id} className={styles.entry}>
+      <div>{item.overdue && <strong className={styles.urgent}>已逾期 · </strong>}{item.description}</div>
+      <div className={styles.meta}>
+        <time>{item.time && new Date(item.time).toLocaleString("zh-CN", { hour12: false })}</time>
+        <Button type="link" size="small" onClick={() => go(item.link)}>
+          {item.type === "wecom_delivery" ? "查看相关单据" : "去处理"}
+        </Button>
+      </div>
+    </div>)}
+    {rows.length > limit && <Button type="link" block onClick={() => setLimit(limit + 10)}>查看更多</Button>}
+  </>;
+}
+
+function GroupPage({ first, go }: { first: NotificationItem; go: (link: string) => void }) {
+  const [offset, setOffset] = useState(0);
+  const [data, setData] = useState<NotificationItem[]>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ type: first.type, title: first.title, offset: String(offset) });
+    void api.get<{ data: NotificationItem[] }>('/api/notifications?' + query, { signal: controller.signal })
+      .then(res => { if (!controller.signal.aborted) { setData(res.data); setFailed(false); } })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [first, offset, retry]);
+  const changePage = (next: number) => { setData(undefined); setOffset(next); };
+  if (failed) return <Button onClick={() => { setFailed(false); setRetry(n => n + 1); }}>加载失败，点击重试</Button>;
+  if (!data) return <span role="status">加载中…</span>;
+  return <>
+    {data.length ? <Entries rows={data} go={go} /> : <span>暂无待处理通知</span>}
+    {offset > 0 && <Button type="link" onClick={() => changePage(offset - 10)}>上一页</Button>}
+    {offset + data.length < (first.groupSize ?? 0) && data.length === 10 &&
+      <Button type="link" onClick={() => changePage(offset + 10)}>下一页</Button>}
+  </>;
+}
+
+function NotificationGroup({ title, rows, priority, go }: {
+  title: string; rows: NotificationItem[]; priority: boolean; go: (link: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const label = <strong className={priority ? styles.urgent : undefined}>{title}</strong>;
+  const count = rows[0].groupSize ?? rows.length;
+  if (count === 1) return <section className={styles.group}>
+    {label}<Entries rows={rows} go={go} />
+  </section>;
+  return <section className={styles.group}>
+    <button type="button" className={styles.toggle} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {label}<span className={styles.count}>{count}</span><RightOutlined rotate={expanded ? 90 : 0} />
+    </button>
+    {expanded && (rows[0].groupSize ? <GroupPage first={rows[0]} go={go} /> : <Entries rows={rows} go={go} />)}
+  </section>;
+}
 
 /**
  * 右上角通用通知铃铛：聚合各业务线的待审核/待办/提醒，点击跳转到对应页面。
@@ -27,6 +99,10 @@ export function NotificationBell() {
   const items = current?.items ?? [];
   const total = current?.total ?? 0;
   const [open, setOpen] = useState(false);
+  const mobile = useIsMobile();
+  const detailed = open && total > 20;
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let disposed = false;
@@ -42,12 +118,14 @@ export function NotificationBell() {
       controller = request;
       try {
         const res = await api.get<{ ok: boolean; data: NotificationItem[]; total: number }>(
-          "/api/notifications", { signal: request.signal },
+          detailed ? "/api/notifications?groups=true" : "/api/notifications", { signal: request.signal },
         );
         if (disposed || request.signal.aborted || useAuthStore.getState().user !== user) return;
         if (getToken() !== token) { clear(); return; }
+        setFailed(false);
         if (res.ok) setSnapshot({ owner: user, sessionKey, items: res.data, total: res.total });
       } catch (err) {
+        if (!disposed && !request.signal.aborted) setFailed(true);
         if (!disposed && !request.signal.aborted && useAuthStore.getState().user === user
           && isApiError(err) && (err.status === 401 || err.status === 403)) clear();
       } finally {
@@ -72,7 +150,7 @@ export function NotificationBell() {
       document.removeEventListener("visibilitychange", updateVisibility);
       window.removeEventListener("storage", updateVisibility);
     };
-  }, [user, token, sessionKey]);
+  }, [user, token, sessionKey, detailed, retry]);
 
   useEffect(() => {
     if (!user || !notification) return;
@@ -96,56 +174,21 @@ export function NotificationBell() {
     navigate(link);
   };
 
-  const content =
-    items.length === 0 ? (
-      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无通知" />
-    ) : (
-      <List
-        size="small"
-        className={styles.list}
-        dataSource={items}
-        renderItem={(it) => (
-          <List.Item
-            actions={[
-              <a key="go" onClick={() => go(it.link)}>
-                {it.type === "wecom_delivery" ? "查看相关单据" : "去处理"}
-              </a>,
-            ]}
-          >
-            <List.Item.Meta
-              title={<Text strong>{it.title}</Text>}
-              description={
-                <Text type="secondary">
-                  {it.description}
-                  {it.time ? ` · ${new Date(it.time).toLocaleString("zh-CN", { hour12: false })}` : ""}
-                </Text>
-              }
-            />
-          </List.Item>
-        )}
-      />
-    );
-
-  return (
-    <Popover
-      trigger="click"
-      open={open}
-      onOpenChange={setOpen}
-      placement="bottomRight"
-      title="通知"
-      content={<>
-        {content}
-        {total > 20 && <>
-          <Text type="secondary">共 {total} 条通知，仅展示最新 20 条</Text>
-          <Button type="link" onClick={() => go("/product-standards?status=pending_review")}>查看标准审核</Button>
-          {user && hasSampleAccess(user) && <Button type="link" onClick={() => go(SAMPLE_PATH + "?pending=1")}>查看样品待办</Button>}
-          {user?.role === "admin" && <Button type="link" onClick={() => go("/admin")}>查看用户管理</Button>}
-        </>}
-      </>}
-    >
-      <Badge count={total} size="small" offset={[-2, 2]}>
-        <Button type="text" aria-label="通知" icon={<BellOutlined />} />
-      </Badge>
-    </Popover>
-  );
+  const title = total ? `通知中心 · 共 ${total} 条` : "通知中心";
+  const content = <div className={styles.list} key={user?.id}>
+    {failed && <Button block onClick={() => { setFailed(false); setRetry(n => n + 1); }}>加载失败，点击重试</Button>}
+    {!failed && total > items.length && !items.some(item => item.groupSize) && <div role="status">正在加载全部通知…</div>}
+    {!failed && !total && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无通知" />}
+    {open && groupNotifications(items).map(({ key, ...group }) => <NotificationGroup key={key} {...group} go={go} />)}
+  </div>;
+  const bell = <Badge count={total} size="small" offset={[-2, 2]}>
+    <Button type="text" aria-label="通知" icon={<BellOutlined />} onClick={mobile ? () => setOpen(true) : undefined} />
+  </Badge>;
+  if (mobile) return <>
+    {bell}
+    <Drawer placement="bottom" size="80dvh" title={title} open={open} onClose={() => setOpen(false)}
+      classNames={{ body: styles.drawerBody }}>{content}</Drawer>
+  </>;
+  return <Popover trigger="click" open={open} onOpenChange={setOpen} placement="bottomRight"
+    title={title} content={<div className={styles.panel}>{content}</div>}>{bell}</Popover>;
 }

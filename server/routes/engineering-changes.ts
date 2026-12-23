@@ -1,3 +1,4 @@
+import type { NotificationWindow } from '../services/notification-window.ts';
 import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import type { Express, Request, Response } from 'express';
 import { jwtAuth, adminAuth, requirePermission } from '../middleware/jwt-auth.js';
@@ -41,7 +42,7 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
   const base = '/api/engineering-changes';
   const store = engineeringChanges();
   app.use(base, jwtAuth, requirePermission(ENGINEERING_CHANGE_PERMISSION));
-  registerEngineeringPending((actor: Actor) => canAccessEngineeringChanges(actor) ? store.pending(actor) : { total: 0, data: [] });
+  registerEngineeringPending((actor: Actor, view?: NotificationWindow) => canAccessEngineeringChanges(actor) ? store.pending(actor, view) : { total: 0, data: [] });
   const assertDraft = (req: AuthenticatedRequest) => {
     const change = store.get(req.user, String(req.params.id));
     if (change.creator !== req.user.id || change.status !== 'draft' || !canSubmit(req.user)) fail(403, '仅草稿发起人可以编辑');
@@ -54,14 +55,19 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
   };
   const worker = createChangeNotificationWorker(store, getUserById, undefined, recordWecomFailure);
 
+  for (const operation of ['trash', 'restore']) {
+    app.post(`${base}/:id/${operation}`, adminAuth, route(req =>
+      store.recycle(req.user, String(req.params.id), req.body, operation === 'restore')));
+  }
   app.get(base, route(req => {
     const scope = req.query.scope;
-    if (scope !== 'mine' && scope !== 'pending' && scope !== 'all') fail(400, '无效的列表范围');
+    if (scope !== 'mine' && scope !== 'pending' && scope !== 'all' && scope !== 'trash') fail(400, '无效的列表范围');
     const page = Number(req.query.page ?? '1');
     if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) fail(400, '无效的页码');
     const rows = store.list(req.user, scope, page);
     const people = new Map((listUsers() as Actor[]).map(({ id, name, username }) => [id, name || username]));
     return {
+      counts: store.listCounts(req.user),
       rows: rows.slice(0, 30).map(row => ({
         ...row, creatorName: people.get(row.creator) || row.creatorName,
         tasks: row.tasks.map(task => ({ ...task, assignee: people.get(task.userId) })),

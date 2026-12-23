@@ -1,3 +1,4 @@
+import { notificationWindow, type NotificationWindow } from './notification-window.ts';
 import type Database from 'better-sqlite3';
 import { formatShanghaiDate } from '../config.js';
 import { sampleLink, SAMPLE_STATUS } from '../shared/sample-access.ts';
@@ -76,16 +77,20 @@ export function createSampleTasks(db: Database.Database) {
     return row;
   }).immediate;
 
-  function pending(actor: SampleActor, now: Date) {
+  function pending(actor: SampleActor, now: Date, view?: NotificationWindow) {
     const keys = Object.keys(SAMPLE_STATUS).filter(key => taskAllowed(key as Task['key'], actor));
     const where = "userId=@userId AND key IN (SELECT value FROM json_each(@keys))";
     const args = { userId: actor.id, keys: JSON.stringify(keys) };
     const { total } = db.prepare('SELECT count(*) AS total FROM sample_tasks WHERE ' + where).get(args) as { total: number };
-    const rows = db.prepare('SELECT * FROM sample_tasks WHERE ' + where + ' ORDER BY at DESC LIMIT 20').all(args) as Task[];
-    const today = formatShanghaiDate(now);
+    const titles = Object.fromEntries(keys.map(key => [key, pendingTitle(key as Task['key'])]));
+    const query = notificationWindow(`SELECT sampleId AS id, number, at AS time,
+      json_extract(@titles,'$.' || key) || CASE WHEN dueOn <> '' AND dueOn < @today THEN '（已逾期）' ELSE '' END AS title
+      FROM sample_tasks WHERE ${where}`, view);
+    const rows = db.prepare(query.sql).all({ ...args, titles: JSON.stringify(titles), today: formatShanghaiDate(now), ...query.params }) as
+      { id: string; title: string; time: string; number: string; groupSize?: number }[];
     return { total, data: rows.map(row => ({
-      id: 'sample:' + row.sampleId, type: 'sample', time: row.at, link: sampleLink(row.sampleId),
-      description: row.number, title: sampleMessageTitle({ key: row.key, kind: row.dueOn && row.dueOn < today ? 'overdue' : 'new' }),
+      id: 'sample:' + row.id, type: 'sample', time: row.time, link: sampleLink(row.id),
+      description: row.number, title: row.title, ...(row.groupSize ? { groupSize: row.groupSize } : {}),
     })) };
   }
 

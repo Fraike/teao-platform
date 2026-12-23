@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { SiteLine } from '../types/engineeringChange';
+import type { ChangeCounts, ChangeScope, SiteLine } from '../types/engineeringChange';
 import { siteMatches, allocationKey, allocationWarehouse, roundAffectedMaterials, scrapExecution, workInProgressScope } from '../../server/shared/engineering-change-content.ts';
 import type { ChangeAction, ChangeAllocation, ChangeAssessmentLine, ChangeAssessmentValues, ChangeAttachmentInput, ChangeConfig, ChangeDetail, ChangeDraftOptions, ChangeDraft, ChangeDraftTransfer, ChangeInventoryRow, ChangeListItem, ChangeMaterial, ChangeScrapDepartmentOption, ChangeReminderTarget, ChangeStatus, ChangeSummary, EngineeringChange } from '../types/engineeringChange';
 
@@ -13,7 +13,9 @@ export interface ChangePerson {
 }
 
 export const changeApi = {
-  list: (scope: string, page: number, signal?: AbortSignal) => api.get<{ data: { rows: ChangeListItem[]; hasNext: boolean; canCreate: boolean } }>(`${base}?scope=${scope}&page=${page}`, { signal }),
+  recycle: (id: string, version: number, operation: 'trash' | 'restore') =>
+    api.post(`${base}/${encodeURIComponent(id)}/${operation}`, { version }),
+  list: (scope: ChangeScope | 'trash', page: number, signal?: AbortSignal) => api.get<{ data: { counts: ChangeCounts; rows: ChangeListItem[]; hasNext: boolean; canCreate: boolean } }>(`${base}?scope=${scope}&page=${page}`, { signal }),
   get: (id: string, signal?: AbortSignal) => api.get<{ data: ChangeDetail }>(`${base}/${encodeURIComponent(id)}`, { signal }),
   draftCheck: () => api.get<{ data: Pick<ChangeSummary, 'id' | 'number' | 'title'> | null }>(`${base}/draft-check`),
   create: (draft: ChangeDraft, transfer: ChangeDraftTransfer, submit: boolean) =>
@@ -60,7 +62,8 @@ export const changeStatus: Record<ChangeStatus, string> = {
   verify: '待仓库复核', closed: '已结案', discarded: '已放弃',
 };
 
-export const changeAction: Record<ChangeAction | 'create', string> = {
+export const changeAction: Record<ChangeAction | 'create' | 'trash' | 'restore', string> = {
+  trash: '移入回收站', restore: '从回收站恢复',
   create: '创建草稿', save: '保存草稿', submit: '提交 PMC 评估', assess: '提交会签', approve: '通过',
   return: '退回', record: '登记报废', recordAndVerify: '登记报废', confirm: '确认报废并结案', difference: '报废数量有差异，退回重审',
   correct: '退回补正凭证', reassign: '改派', discard: '放弃草稿', withdraw: '撤回申请', withdrawAssessment: '撤回评估', fileScrapRequest: '上传报废申请单',
