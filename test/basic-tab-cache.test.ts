@@ -47,6 +47,7 @@ for (const name of ['SupplierDataPage', 'CustomerProductPage', 'EmployeePage', '
   const original = api.get; let calls = 0;
   api.get = (async (url: string) => {
    calls++;
+   if (url === '/api/admin/access') return {users: [], groups: [], revision: 'test'};
    if (url.includes('/reminders')) return {expired: [], expiring: []};
    if (url === '/api/organization/wecom-bindings') return {data: []};
    return url.includes('/kingdee/') ? {ok:true,data:[]} : [];
@@ -61,3 +62,25 @@ for (const name of ['SupplierDataPage', 'CustomerProductPage', 'EmployeePage', '
   } finally {await act(async()=>root.unmount());api.get=original;clearTabScope(scope);}
  });
 }
+
+test("AdminPage rejects incomplete permission data and can reload", async () => {
+ const { AdminPage } = await import('../src/pages/AdminPage.tsx');
+ const root = createRoot(document.getElementById('root')!);
+ const original = api.get;
+ let attempts = 0;
+ api.get = (async (url: string) => {
+   if (url === '/api/admin/access' && ++attempts > 1) return {users: [], groups: [], revision: 'ready'};
+   return [];
+ }) as typeof api.get;
+ try {
+   await act(async () => root.render(createElement(MemoryRouter, null, createElement(AdminPage))));
+   assert.equal(attempts, 1);
+   const retry = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.replace(/\s/g, '') === '刷新');
+   assert.ok(retry);
+   await act(async () => retry.click());
+   assert.equal(attempts, 2);
+ } finally {
+   await act(async () => root.unmount());
+   api.get = original;
+ }
+});

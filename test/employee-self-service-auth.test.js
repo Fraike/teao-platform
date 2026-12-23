@@ -17,7 +17,7 @@ let failDelivery = false;
 const sent = [];
 writeFileSync(join(dataDir, 'users.json'), JSON.stringify({ users: [] }));
 const employees = [
-  { id: 'e1', employeeNo: '001', name: '张同事', status: 'active', registrationWecomUserid: 'zhang' },
+  { id: 'e1', employeeNo: '001', name: '张同事', department: '公司/品质部', status: 'active', registrationWecomUserid: 'zhang' },
   { id: 'e2', employeeNo: '002', name: '李同事', status: 'active' },
   { id: 'e3', employeeNo: '003', name: '陈同事', status: 'active' },
   { id: 'e4', employeeNo: '004', name: '陈同事', status: 'active' },
@@ -76,8 +76,12 @@ try {
   const worker = users.listUsers().find(user => user.username === 'worker' || user.username === 'duplicate');
   assert.equal(worker.status, 'active');
   assert.equal(worker.wecomUserid, 'zhang');
+  const quality = users.permissionSnapshot().groups.find(group => group.department === '品质部');
+  assert.deepEqual(worker.permissions, ['access_v2', ...quality.permissions]);
+  employees[0].department = '业务部';
   const login = await call('login', { username: worker.username, password });
   assert.equal(login.status, 200);
+  assert.deepEqual(login.body.user.permissions, worker.permissions);
   const nameLogin = await call('login', { username: `  ${name}  `, password });
   assert.equal(nameLogin.status, 200);
   assert.equal(nameLogin.body.user.id, worker.id);

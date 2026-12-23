@@ -13,7 +13,8 @@ process.env.JWT_SECRET='isolated-test-secret-at-least-32-characters';
 process.env.WECOM_CORP_ID='';process.env.WECOM_AGENT_ID='';process.env.WECOM_APP_SECRET='';
 process.env.PRODUCTION_CONFIG_PATH=path.join(process.env.DATA_DIR,'config.json');
 writeFileSync(process.env.PRODUCTION_CONFIG_PATH,JSON.stringify({enabled:false,wecomWebhook:''}));
-let users=[{id:'admin',username:'admin',name:'管理员',role:'admin',status:'active',permissions:[],passwordVersion:0,wecomUserid:''},{id:'editor',username:'editor',name:'甲',role:'user',status:'active',permissions:['engineering_submit'],passwordVersion:0,wecomUserid:''},
+let users=[{id:'samplesOnly',username:'samplesOnly',name:'样品用户',role:'user',status:'active',permissions:['access_v2','samples_access'],passwordVersion:0},
+{id:'admin',username:'admin',name:'管理员',role:'admin',status:'active',permissions:[],passwordVersion:0,wecomUserid:''},{id:'editor',username:'editor',name:'甲',role:'user',status:'active',permissions:['engineering_submit'],passwordVersion:0,wecomUserid:''},
 {id:'reviewer',username:'reviewer',name:'乙',role:'user',status:'active',permissions:['engineering_review'],passwordVersion:0,wecomUserid:''},
 {id:'reader',username:'reader',name:'丙',role:'user',status:'active',permissions:[],passwordVersion:0,wecomUserid:''},
 {id:'legacyViewer',username:'legacy_viewer',name:'仅查看',role:'user',status:'active',permissions:['engineering'],passwordVersion:0,wecomUserid:''}];
@@ -27,6 +28,10 @@ const call=async(user,url,method='GET',body)=>{
  const r=await fetch(`http://127.0.0.1:${server.address().port}${url}`,{method,headers:{authorization:`Bearer ${tokens[user]}`,'content-type':'application/json'},body:body?JSON.stringify(url.endsWith("/submit") ? {...body,reviewerId:"reviewer"} : body):undefined});return {status:r.status,body:await r.json()};
 };
 try {
+ const contact={name:'邓世艺',department:'工程部',phone:'13800138001'};
+ writeFileSync(path.join(process.env.DATA_DIR,'employees.json'),JSON.stringify({employees:[{...contact,status:'active',address:'private'}]}));
+ assert.equal((await call('samplesOnly','/api/standards/guide-contact')).status,403);
+ assert.deepEqual((await call('editor','/api/standards/guide-contact')).body.data,contact);
  const input={serialNo:'SP-ROUTE',categoryKey:'gear_damper',customer:'客户',model:'RD-T001',fields:{torque_standard:'12-18'}};
  assert.equal((await call('reader','/api/standards','POST',input)).status,403);
  assert.equal((await call('legacyViewer','/api/standards','POST',input)).status,403);

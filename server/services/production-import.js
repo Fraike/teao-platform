@@ -88,7 +88,7 @@ export async function confirmProductionImport(department, records, previewToken,
       backup.close();
     }
     if (preview.databaseHash !== hash(currentRows(db, department))) throw failure("备份期间日报数据已变化，请重新预览");
-    if (!hasProductionImportAccess(userId)) throw failure("导入权限已被撤销，请重新联系管理员", 403);
+    if (!hasProductionImportAccess(userId, department)) throw failure("导入权限已被撤销，请重新联系管理员", 403);
     const backupFile = path.basename(backupPath);
     const result = department === "assembly" ? replaceAssemblyEntries(records, actor, backupFile) : replaceInjectionEntries(records, actor, backupFile);
     return { ...result, backupFile };

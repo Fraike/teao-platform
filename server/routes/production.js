@@ -29,7 +29,7 @@ const requestRange = (req) => {
 
 export function registerProductionRoutes(app) {
   // Get config (masks sensitive fields)
-  app.get("/api/production/config", jwtAuth, requirePermission("production"), (_req, res) => {
+  app.get("/api/production/config", jwtAuth, requirePermission("reports"), (_req, res) => {
     try {
       const config = readConfig();
       res.json({
@@ -50,7 +50,7 @@ export function registerProductionRoutes(app) {
   });
 
   // Fetch & store report for a date
-  app.post("/api/production/fetch", jwtAuth, requirePermission("production"), async (req, res) => {
+  app.post("/api/production/fetch", jwtAuth, requirePermission("reports"), async (req, res) => {
     try {
       const date = requestDate(req);
       const report = await getProductionReport(date, requestActor(req));
@@ -69,14 +69,14 @@ export function registerProductionRoutes(app) {
   });
 
   // Always regenerate from the selected source, including empty reports.
-  app.get("/api/production/report", jwtAuth, requirePermission("production"), async (req, res) => {
+  app.get("/api/production/report", jwtAuth, requirePermission("reports"), async (req, res) => {
     try {
       const { dateFrom, dateTo } = requestRange(req);
       res.json(await getProductionReportRange(dateFrom, dateTo, requestActor(req)));
     } catch (error) { respondError(res, error); }
   });
 
-  app.get("/api/production/report/records", jwtAuth, requirePermission("production"), async (req, res) => {
+  app.get("/api/production/report/records", jwtAuth, requirePermission("reports"), async (req, res) => {
     try {
       const { dateFrom, dateTo } = requestRange(req);
       const page = req.query.page === undefined ? 1 : Number(req.query.page);
@@ -86,7 +86,7 @@ export function registerProductionRoutes(app) {
   });
 
   // Manually send WeCom message for a date
-  app.post("/api/production/send", jwtAuth, requirePermission("production"), async (req, res) => {
+  app.post("/api/production/send", jwtAuth, requirePermission("reports"), requirePermission("report_send"), async (req, res) => {
     try {
       if (req.body?.confirmRepeat !== undefined && typeof req.body.confirmRepeat !== "boolean") {
         return res.status(400).json({ error: "confirmRepeat 必须是布尔值" });
@@ -101,7 +101,7 @@ export function registerProductionRoutes(app) {
   });
 
   // Preview WeCom message content (without sending)
-  app.post("/api/production/preview", jwtAuth, requirePermission("production"), async (req, res) => {
+  app.post("/api/production/preview", jwtAuth, requirePermission("reports"), async (req, res) => {
     try {
       res.json(await previewProductionReport(requestDate(req), requestActor(req)));
     } catch (err) {

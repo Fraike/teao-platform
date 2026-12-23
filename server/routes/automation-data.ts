@@ -9,7 +9,7 @@ import { automationConfig, automationStorage, minimumFreeBytes } from '../servic
 import { YUNPLC_WEBSITE_URL } from '../services/yunplc.ts';
 
 const root = '/api/automation-data';
-const production = requirePermission('production');
+const production = requirePermission("automation");
 
 function day(value: unknown) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;

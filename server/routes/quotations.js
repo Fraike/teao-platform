@@ -17,12 +17,18 @@ initQuotationDB();
 const migratedCount = migrateLegacyHistory(readData());
 if (migratedCount > 0) console.log(`[quotations] migrated ${migratedCount} legacy history records`);
 
+function requireMarket(req,res,next) {
+  const market = req.body?.market;
+  if (market !== "domestic" && market !== "international") return res.status(400).json({error:"报价类型无效"});
+  return requirePermission(market)(req,res,next);
+}
+
 function canAccessQuotation(quotation, user) {
   return user?.role === "admin" || quotation?.createdBy === user?.username;
 }
 
 export function registerQuotationRoutes(app) {
-  app.get("/api/quotations", jwtAuth, requirePermission("business"), (req, res) => {
+  app.get("/api/quotations", jwtAuth, requirePermission("quotes"), (req, res) => {
     try {
       const createdBy = req.user?.role === "admin" ? "" : req.user?.username || "__no_access__";
       res.json({ ok: true, ...listQuotations({ ...req.query, createdBy }) });
@@ -49,7 +55,7 @@ export function registerQuotationRoutes(app) {
     }
   });
 
-  app.get("/api/quotations/:id", jwtAuth, requirePermission("business"), (req, res) => {
+  app.get("/api/quotations/:id", jwtAuth, requirePermission("quotes"), (req, res) => {
     try {
       const quotation = getQuotation(req.params.id);
       if (!quotation || !canAccessQuotation(quotation, req.user)) return res.status(404).json({ error: "报价记录不存在" });
@@ -60,7 +66,7 @@ export function registerQuotationRoutes(app) {
     }
   });
 
-  app.post("/api/quotations", jwtAuth, requirePermission("business"), (req, res) => {
+  app.post("/api/quotations", jwtAuth, requireMarket, (req, res) => {
     try {
       const currentUser = getUserById(req.user?.id);
       const quotation = createQuotation(req.body, {
@@ -73,10 +79,11 @@ export function registerQuotationRoutes(app) {
     }
   });
 
-  app.put("/api/quotations/:id", jwtAuth, requirePermission("business"), (req, res) => {
+  app.put("/api/quotations/:id", jwtAuth, requireMarket, (req, res) => {
     try {
       const existing = getQuotation(req.params.id);
       if (!existing || !canAccessQuotation(existing, req.user)) return res.status(404).json({ error: "报价记录不存在" });
+      if (existing.market !== req.body.market) return res.status(400).json({error:"不能更改报价类型"});
       const quotation = updateQuotation(req.params.id, req.body, req.user?.username);
       if (!quotation) return res.status(404).json({ error: "报价记录不存在" });
       res.json({ ok: true, data: quotation });
@@ -85,7 +92,7 @@ export function registerQuotationRoutes(app) {
     }
   });
 
-  app.delete("/api/quotations/:id", jwtAuth, requirePermission("business"), (req, res) => {
+  app.delete("/api/quotations/:id", jwtAuth, requirePermission("quotes"), requirePermission("quote_delete"), (req, res) => {
     try {
       const existing = getQuotation(req.params.id);
       if (!existing || !canAccessQuotation(existing, req.user)) return res.status(404).json({ error: "报价记录不存在" });

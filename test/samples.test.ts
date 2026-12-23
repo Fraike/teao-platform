@@ -240,7 +240,7 @@ test('versioned whole-order signatures gate shipping and protect business fields
     const originalTracking = 'SF1234567890123', correctedTracking = 'SF2234567890123';
     assert.equal(act(intake, 'ship', { trackingNo: 'sf 123 456 789 0123' }).shippedOn, '2026-12-07');
     expectStatus(() => act(admin, 'ship', { trackingNo: originalTracking }), 403);
-    expectStatus(() => act(intake, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06', note: '更正' }), 403);
+    expectStatus(() => act(otherSales, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06', note: '更正' }), 403);
     expectStatus(() => act(sales, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06' }), 400);
     const corrected = act(sales, 'correctShipment', { trackingNo: correctedTracking, shippedOn: '2026-12-06', note: 'PRIVATE-CORRECTION' });
     assert.equal(corrected.status, 'shipped');
@@ -261,7 +261,8 @@ test('versioned whole-order signatures gate shipping and protect business fields
     const third = act(sales, 'followUp', { followedOn: '2026-12-07', nextFollowUpOn: '2026-12-12', result: '客户准备试装' });
     assert.equal(third.followUps?.length, 3);
     const engineer = store.detail(intake, id);
-    assert.doesNotMatch(JSON.stringify(engineer), /PRIVATE-|SF[12]234567890123/);
+    assert.equal(engineer.trackingNo, correctedTracking);
+    assert.doesNotMatch(JSON.stringify(engineer), /PRIVATE-|SF1234567890123/);
     assert.equal(store.detail(admin, id).business?.trackingNo, correctedTracking);
     assert.equal(store.list(admin, { view: 'sales', page: 1 }).total, 1);
     assert.equal(store.detail(otherSales, id).followUps?.[0]?.feedback, 'PRIVATE-FEEDBACK');
@@ -600,11 +601,12 @@ test('post-shipment corrections keep signed evidence, task state and private fie
     const edit = { customer: '新客户', recipient: { name: '张工', phone: '13800138001' }, note: '补录漏项',
       items: [{ model: 'RD-T018', quantity: 4, sourceLine: '2' }, { model: 'NEW', quantity: 1, actualTorque: '伪造值' }],
       shippedOn: '2026-12-06' };
-    for (const user of [reviewer, otherSales]) expectStatus(() => run(user, 'editShipment', edit), 403);
-    expectStatus(() => run(maker, 'editShipment', { ...edit, trackingNo: '755123456780' }), 403);
+    expectStatus(() => run(otherSales, 'editShipment', edit), 403);
+    expectStatus(() => run(stranger, 'editShipment', { ...edit, trackingNo: '755123456780' }), 403);
     for (const invalid of [{ note: ' ' }, { shippedOn: '2026-12-09' }, { items: [] }, { items: [edit.items[0], edit.items[0]] }])
       expectStatus(() => run(maker, 'editShipment', { ...edit, ...invalid }), 400);
-    const edited = run(maker, 'editShipment', edit);
+    const edited = run(reviewer, 'editShipment', { ...edit, trackingNo: '755123456781' });
+    assert.equal(edited.trackingNo, '755123456781');
     assert.equal(edited.status, 'shipped');
     assert.equal(edited.items[0].actualTorque, '650 gf·cm');
     assert.equal(edited.items[1].actualTorque, undefined);
@@ -613,7 +615,7 @@ test('post-shipment corrections keep signed evidence, task state and private fie
     assert.deepEqual(edited.history.filter(h => h.signature), original.history.filter(h => h.signature));
     assert.deepEqual(tasks(), pending);
     assert.equal(store.detail(admin, id).recipient.email, recipient.email);
-    assert.deepEqual(store.detail(admin, id).business, original.business);
+    assert.deepEqual(store.detail(admin, id).business, { ...original.business, trackingNo: '755123456781' });
     expectStatus(() => run(maker, 'editShipment', { ...edit, items: [{ ...edit.items[0], sourceLine: '1' }, { ...edit.items[1], sourceLine: '2' }] }), 400);
     expectStatus(() => run(maker, 'editShipment', { ...edit, version: original.version }), 409);
     run(sales, 'complete', { closureResult: '其他', closureNote: '已结案' });
@@ -624,6 +626,7 @@ test('post-shipment corrections keep signed evidence, task state and private fie
     assert.equal(closed.business?.closureNote, '已结案');
     assert.deepEqual(closed.followUps, original.followUps);
     assert.equal(store.pending(sales).total, 0);
-    for (const user of [maker, stranger]) assert.doesNotMatch(JSON.stringify(store.detail(user, id)), /private|75512345678/);
+    assert.doesNotMatch(JSON.stringify(store.detail(stranger, id)), /private|75512345678/);
+    assert.doesNotMatch(JSON.stringify(store.detail(maker, id)), /private|755123456781/);
   } finally { db.close(); }
 });

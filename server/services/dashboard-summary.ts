@@ -1,3 +1,4 @@
+import {hasAccess} from '../shared/access.ts';
 import { formatShanghaiDate } from '../config.js';
 import { engineeringChanges } from '../routes/engineering-changes.ts';
 import { canAccessEngineeringChanges } from '../shared/engineering-change-content.ts';
@@ -36,21 +37,22 @@ export function getDashboardSummary(user: Viewer, now = new Date()): DashboardSu
   const nextDay = new Date(Date.parse(`${to}T00:00:00+08:00`) + 86_400_000).toISOString();
   const bounds = { start: new Date(`${from}T00:00:00+08:00`).toISOString(), end: nextDay };
   const admin = user.role === 'admin';
-  const can = (permission: string) => admin || user.permissions.includes(permission);
+  const can = (permission: string) => hasAccess(user,permission);
 
-  // Published standard summaries are accessible to every authenticated account.
   const cards: DashboardSummary['cards'] = {
-    standards: readCard('standards', () => getDashboardStandardCounts(bounds)),
+    ...(can('standards') ? {standards: readCard('standards', () => getDashboardStandardCounts(bounds))} : {}),
   };
   if (canAccessEngineeringChanges(user)) {
     cards.engineeringChanges = readCard('engineering changes', () => engineeringChanges().dashboardSummary(user));
   }
-  if (can('hr')) cards.hr = readCard('hr', () => employeeCounts(from, to));
-  if (can('production')) {
+  if (can('employee_view')) cards.hr = readCard('hr', () => employeeCounts(from, to));
+  if (can('assembly')) {
     cards.assembly = readCard('assembly', () => getRecentAssemblySummary(to));
+  }
+  if (can('injection')) {
     cards.injection = readCard('injection', () => getRecentInjectionSummary(to));
   }
-  if (can('business')) {
+  if (can('quotes')) {
     cards.quotations = readCard('quotations', () => getDashboardQuotationCounts(bounds, admin ? null : user.username));
   }
   return { period: { from, to }, cards };

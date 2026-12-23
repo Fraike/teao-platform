@@ -74,7 +74,7 @@ export function listWecomFailures(user: { id: string; role?: string; permissions
     sample: Number(user.permissions?.includes('samples_access') ?? false),
     engineering: Number(user.permissions?.includes('engineering_change') ?? false),
     inventory: Number(user.permissions?.includes('inventory_count') ?? false),
-    production: Number(user.permissions?.includes('production') ?? false),
+    production: Number(user.permissions?.some(key => key === 'production' || key === 'reports') ?? false),
   };
   const where = `WHERE (@admin=1 OR ((actorId=@id OR recipientId=@id) AND (
     (@sample=1 AND link LIKE '/samples?%') OR (@engineering=1 AND link LIKE '/engineering-changes?%')

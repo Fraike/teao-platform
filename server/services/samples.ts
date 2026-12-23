@@ -368,6 +368,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
         registrationNote: registrationNote ?? registrationNoteOf(sample),
       }),
       ...(actions.includes('editRegistration') && { registrationTrackingNo: business.trackingNo }),
+      ...(actions.includes('correctShipment') && { trackingNo: business.trackingNo }),
       ...common, lots: sampleLots(sample), items: engineering ? sample.items : sampleItems(sample.items, false).map((item, index) =>
         canReadSampleBusiness(actor) ? { ...item, actualTorque: sample.items[index].actualTorque } : item),
       recipient: canReadSampleBusiness(actor) ? recipient : sharedRecipient(recipient),
@@ -401,9 +402,9 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       params.registration = Number(query.origin === 'registration');
     }
     if (query.customer) {
-      where.push('sample_matches(s.body,@customer,@sales,@engineering,@actor)');
+      where.push('sample_matches(s.body,@customer,@sales,@engineering)');
       Object.assign(params, { customer: query.customer, sales: Number(canReadSampleBusiness(actor)),
-        engineering: Number(engineeringView(actor)), actor: actor.id });
+        engineering: Number(engineeringView(actor)) });
     }
     filter(`EXISTS (SELECT 1 FROM json_each(s.body,'$.items') i
       WHERE instr(lower(json_extract(i.value,'$.model')),lower(@model))>0
@@ -441,6 +442,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       const itemSummaries = sample.items.map(({ model, requestedTorque, spec, quantity, actualTorque }) =>
         ({ model, requestedTorque, spec, quantity, ...(showMeasurement && actualTorque && { actualTorque }) }));
       return { id, number, customer, contact: sharedRecipient(sample.recipient ?? {}), project, status, createdAt, dueOn, shippedOn, engineeringRegistration,
+        ...(showMeasurement && (status === 'shipped' || status === 'completed') && { trackingNo: sample.business?.trackingNo }),
         actions: actionsFor(sample, actor),
         myTask: Boolean(taskKey && taskUserId === actor.id && taskAllowed(taskKey, actor)),
         models: itemSummaries.map(item => item.model), itemSummaries, owner: ownerId ? names.get(ownerId) : undefined,

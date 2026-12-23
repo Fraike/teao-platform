@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { SampleTrackingField } from './SampleTrackingField';
+import { useRef, useState } from 'react';
 import { Alert, Button, ConfigProvider, Form, Input, Select, Space, Typography } from 'antd';
 import { FileImageOutlined, ScanOutlined } from '@ant-design/icons';
-import { normalizeSampleTrackingNo, SAMPLE_TRACKING_PATTERN, nextSampleDate, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_EMAIL_PATTERN, SAMPLE_REASON_OPTIONS, validSamplePhone } from '../../../server/shared/sample-access.ts';
+import { nextSampleDate, SAMPLE_DEFAULT_SALES_NAME, SAMPLE_EMAIL_PATTERN, SAMPLE_REASON_OPTIONS, validSamplePhone } from '../../../server/shared/sample-access.ts';
 import { parseSampleText } from '../../lib/sampleText';
-import { sampleError } from '../../lib/samples';
+import { SampleImagePreview } from './SampleImagePreview';
+import { screenshotShortcut } from '../../lib/sampleImageSupport';
+import { useSampleImage } from './useSampleImage';
 import type { SampleDraftInput, SamplePerson, SampleRequest, SampleStatus } from '../../types/samples';
 import { SampleFlow } from './SampleFlow';
 import { SampleDatePicker } from './SampleDatePicker';
@@ -42,10 +45,8 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
   const [recognition, setRecognition] = useState<{
     count: number; ambiguous?: string; ownerNotice?: string; quantityNeedsReview?: boolean; fromImage: boolean;
   }>();
-  const [ocr, setOcr] = useState<{ progress?: number; error?: string }>();
-  const ocrRequest = useRef<AbortController>(null);
+  const { image: ocr, read, clear, browserHint } = useSampleImage();
   const fileInput = useRef<HTMLInputElement>(null);
-  useEffect(() => () => ocrRequest.current?.abort(), []);
 
   function recognize(input: string, fromImage = false) {
     const parsed = parseSampleText(input);
@@ -65,30 +66,16 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
   }
 
   function recognizeText(value: string) {
-    ocrRequest.current?.abort();
-    setOcr(undefined);
+    clear();
     recognize(value);
   }
 
-  async function recognizeImage(file: File) {
-    ocrRequest.current?.abort();
-    const request = new AbortController();
-    ocrRequest.current = request;
-    setOcr({ progress: 0 });
-    try {
-      const { recognizeSampleImage } = await import('../../lib/sampleOcr');
-      if (request.signal.aborted) return;
-      const result = await recognizeSampleImage(file, {
-        signal: request.signal, onProgress: progress => { if (!request.signal.aborted) setOcr({ progress }); },
-      });
-      if (request.signal.aborted) return;
-      if (!result.trim()) throw new Error('图片里没有识别到文字，可以换一张清晰图片或手动填写。');
+  function recognizeImage(file: File) {
+    setRecognition(undefined);
+    void read(file, result => {
       setText(result.slice(0, 6000));
       recognize(result.slice(0, 6000), true);
-      setOcr(undefined);
-    } catch (reason) {
-      if (!request.signal.aborted) setOcr({ error: sampleError(reason) });
-    }
+    });
   }
 
   function requestValues(values: RequestValues) {
@@ -124,7 +111,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
   </>;
 
   return <ConfigProvider theme={requestTheme}><div className={styles.formLayout}>
-    <Form<RequestValues> form={form} layout="vertical" initialValues={{ ...initial,
+    <Form<RequestValues> form={form} layout="vertical" onValuesChange={() => { if (ocr?.progress !== undefined) clear(); }} initialValues={{ ...initial,
       ...(shipment && { correctionReason: correctionReasons[0], shippedOn: shipment.shippedOn, trackingNo: shipment.trackingNo,
         items: initial.items.map((item, index) => ({ ...item, sourceLine: String(index + 1) })) }),
       ...initialReason(initial.reason ?? (!isEditing ? '客户送样' : undefined)), dueOn,
@@ -139,10 +126,10 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
       <section className={styles.formSection} aria-label="商品">
       <Typography.Title level={5}>商品</Typography.Title>
       {!isEditing && !resending && <div className={styles.paste}>
-        <Form.Item label="粘贴需求文字或截图" htmlFor="sample-paste" className={styles.pasteInput}>
+        <Form.Item label={browserHint ? '粘贴需求文字' : '粘贴需求文字或截图'} htmlFor="sample-paste" className={styles.pasteInput}>
           <Input.TextArea id="sample-paste" value={text} autoSize={{ minRows: 1, maxRows: 3 }} maxLength={6000}
             placeholder="例如：RD-T013B，650g，10个"
-            onChange={event => setText(event.target.value)} onPaste={event => {
+            onChange={event => { clear(); setRecognition(undefined); setText(event.target.value); }} onPaste={event => {
               const picture = Array.from(event.clipboardData.files ?? []).find(file => file.type.startsWith('image/'));
               if (picture) {
                 event.preventDefault();
@@ -161,24 +148,22 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
         <Space wrap size={4} className={styles.pasteActions}>
           <Button color="primary" variant="filled" icon={<ScanOutlined />}
             onClick={() => recognizeText(text)} disabled={!text.trim()}>识别并填表</Button>
-          <Button type="text" icon={<FileImageOutlined />} loading={ocr?.progress !== undefined}
-            onClick={() => fileInput.current?.click()}>上传图片识别</Button>
+          {!browserHint && <Button type="text" icon={<FileImageOutlined />}
+            onClick={() => fileInput.current?.click()}>{ocr?.url ? '更换图片' : '上传图片识别'}</Button>}
         </Space>
-        <input ref={fileInput} className={styles.pasteFile} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={event => {
+        <Typography.Text type="secondary" className={styles.pasteNotice}>{browserHint || screenshotShortcut()}</Typography.Text>
+        {!browserHint && <input ref={fileInput} className={styles.pasteFile} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={event => {
           const file = event.target.files?.[0];
           if (file) void recognizeImage(file);
           event.target.value = '';
-        }} />
-        {ocr?.progress !== undefined && <Typography.Text className={styles.pasteNotice} role="status" type="secondary">
-          正在识别图片 {Math.round(ocr.progress * 100)}%
-        </Typography.Text>}
+        }} />}
+        <SampleImagePreview image={ocr} remove={() => { clear(); setRecognition(undefined); }} />
         {recognition && <Typography.Text className={styles.pasteNotice} role="status" type="secondary">
           {recognition.fromImage ? '请对照原图核对型号、扭矩和数量' :
             recognition.count ? '已填入 ' + recognition.count + ' 项明细，请核对' : '请核对收件信息并手动填写型号'}
         </Typography.Text>}
         {recognition?.quantityNeedsReview && <Alert className={styles.inlineNotice} type="warning" showIcon
           title="数量可能识别不全，请核对原文并手动补齐样品和数量。" />}
-        {ocr?.error && <Alert className={styles.inlineNotice} type="error" title={ocr.error} showIcon />}
         {recognition?.ownerNotice && <Alert className={styles.inlineNotice} type="warning" title={recognition.ownerNotice} showIcon />}
       </div>}
       {recognition?.ambiguous && <Alert className={styles.inlineNotice} type="warning" showIcon
@@ -201,10 +186,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
               ...(!people.some(person => person.name === '王模君') ? [{ value: '__pending_sales_wang__', label: '王模君（待开通账号权限）', disabled: true }] : []),
             ]} />
         </Form.Item>}
-        {shipment?.editTracking && <Form.Item name="trackingNo" label="顺丰单号" rules={[{
-          validator: (_, value?: string) => value === shipment.trackingNo || SAMPLE_TRACKING_PATTERN.test(normalizeSampleTrackingNo(value ?? ''))
-            ? Promise.resolve() : Promise.reject(new Error('顺丰单号须为 SF 加 13 位数字，或 12 位纯数字')),
-        }]}><Input maxLength={160} /></Form.Item>}
+        {shipment?.editTracking && <SampleTrackingField original={shipment.trackingNo} />}
         <Form.Item name="reason" label="送样原因">
           <Select allowClear={!resending} placeholder="选择送样原因" options={SAMPLE_REASON_OPTIONS.map(value => ({ value, label: value }))} />
         </Form.Item>

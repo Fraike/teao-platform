@@ -1,3 +1,4 @@
+import {useAccess} from '../lib/useAccess'
 import { useIsMobile } from '../lib/useIsMobile';
 import { useTabDispose, useTabPage, useTabState, useTabBusy, useTabInitialEffect, useTabPageAdapter } from "../lib/tabPageContext";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -17,7 +18,6 @@ import {
 import dayjs from "dayjs";
 import { createProductionSaveQueue } from "../lib/productionSaveQueue";
 import { api } from "../lib/api";
-import { useAuthStore } from "../lib/authStore";
 import type { ProductionRecord, DailyGroup, ProductionQueryResponse, AuditLog } from "../types/production";
 import { PROCESS_FIELDS } from "../types/production";
 import { EntryDrawer } from "../components/production/EntryDrawer";
@@ -87,8 +87,9 @@ export function ProductionEntryPage() {
   useTabPageAdapter();
   const { container } = useTabPage();
   const [saveQueue] = useTabState("saveQueue", () => createProductionSaveQueue());
-  const currentUser = useAuthStore((state) => state.user);
-  const canImport = currentUser?.role === "admin" || (currentUser?.permissions.includes("production") && currentUser.permissions.includes("production_import"));
+  const canDelete = useAccess("assembly_delete");
+  const canExport = useAccess("assembly_export");
+  const canImport = useAccess("assembly_import");
   // ---- 所有筛选条件使用本地状态，点击"搜索"才提交 ----
   const [fDateFrom, setFDateFrom] = useTabState("fDateFrom", () => { const d = new Date(); d.setDate(d.getDate() - 9); return d.toISOString().slice(0, 10); });
   const [fDateTo, setFDateTo] = useTabState("fDateTo", () => new Date().toISOString().slice(0, 10));
@@ -318,13 +319,13 @@ export function ProductionEntryPage() {
           <Tooltip title="复制"><Button type="link" size="small" icon={<CopyOutlined style={{ fontSize: 12 }} />} onClick={() => copy(rec)} /></Tooltip>
           <Tooltip title="编辑"><Button type="link" size="small" icon={<EditOutlined style={{ fontSize: 12 }} />} onClick={() => edit(rec)} /></Tooltip>
           <Tooltip title="历史"><Button type="link" size="small" icon={<HistoryOutlined style={{ fontSize: 12 }} />} onClick={() => showHistory(rec.id)} /></Tooltip>
-          <Popconfirm title="删除？" onConfirm={() => del(rec.id)}>
+          {canDelete && <Popconfirm title="删除？" onConfirm={() => del(rec.id)}>
             <Tooltip title="删除"><Button type="link" size="small" danger icon={<DeleteOutlined style={{ fontSize: 12 }} />} /></Tooltip>
-          </Popconfirm>
+          </Popconfirm>}
         </Space>
       ),
     },
-  ], [cellSave, copy, del, edit, orderQtySort, showHistory, toggleOrderQtySort]);
+  ], [canDelete, cellSave, copy, del, edit, orderQtySort, showHistory, toggleOrderQtySort]);
 
   return (
     <div className={styles.page}>
@@ -354,7 +355,7 @@ export function ProductionEntryPage() {
         <div className={styles.topActions}>
           {isMobile && <Button type="primary" icon={<PlusOutlined />} onClick={() => add()}>新增录入</Button>}
           <KingdeeDataRefreshButton />
-          <Tooltip title="导出 Excel"><Button size="small" icon={<DownloadOutlined />} onClick={exportExcel} loading={exporting} /></Tooltip>
+          <Tooltip title="导出 Excel"><Button size="small" icon={<DownloadOutlined />} disabled={!canExport} onClick={exportExcel} loading={exporting} /></Tooltip>
           {canImport && <Button size="small" icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>导入</Button>}
           <Button size="small" icon={<ReloadOutlined />} onClick={() => { invalidateHistory(); offsetRef.current = 0; fetchData(false); }} />
           {!isMobile && <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => add()}>新增录入</Button>}
@@ -403,9 +404,9 @@ export function ProductionEntryPage() {
                       <Button size="small" onClick={() => edit(record)}>查看 / 编辑</Button>
                       <Button size="small" onClick={() => copy(record)}>复制</Button>
                       <Button size="small" onClick={() => showHistory(record.id)}>历史</Button>
-                      <Popconfirm title="删除？" onConfirm={() => del(record.id)}>
+                      {canDelete && <Popconfirm title="删除？" onConfirm={() => del(record.id)}>
                         <Button size="small" danger>删除</Button>
-                      </Popconfirm>
+                      </Popconfirm>}
                     </Space>
                   </Card>)}</div> : <ProductionDateTable cacheKey={`production:${group.date}`} records={group.records}
                     columns={columns} orderQtySort={orderQtySort} minWidth={2050} sticky={dailyTableSticky} />}

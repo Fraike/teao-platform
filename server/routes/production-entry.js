@@ -1,5 +1,5 @@
 import {ASSEMBLY_LINES} from "../shared/assembly-lines.ts";
-import { jwtAuth, requirePermission, requireProductionImport } from "../middleware/jwt-auth.js";
+import { requireAnyPermission, jwtAuth, requirePermission, requireProductionImport } from "../middleware/jwt-auth.js";
 import { previewProductionImport, confirmProductionImport } from "../services/production-import.js";
 import {
   initDB,
@@ -24,7 +24,7 @@ initDB();
 
 export function registerProductionEntryRoutes(app) {
   // 获取产线列表
-  app.get("/api/production/lines", jwtAuth, requirePermission("production"), (_req, res) => {
+  app.get("/api/production/lines", jwtAuth, requireAnyPermission(["assembly","injection","reports","schedule"]), (_req, res) => {
     try {
       res.json({ ok: true, data: ASSEMBLY_LINES });
     } catch (err) {
@@ -33,7 +33,7 @@ export function registerProductionEntryRoutes(app) {
   });
 
   // 查询列表（按日期分组）
-  app.get("/api/production/entries", jwtAuth, requirePermission("production"), (req, res) => {
+  app.get("/api/production/entries", jwtAuth, requirePermission("assembly"), (req, res) => {
     try {
       const { dateFrom, dateTo, line, product, customer, search, limit, offset } = req.query;
       const result = queryEntries({
@@ -54,7 +54,7 @@ export function registerProductionEntryRoutes(app) {
   });
 
   // 新增
-  app.post("/api/production/entries", jwtAuth, requirePermission("production"), (req, res) => {
+  app.post("/api/production/entries", jwtAuth, requirePermission("assembly"), (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -67,13 +67,13 @@ export function registerProductionEntryRoutes(app) {
     }
   });
 
-  app.post("/api/production/entries/import/preview", jwtAuth, requireProductionImport, (req, res) => {
+  app.post("/api/production/entries/import/preview", jwtAuth, requirePermission("assembly"), requirePermission("assembly_import"), requireProductionImport, (req, res) => {
     try {
       res.json({ ok: true, data: previewProductionImport("assembly", req.body?.records, req.user.id) });
     } catch (err) { res.status(err.status || 500).json({ error: err.message || "预览失败" }); }
   });
 
-  app.post("/api/production/entries/import", jwtAuth, requireProductionImport, async (req, res) => {
+  app.post("/api/production/entries/import", jwtAuth, requirePermission("assembly"), requirePermission("assembly_import"), requireProductionImport, async (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -85,7 +85,7 @@ export function registerProductionEntryRoutes(app) {
     }
   });
 
-  app.get("/api/production/entries/export", jwtAuth, requirePermission("production"), (req, res) => {
+  app.get("/api/production/entries/export", jwtAuth, requirePermission("assembly"), requirePermission("assembly_export"), (req, res) => {
     try {
       const { dateFrom, dateTo, line, product, customer, search } = req.query;
       const result = exportAssemblyEntries({ dateFrom, dateTo, line, product, customer, search });
@@ -96,7 +96,7 @@ export function registerProductionEntryRoutes(app) {
   });
 
   // 更新
-  app.put("/api/production/entries/:id", jwtAuth, requirePermission("production"), (req, res) => {
+  app.put("/api/production/entries/:id", jwtAuth, requirePermission("assembly"), (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -111,7 +111,7 @@ export function registerProductionEntryRoutes(app) {
   });
 
   // 删除
-  app.delete("/api/production/entries/:id", jwtAuth, requirePermission("production"), (req, res) => {
+  app.delete("/api/production/entries/:id", jwtAuth, requirePermission("assembly"), requirePermission("assembly_delete"), (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -125,7 +125,7 @@ export function registerProductionEntryRoutes(app) {
   });
 
   // 修改历史
-  app.get("/api/production/entries/:id/history", jwtAuth, requirePermission("production"), (req, res) => {
+  app.get("/api/production/entries/:id/history", jwtAuth, requirePermission("assembly"), (req, res) => {
     try {
       const history = getHistory("assembly", parseInt(req.params.id, 10));
       const resolveActor = createProductionActorResolver();

@@ -1,3 +1,5 @@
+import {hasAccess} from '../../server/shared/access.ts'
+import {useAccess} from '../lib/useAccess'
 import { useCallback, useState } from "react";
 import { QuotationProjectCodeReview } from "../components/QuotationProjectCodeReview";
 import { useAuthStore } from "../lib/authStore";
@@ -48,6 +50,8 @@ interface QuotationResponse {
 
 export default function QuotationManagementPage() {
   const navigate = useNavigate();
+  const viewer = useAuthStore(state=>state.user);
+  const canDelete = useAccess("quote_delete");
   const canReviewProjectCodes = useAuthStore(state => state.user?.role === "admin");
   const [reviewingCodes, setReviewingCodes] = useState(false);
   useTabPageAdapter();
@@ -181,11 +185,11 @@ export default function QuotationManagementPage() {
       render: (_value, record) => (
         <Space size={0}>
           <Button type="text" size="small" icon={<EyeOutlined />} onClick={() => void openDetail(record.id)} title="查看报价" />
-          <Button type="text" size="small" icon={<EditOutlined />} onClick={() => editQuotation(record)} title="编辑报价" />
-          <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copyQuotation(record)} title="复制为新报价" />
-          <Popconfirm title="删除后无法在报价管理中恢复，确定继续？" onConfirm={() => void deleteQuotation(record.id)} okText="删除" cancelText="取消">
+          <Button type="text" size="small" disabled={!hasAccess(viewer,record.market)} icon={<EditOutlined />} onClick={() => editQuotation(record)} title="编辑报价" />
+          <Button type="text" size="small" disabled={!hasAccess(viewer,record.market)} icon={<CopyOutlined />} onClick={() => copyQuotation(record)} title="复制为新报价" />
+          {canDelete && <Popconfirm title="删除后无法在报价管理中恢复，确定继续？" onConfirm={() => void deleteQuotation(record.id)} okText="删除" cancelText="取消">
             <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除报价" />
-          </Popconfirm>
+          </Popconfirm>}
         </Space>
       ),
     },
@@ -275,6 +279,7 @@ export default function QuotationManagementPage() {
 
 function QuotationDetailDrawer({ record, onClose, onEdit, onCopy }: { record: ManagedQuotation | null; onClose: () => void; onEdit: (record: ManagedQuotation) => void; onCopy: (record: ManagedQuotation) => void }) {
   const tab = useTabPage();
+  const viewer = useAuthStore(state=>state.user);
   const quotation = record?.quotation;
   const productColumns: ColumnsType<Product> = [
     {
@@ -315,7 +320,7 @@ function QuotationDetailDrawer({ record, onClose, onEdit, onCopy }: { record: Ma
       open={Boolean(record)}
       onClose={onClose}
       size={960}
-      extra={record ? (
+      extra={record && hasAccess(viewer,record.market) ? (
         <Space>
           <Button icon={<CopyOutlined />} onClick={() => onCopy(record)}>复制报价</Button>
           <Button type="primary" icon={<EditOutlined />} onClick={() => onEdit(record)}>编辑报价</Button>

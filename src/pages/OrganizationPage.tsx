@@ -1,3 +1,4 @@
+import {hasAccess} from '../../server/shared/access.ts';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Empty, Modal, Select, Space, Spin, Typography } from 'antd';
 import { Link } from 'react-router-dom';
@@ -76,7 +77,7 @@ export function OrganizationPage() {
       <div className={styles.header}>
         <Typography.Title level={4} className={styles.title}>组织架构</Typography.Title>
         <Space wrap>
-          {(isAdmin || user?.permissions.includes('hr')) && <Link to="/employees">员工管理</Link>}
+          {(isAdmin || hasAccess(user,'employee_view')) && <Link to="/employees">员工管理</Link>}
           <Button size="small" onClick={refresh} loading={loading}>刷新</Button>
         </Space>
       </div>

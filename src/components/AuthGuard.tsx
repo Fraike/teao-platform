@@ -1,3 +1,5 @@
+import {refreshPermissions} from '../lib/useAccess'
+import {hasAccess} from '../../server/shared/access.ts';
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useLocation } from "react-router-dom";
 import { Spin, Result, Button } from "antd";
@@ -66,10 +68,13 @@ export function AuthGuard({ children, requireAdmin = false, permission, manageSe
       }
       if (shouldRefreshToken) void refreshAuthToken();
     };
+    const refreshOnFocus = () => { void refreshPermissions().catch(() => undefined); };
+    window.addEventListener("focus", refreshOnFocus);
     window.addEventListener("pointerdown", handleActivity);
     window.addEventListener("keydown", handleActivity);
     window.addEventListener("focus", handleActivity);
     return () => {
+      window.removeEventListener("focus", refreshOnFocus);
       window.removeEventListener("pointerdown", handleActivity);
       window.removeEventListener("keydown", handleActivity);
       window.removeEventListener("focus", handleActivity);
@@ -98,7 +103,7 @@ export function AuthGuard({ children, requireAdmin = false, permission, manageSe
     return <Navigate to="/" replace />;
   }
 
-  if (permission && !user.permissions?.includes(permission) && user.role !== "admin") {
+  if (permission && !hasAccess(user,permission) && user.role !== "admin") {
     return (
       <Result
         status="403"

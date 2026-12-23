@@ -29,6 +29,6 @@ export function registerOrganizationRoutes(app: Express) {
   app.get(`${base}/settings`, jwtAuth, adminAuth, respond(() => ({
     people: organization.people(), reconciliation: organization.reconcile(),
   })));
-  app.get(`${base}/wecom-bindings`, jwtAuth, requirePermission('hr'), respond(() => organization.bindings()));
+  app.get(`${base}/wecom-bindings`, jwtAuth, requirePermission('employee_view'), respond(() => organization.bindings()));
   app.put(`${base}/employee-link`, jwtAuth, adminAuth, respond(req => organization.link(req.body?.employeeNo, req.body?.userId)));
 }

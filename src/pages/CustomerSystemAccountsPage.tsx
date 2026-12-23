@@ -1,3 +1,4 @@
+import {useAccess} from '../lib/useAccess';
 import { useCallback, useEffect, useState } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Input, Space, Table, Typography } from 'antd';
@@ -45,13 +46,14 @@ function accountDisplayName(value: string): string {
 }
 
 export function CustomerSystemAccountsPage() {
+  const passwords = useAccess('customer_password');
   const { active } = useTabPage();
   const user = useAuthStore(state => state.user);
   if (!active || !user || (user.role !== 'admin' && !user.permissions.includes(CUSTOMER_ACCOUNT_PERMISSION))) return null;
-  return <CustomerAccountContent key={`${user.id}:${user.role}`} admin={user.role === 'admin'} />;
+  return <CustomerAccountContent key={`${user.id}:${user.role}:${passwords}`} canReveal={passwords} admin={user.role === 'admin'} />;
 }
 
-function CustomerAccountContent({ admin }: { admin: boolean }) {
+function CustomerAccountContent({ admin, canReveal }: { admin: boolean; canReveal: boolean }) {
   const [accounts, setAccounts] = useState<CustomerAccount[] | null>(null);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -205,7 +207,7 @@ function CustomerAccountContent({ admin }: { admin: boolean }) {
     .filter(account => account.hasPassword !== false)
     .map(({ id, revision }) => [id, revision]));
   useEffect(() => {
-    if (!foreground || requestKey === '[]') return;
+    if (!canReveal || !foreground || requestKey === '[]') return;
     const controller = new AbortController();
     const ids = (JSON.parse(requestKey) as [string, number][]).map(([id]) => id);
     const requests = [];
@@ -224,7 +226,7 @@ function CustomerAccountContent({ admin }: { admin: boolean }) {
       else setPasswords({ key: requestKey, data: null });
     });
     return () => controller.abort();
-  }, [foreground, requestKey, handleAccessError]);
+  }, [canReveal, foreground, requestKey, handleAccessError]);
 
   const displayed = draft?.account.id === newRowId ? [blankAccount, ...visible]
     : draft && !visible.some(row => row.id === draft.account.id) ? [draft.account, ...visible] : visible;
@@ -258,7 +260,7 @@ function CustomerAccountContent({ admin }: { admin: boolean }) {
       const note = lines.filter(line => line !== supplementalNote && !/^(系统\/平台|条目类型)[:：]/.test(line)).join('\n').trim();
       return <div>
         <span className={styles.username}>{note || (lines.includes(supplementalNote) ? '' : '—')}</span>
-        {lines.includes(supplementalNote) && <div><Button type="link" className={styles.inlineButton}
+        {canReveal && lines.includes(supplementalNote) && <div><Button type="link" className={styles.inlineButton}
           disabled={!!draft} onClick={() => setDialog({ type: 'supplemental', account })}>附加凭据</Button></div>}
       </div>;
     }) },

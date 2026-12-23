@@ -37,10 +37,10 @@ export function registerCustomerAccountRoutes(app: Express) {
   });
   router.use(jwtAuth, requirePermission(CUSTOMER_ACCOUNT_PERMISSION));
   router.get('/', (_req, res) => { res.json({ data: listCustomerAccounts() }); });
-  router.post('/passwords', json, (req, res) => {
+  router.post('/passwords', requirePermission('customer_password'), json, (req, res) => {
     res.type('json').end(JSON.stringify({ data: revealCustomerAccountPasswords(req.body?.ids) }));
   });
-  router.post('/:id/reveal', (req, res) => {
+  router.post('/:id/reveal', requirePermission('customer_password'), (req, res) => {
     // Avoid generating an ETag derived from the password response.
     res.type('json').end(JSON.stringify({ data: revealCustomerAccountPassword(req.params.id) }));
   });
@@ -50,7 +50,7 @@ export function registerCustomerAccountRoutes(app: Express) {
   router.put('/:id/password', adminAuth, json, (req, res) => {
     res.json({ data: changeCustomerAccountPassword(req.params.id, req.body, actorOf(req)) });
   });
-  router.post('/:id/supplemental-passwords', (req, res) => {
+  router.post('/:id/supplemental-passwords', requirePermission('customer_password'), (req, res) => {
     res.type('json').end(JSON.stringify({ data: readSupplementalCustomerCredentials(req.params.id) }));
   });
   router.post('/:id/source', adminAuth, (req, res) => {

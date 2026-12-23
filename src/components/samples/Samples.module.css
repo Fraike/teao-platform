@@ -9,7 +9,7 @@
 .controls { min-width: 0; }
 .controls > :global(.ant-card-body) { padding: 14px 16px; }
 .filterBar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
-.primaryFilters { display: grid; grid-template-columns: minmax(0, 264px) minmax(0, 224px) minmax(0, 148px); gap: 12px; align-items: end; }
+.primaryFilters { display: grid; grid-template-columns: minmax(0, 480px) minmax(148px, 224px) minmax(112px, 148px); gap: 12px; align-items: end; }
 .advancedFilters { display: grid; grid-template-columns: minmax(0, 136px) minmax(0, 210px) minmax(0, 156px) minmax(0, 304px);
   gap: 12px; align-items: end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ant-color-border-secondary, #e7ebf0); }
 .advancedFilters[hidden] { display: none; }
@@ -62,7 +62,14 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 .requestItem { margin-block: 6px; padding: 5px 9px 0; border: 1px solid var(--ant-color-border-secondary, #e7ebf0);
   border-radius: 8px; background: var(--ant-color-fill-quaternary, #f8fafc); }
 .requestItemRow :global(.ant-input-number) { width: 100%; }
-.sampleItemActions { display: flex; justify-content: flex-end; }
+.sampleHeading, .sampleItemActions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sampleHeading { min-height: 24px; margin-bottom: 4px; color: var(--ant-color-primary, #1677ff); }
+.sampleItemActions { padding: 10px 12px; border-radius: 8px; background: var(--ant-color-primary-bg, #e6f4ff);
+  color: var(--ant-color-primary-text, #0958d9); font-size: 13px; }
+.sampleItemActions > button { flex-shrink: 0; }
+@media (max-width: 575px) {
+  .sampleItemActions { flex-direction: column; align-items: stretch; }
+}
 .requestActions { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 8px;
   padding-block: 6px 2px; background: var(--ant-color-bg-container, #fff); }
 .flowCard { position: sticky; top: 0; }
@@ -86,8 +93,7 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 .mobileFlow summary { cursor: pointer; font-weight: 500; width: fit-content; padding: 6px 0; }
 
 @container (min-width: 570px) {
-  .requestItemRow { grid-template-columns: minmax(128px, 1.3fr) minmax(135px, 1fr) minmax(64px, .48fr) auto; }
-  .requestItemRow > button { align-self: end; margin-block-end: 6px; }
+  .requestItemRow { grid-template-columns: minmax(128px, 1.3fr) minmax(135px, 1fr) minmax(64px, .48fr); }
 }
 @container (min-width: 660px) {
   .customerGrid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) repeat(2, minmax(154px, .9fr)); }
@@ -108,6 +114,7 @@ details[open] > .resendSummary { margin-bottom: 8px; }
   .controls > :global(.ant-card-body) { padding: 12px; }
   .filterBar, .advancedFilters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .primaryFilters { display: contents; }
+  .primaryFilters > :first-child { grid-column: 1 / -1; }
   .filterBar > button { justify-self: start; }
   .advancedFilters > :last-child { grid-column: 1 / -1; }
   .listPanel { padding-inline: 6px; }
@@ -141,14 +148,45 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 .registration .requestItemRow :global(.ant-space-compact) { flex: 1; min-width: 0; }
 .registration .requestItemRow :global(.ant-select) { min-width: 104px; }
 .registration .requestItemRow :global(.ant-checkbox-wrapper) { white-space: nowrap; }
-.registration .requestItemRow > button { align-self: start; margin-top: 25px; }
 @container (min-width: 660px) {
-  .registration .requestItemRow { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.15fr) minmax(82px, .4fr) auto; }
+  .registration .requestItemRow { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.15fr) minmax(82px, .4fr); }
   .registration .requestItemRow :global(.ant-form-item-control-input-content):has(:global(.ant-checkbox-wrapper)) {
     display: flex; align-items: center; gap: 10px;
   }
 }
 @container (max-width: 659px) {
   .registration .requestItemRow, .registration .grid { grid-template-columns: minmax(0, 1fr); }
-  .registration .requestItemRow > button { justify-self: end; margin-top: 0; }
 }
+
+.imagePreview {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-block: 6px 12px;
+  padding: 10px;
+  border: 1px solid var(--ant-color-border-secondary, #e7ebf0);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container, #fff);
+  overflow-wrap: anywhere;
+}
+.imagePreview .picture { display: grid; justify-items: center; gap: 4px; }
+.imagePreview :global(.ant-image-img) { object-fit: contain; }
+.imagePreview :global(.ant-alert) { padding: 8px 10px; }
+.imagePreview :global(.ant-alert + .ant-alert) { margin-top: 6px; }
+.grid > .imagePreview { order: 1; }
+@media (max-width: 480px) {
+  .imagePreview { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}
+.waybill { display: flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.waybill:not(:empty) { margin-top: 4px; }
+.waybill > span { font-size: 13px; color: var(--ant-color-text-secondary, #526073); overflow-wrap: anywhere; }
+.waybillExample { width: min(260px, 74vw); font-size: 13px; color: var(--ant-color-text-secondary, #526073); }
+.exampleCard { padding: 12px; border-radius: 8px; margin-bottom: 8px; color: white;
+  background: linear-gradient(165deg, #151b25 56%, #b01b2c); }
+.exampleCard > div { background: white; color: #17202e; border-radius: 5px; margin-top: 10px; padding: 10px; }
+.exampleRoute { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 600;
+  margin-top: 8px; padding-top: 10px; border-top: 1px solid #e8edf3; }
+.exampleRoute small { display: block; font-size: 13px; font-weight: 400; color: #556274; }
+.exampleRoute span:last-child { text-align: right; }

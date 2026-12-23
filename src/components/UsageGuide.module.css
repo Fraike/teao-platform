@@ -1,0 +1,5 @@
+.content { max-height: calc(100dvh - 140px); overflow-y: auto; padding-right: 4px; }
+.content h3 { font-size: 15px; margin: 16px 0 10px; }
+.contact { background: #edf6ff; color: #164c80; border-radius: 8px; padding: 12px; line-height: 1.8; }
+.person { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }
+.person > button { padding-inline: 0; }

@@ -1,3 +1,4 @@
+import {hasAccess} from '../shared/access.ts';
 import jwt from "jsonwebtoken";
 import { hasProductionImportAccess, getTokenSessionUser } from "../services/users.js";
 
@@ -29,7 +30,7 @@ export function adminAuth(req, res, next) {
 
 export function requirePermission(permission) {
   return (req, res, next) => {
-    if (req.user?.role === "admin" || req.user?.permissions?.includes(permission)) {
+    if (req.user?.role === "admin" || hasAccess(req.user,permission)) {
       return next();
     }
     return res.status(403).json({ error: "无权限" });
@@ -38,7 +39,7 @@ export function requirePermission(permission) {
 
 export function requireAnyPermission(permissions) {
   return (req, res, next) => {
-    if (req.user?.role === "admin" || permissions.some((permission) => req.user?.permissions?.includes(permission))) {
+    if (req.user?.role === "admin" || permissions.some((permission) => hasAccess(req.user,permission))) {
       return next();
     }
     return res.status(403).json({ error: "无权限" });

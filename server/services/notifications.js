@@ -1,3 +1,4 @@
+import { accountRole } from "../shared/access.ts";
 import { listWecomFailures } from "./wecom-delivery-alerts.ts";
 import { initDB, listCategories, listPendingStandardNotifications } from "./standard-store.js";
 import { listPasswordRecoveryRequests, listPendingRegistrations } from "./users.js";
@@ -32,11 +33,11 @@ export function listNotificationsPage(user) {
       link: identity.link,
     };
   });
-  const recoveries = user.role === "admin" ? listPasswordRecoveryRequests().map(item => ({
+  const recoveries = accountRole(user) !== "user" ? listPasswordRecoveryRequests(user).map(item => ({
     id: `password_recovery:${item.id}`, type: "password_recovery", title: "密码找回待审核",
     description: `${item.name} · ${item.username}`, time: item.requestedAt, link: "/admin",
   })) : [];
-  const registrations = user.role === "admin" ? listPendingRegistrations().map(item => ({
+  const registrations = accountRole(user) !== "user" ? listPendingRegistrations().map(item => ({
     id: `user_registration:${item.id}`, type: "user_registration", title: "新用户待审核",
     description: `${item.name} · ${item.username}`, time: item.createdAt, link: "/admin",
   })) : [];

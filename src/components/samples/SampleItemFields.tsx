@@ -1,5 +1,5 @@
 import { isRandomTorque, randomTorque, validMeasurement } from '../../../server/shared/sample-torque.ts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { SampleItem, SampleProduct } from '../../types/samples';
@@ -53,7 +53,7 @@ function SampleProductField({ index, id, onChange, catalog, catalogError, techni
   }
   return <><SampleProductPicker id={id} item={item ?? { model: '' }} onModel={setModel} onPick={pick} autoMatch={!production && firstUnmatched}
     catalog={catalog} catalogError={catalogError} />
-    {candidates.length > 1 ? <Select aria-label="确认制作商品" placeholder="确认制作商品" value={item?.productId}
+    {candidates.length > 1 ? <Select id={id + "_variant"} aria-label="确认制作商品" placeholder="确认制作商品" value={item?.productId}
       options={candidates.map(product => ({ value: product.id, label: product.number + ' · ' + product.name }))}
       onChange={productId => pick(candidates.find(product => product.id === productId))} /> :
       technical && item?.productName && <Typography.Text type="secondary">{item.productName} · {item.productNumber}</Typography.Text>}</>;
@@ -118,6 +118,7 @@ function ActualTorqueField({ index }: { index: number }) {
 
 export function SampleItemFields({ mode, registration, requireQuantity }: Props) {
   const production = mode === 'production';
+  const addedIndex = useRef<number | null>(null);
   const [catalog, setCatalog] = useState<SampleModelOption[]>();
   const [catalogError, setCatalogError] = useState(false);
   useEffect(() => {
@@ -131,7 +132,17 @@ export function SampleItemFields({ mode, registration, requireQuantity }: Props)
   return <Form.List name="items" rules={[{ validator: (_, rows: unknown[]) =>
     rows?.length && rows.length <= 40 ? Promise.resolve() : Promise.reject(new Error('请填写 1–40 行样品明细')) }]}>
     {(fields, { add, remove }, { errors }) => <>
-      {fields.map(({ key, name }) => <div key={key} className={mode === 'request' ? styles.requestItem : styles.item}>
+      {fields.map(({ key, name }) => <div key={key} className={mode === 'request' ? styles.requestItem : styles.item}
+        ref={node => {
+          if (!node || addedIndex.current !== name) return;
+          addedIndex.current = null;
+          node.scrollIntoView?.({ block: 'center' });
+        }}>
+        {mode === 'request' && <div className={styles.sampleHeading}>
+          <strong>样品 {name + 1}</strong>
+          {fields.length > 1 && <Button type="link" size="small" danger aria-label={'移除第' + (name + 1) + '项明细'}
+            onClick={() => remove(name)}>移除</Button>}
+        </div>}
         <div className={mode === 'request' ? styles.requestItemRow : styles.itemRow}>
           <Form.Item name={[name, 'model']} label="需求型号" rules={[{ required: true, whitespace: true }]}>
             <SampleProductField production={production} index={name} catalog={catalog} catalogError={catalogError} technical={mode === 'technical'} />
@@ -143,7 +154,7 @@ export function SampleItemFields({ mode, registration, requireQuantity }: Props)
             rules={production || requireQuantity ? [{ required: true, message: '请填写数量' }] : undefined}>
             <InputNumber min={1} precision={0} />
           </Form.Item>
-          {!production && fields.length > 1 && <Button type="link" danger aria-label={'移除第' + (name + 1) + '项明细'}
+          {mode === 'technical' && fields.length > 1 && <Button type="link" danger aria-label={'移除第' + (name + 1) + '项明细'}
             onClick={() => remove(name)}>移除</Button>}
         </div>
         {!production && <>
@@ -172,11 +183,12 @@ export function SampleItemFields({ mode, registration, requireQuantity }: Props)
         </Card>}
       </div>)}
       <Form.ErrorList errors={errors} />
-      {!production && <div className={mode === 'request' ? styles.sampleItemActions : undefined}>
-        <Button size={mode === 'request' ? 'small' : 'middle'} type={mode === 'request' ? 'dashed' : 'default'}
-          icon={mode === 'request' ? <PlusOutlined /> : undefined} onClick={() => add({})}
-          disabled={fields.length >= 40}>新增样品</Button>
+      {mode === 'request' && <div className={styles.sampleItemActions}>
+        <span>{fields.length >= 40 ? '每张单最多可添加 40 款样品。' : '还有其他型号或扭矩？点击「新增样品」，在同一张单里继续添加。'}</span>
+        <Button type="primary" icon={<PlusOutlined />} disabled={fields.length >= 40}
+          onClick={() => { addedIndex.current = fields.length; add({}); }}>新增样品</Button>
       </div>}
+      {mode === 'technical' && <Button onClick={() => add({})} disabled={fields.length >= 40}>新增样品</Button>}
     </>}
   </Form.List>;
 }

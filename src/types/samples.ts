@@ -119,6 +119,7 @@ export interface SampleListItemSummary {
   quantity?: number | string;
 }
 export interface SampleListRow {
+  trackingNo?: string;
   contact?: Pick<SampleRecipient, 'name' | 'address' | 'phone'>;
   id: string;
   myTask?: boolean;

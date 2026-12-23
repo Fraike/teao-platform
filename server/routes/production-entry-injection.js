@@ -13,7 +13,7 @@ import {
 initDB();
 
 export function registerProductionEntryInjectionRoutes(app) {
-  app.get("/api/production/injection/entries", jwtAuth, requirePermission("production"), (req, res) => {
+  app.get("/api/production/injection/entries", jwtAuth, requirePermission("injection"), (req, res) => {
     try {
       const { dateFrom, dateTo, machine, product, batchNo, search, limit, offset } = req.query;
       if (batchNo !== undefined && typeof batchNo !== "string") return res.status(400).json({ error: "批号参数格式错误" });
@@ -28,7 +28,7 @@ export function registerProductionEntryInjectionRoutes(app) {
     } catch (err) { res.status(500).json({ error: "查询失败", detail: err.message }); }
   });
 
-  app.post("/api/production/injection/entries", jwtAuth, requirePermission("production"), (req, res) => {
+  app.post("/api/production/injection/entries", jwtAuth, requirePermission("injection"), (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -38,13 +38,13 @@ export function registerProductionEntryInjectionRoutes(app) {
     } catch (err) { res.status(err.status || 500).json({ error: err.message || "新增失败" }); }
   });
 
-  app.post("/api/production/injection/entries/import/preview", jwtAuth, requireProductionImport, (req, res) => {
+  app.post("/api/production/injection/entries/import/preview", jwtAuth, requirePermission("injection"), requirePermission("injection_import"), requireProductionImport, (req, res) => {
     try {
       res.json({ ok: true, data: previewProductionImport("injection", req.body?.records, req.user.id) });
     } catch (err) { res.status(err.status || 500).json({ error: err.message || "预览失败" }); }
   });
 
-  app.post("/api/production/injection/entries/import", jwtAuth, requireProductionImport, async (req, res) => {
+  app.post("/api/production/injection/entries/import", jwtAuth, requirePermission("injection"), requirePermission("injection_import"), requireProductionImport, async (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -56,7 +56,7 @@ export function registerProductionEntryInjectionRoutes(app) {
     }
   });
 
-  app.get("/api/production/injection/entries/export", jwtAuth, requirePermission("production"), (req, res) => {
+  app.get("/api/production/injection/entries/export", jwtAuth, requirePermission("injection"), requirePermission("injection_export"), (req, res) => {
     try {
       const { dateFrom, dateTo, machine, product, batchNo, search } = req.query;
       if (batchNo !== undefined && typeof batchNo !== "string") return res.status(400).json({ error: "批号参数格式错误" });
@@ -67,7 +67,7 @@ export function registerProductionEntryInjectionRoutes(app) {
     }
   });
 
-  app.put("/api/production/injection/entries/:id", jwtAuth, requirePermission("production"), (req, res) => {
+  app.put("/api/production/injection/entries/:id", jwtAuth, requirePermission("injection"), (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -78,7 +78,7 @@ export function registerProductionEntryInjectionRoutes(app) {
     } catch (err) { res.status(err.status || 500).json({ error: err.status ? err.message : "更新失败", detail: err.status ? undefined : err.message }); }
   });
 
-  app.delete("/api/production/injection/entries/:id", jwtAuth, requirePermission("production"), (req, res) => {
+  app.delete("/api/production/injection/entries/:id", jwtAuth, requirePermission("injection"), requirePermission("injection_delete"), (req, res) => {
     try {
       const resolveActor = createProductionActorResolver();
       const user = getProductionActorName(req.user, resolveActor);
@@ -88,7 +88,7 @@ export function registerProductionEntryInjectionRoutes(app) {
     } catch (err) { res.status(500).json({ error: "删除失败", detail: err.message }); }
   });
 
-  app.get("/api/production/injection/entries/:id/history", jwtAuth, requirePermission("production"), (req, res) => {
+  app.get("/api/production/injection/entries/:id/history", jwtAuth, requirePermission("injection"), (req, res) => {
     try {
       const history = getHistory("injection", parseInt(req.params.id, 10));
       const resolveActor = createProductionActorResolver();

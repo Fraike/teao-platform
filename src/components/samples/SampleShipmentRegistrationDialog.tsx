@@ -1,6 +1,6 @@
+import { SampleTrackingField } from './SampleTrackingField';
 import { useState } from 'react';
 import { Alert, Form, Input, Modal, Select } from 'antd';
-import { normalizeSampleTrackingNo, SAMPLE_TRACKING_PATTERN } from '../../../server/shared/sample-access.ts';
 import { isApiError } from '../../lib/api';
 import { sampleError, samplesApi } from '../../lib/samples';
 import type { SampleDetail, SamplePerson, SampleShipmentRegistration } from '../../types/samples';
@@ -57,10 +57,7 @@ export function SampleShipmentRegistrationDialog({ people, onClose, onSaved, exi
           <Form.Item name="shippedOn" label="实际寄出日期" rules={[{ required: true, message: '请选择实际寄出日期' }]}>
             <SampleDatePicker maxDate={today} />
           </Form.Item>
-          <Form.Item name="trackingNo" label="顺丰单号" rules={[{
-            validator: (_, value?: string) => !value?.trim() || SAMPLE_TRACKING_PATTERN.test(normalizeSampleTrackingNo(value))
-              ? Promise.resolve() : Promise.reject(new Error('顺丰单号须为 SF 加 13 位数字，或 12 位纯数字')),
-          }]}><Input maxLength={120} /></Form.Item>
+          <SampleTrackingField mode="registration" original={existing?.registrationTrackingNo} />
         </div>
         <Form.Item name="note" label="工程备注"><Input.TextArea autoSize maxLength={2000} placeholder="选填" /></Form.Item>
       </section>

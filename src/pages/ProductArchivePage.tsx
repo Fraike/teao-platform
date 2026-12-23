@@ -1,3 +1,4 @@
+import {hasAccess} from '../../server/shared/access.ts'
 import { useIsMobile } from '../lib/useIsMobile';
 import { FinishedProductModels } from '../components/FinishedProductModels';
 import {ProductDrawingGuide} from '../components/ProductDrawingGuide';
@@ -36,7 +37,7 @@ export function ProductArchivePage() {
 
   const [checkedAt, setCheckedAt] = useTabState('products:checkedAt',() => Date.now());
   const user = useAuthStore(s => s.user);
-  const canSync = user?.role === 'admin' || user?.permissions.some(p => ['basic_data', 'product_drawing_manage'].includes(p));
+  const canSync = user?.role === 'admin' || hasAccess(user,'catalog_sync');
   const load = useCallback(async (signal?: AbortSignal) => {
     try { const response = await api.get<ProductListResponse>('/api/products', { signal }); if (!signal?.aborted) { setResult(response); setError(''); setCheckedAt(Date.now()); } }
     catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : '商品资料加载失败'); }

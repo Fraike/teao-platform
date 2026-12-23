@@ -15,7 +15,7 @@ import { StandardUsageGuide } from "../components/standard/StandardUsageGuide";
 import { StandardDraftActionButton } from "../components/standard/StandardDraftActionButton";
 import { getStandardDraftAction } from "../lib/standardDraftActions";
 import { StandardRemindButton } from "../components/standard/StandardRemindButton";
-import { createRef, lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { createRef, lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Select, Tag, Typography, Empty, message, Space, Tooltip, Popover, Modal } from "antd";
 import type { InputRef } from "antd";
 import { StandardCategoryTabs } from "../components/standard/StandardCategoryTabs";
@@ -117,6 +117,7 @@ const StandardPrintModal = lazy(() => import("../components/standard/StandardPri
 
 function ProductStandardPageContent() {
   const isMobile = useIsMobile();
+  const [mobilePanel, setMobilePanel] = useState<"filters" | "more" | null>(null);
   const tab=useTabPageSession();
   const user = useAuthStore((s) => s.user);
   const currentUserId = user?.id;
@@ -729,26 +730,40 @@ function ProductStandardPageContent() {
     openDetail(item.id);
   };
 
+  const printButton = <Tooltip title={globalSearch ? "请回到分类浏览后导出或打印" : visibleStatus === "deleted" ? "删除归档仅供追溯，请通过变更历史查看完整参数" : undefined}>
+            <span><Button size="small" icon={<PrinterOutlined />} disabled={globalSearch || loading || !categories.length || visibleStatus === "deleted"} onClick={() => setPrintOpen(true)}>导出 / 打印</Button></span>
+          </Tooltip>;
+
   return (
     <div ref={pageRoot} className={styles.container}>
-      <div className={styles.header}>
-        <Title level={4} className={styles.title}>产品标准</Title>
-        <StandardUsageGuide />
-        <div className={styles.notes}>
-          <span>{maintenanceEnabled ? <Tag color="gold">校对模式已开启</Tag> : "审核后发布"}</span>
-          <span>文件编码：TA-WI-ZP-10</span>
-          <span className={styles.timeBadge}>数据更新时间：<strong>{lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString("zh-CN", { hour12: false }) : "—"}</strong></span>
-          <span className={styles.timeBadge}>上次刷新：<strong>{refreshedAt ? new Date(refreshedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "—"}</strong></span>
-          {!globalSearch && STANDARD_CATEGORY_NOTES[activeCategory] && <span>{STANDARD_CATEGORY_NOTES[activeCategory]}</span>}
+      {isMobile ? (maintenanceEnabled && <div><Tag color="gold">校对模式已开启</Tag></div>) : (
+        <div className={styles.header}>
+          <Title level={4} className={styles.title}>产品标准</Title>
+          <StandardUsageGuide />
+          <div className={styles.notes}>
+            <span>{maintenanceEnabled ? <Tag color="gold">校对模式已开启</Tag> : "审核后发布"}</span>
+            <span>文件编码：TA-WI-ZP-10</span>
+            <span className={styles.timeBadge}>数据更新时间：<strong>{lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString("zh-CN", { hour12: false }) : "—"}</strong></span>
+            <span className={styles.timeBadge}>上次刷新：<strong>{refreshedAt ? new Date(refreshedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "—"}</strong></span>
+            {!globalSearch && STANDARD_CATEGORY_NOTES[activeCategory] && <span>{STANDARD_CATEGORY_NOTES[activeCategory]}</span>}
+          </div>
         </div>
-      </div>
-
-
+      )}
       {pendingDrawer?.scope === authScope && <StandardPendingReviewDrawer key={`${authScope}:${pendingDrawer.category}`}
         open category={pendingDrawer.category} scope={authScope} version={pendingData?.version ?? ""} admin={isAdmin}
         onClose={() => setPendingDrawer(null)} onOpen={openPendingProduct} />}
 
-      <StandardCategoryTabs
+      {isMobile ? <div className={styles.mobileNav}>
+        <Select aria-label="选择产品分类" className={styles.mobileCategory}
+          value={globalSearch ? undefined : activeCategory || undefined} placeholder={globalSearch ? "全部分类" : "选择分类"}
+          options={categories.map(category => ({ value: category.key, label: category.name }))}
+          onChange={selectCategory} />
+        {pendingError ? <Button danger onClick={() => void refreshPending("", true)}>重试待审</Button>
+          : Boolean(pendingData?.overallTotal) && <Button onClick={() => setPendingDrawer({ scope: authScope, category: "" })}>
+            待审 {pendingData?.overallTotal}
+          </Button>}
+        <StandardUsageGuide />
+      </div> : <StandardCategoryTabs
         categories={categories}
         activeKey={globalSearch ? "" : activeCategory}
         onChange={selectCategory}
@@ -756,33 +771,40 @@ function ProductStandardPageContent() {
         extra={pendingError || pendingData?.overallTotal ? <StandardPendingOverview data={pendingData} loading={pendingLoading} error={pendingError} admin={isAdmin}
           onRetry={() => void refreshPending("", true)} onOpen={openPendingProduct}
           onViewAll={(category = "") => setPendingDrawer({ scope: authScope, category })} /> : undefined}
-      />
+      />}
 
-      <div className={styles.toolbar}>
+      <div className={styles.toolbar} data-mobile={isMobile || undefined}>
         <div className={styles.headerActions}>
           {canEdit && <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增标准</Button>}
           <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => {
             setDrawingRefresh(value => value + 1);
             void fetchData();
           }}>刷新</Button>
-          <Tooltip title={globalSearch ? "请回到分类浏览后导出或打印" : visibleStatus === "deleted" ? "删除归档仅供追溯，请通过变更历史查看完整参数" : undefined}>
-            <span><Button size="small" icon={<PrinterOutlined />} disabled={globalSearch || loading || !categories.length || visibleStatus === "deleted"} onClick={() => setPrintOpen(true)}>导出 / 打印</Button></span>
-          </Tooltip>
+          {isMobile && <>
+            <Button aria-expanded={mobilePanel === "filters"} size="small"
+              type={mobilePanel === "filters" || visibleStatus !== "all" || activeType !== "all" ? "primary" : "default"}
+              onClick={() => setMobilePanel(mobilePanel === "filters" ? null : "filters")}>筛选</Button>
+            <Button aria-expanded={mobilePanel === "more"} size="small"
+              onClick={() => setMobilePanel(mobilePanel === "more" ? null : "more")}>更多</Button>
+          </>}
+          {!isMobile && printButton}
         </div>
-        <Select
-          size="small"
-          className={styles.filterSelect}
-          value={visibleStatus}
-          onChange={(value) => { setLocationTarget(null); setActiveStatus(value); setSearchPage(1); }}
-          options={isAdmin ? [...STATUS_OPTIONS, { value: "deleted", label: "已删除（归档）" }] : STATUS_OPTIONS}
-        />
-        <Select
-          size="small"
-          className={styles.filterSelect}
-          value={activeType}
-          onChange={(value) => { setLocationTarget(null); setActiveType(value); setSearchPage(1); }}
-          options={TYPE_OPTIONS}
-        />
+        {(!isMobile || mobilePanel === "filters") && <>
+          <Select
+            size="small"
+            className={styles.filterSelect}
+            value={visibleStatus}
+            onChange={(value) => { setLocationTarget(null); setActiveStatus(value); setSearchPage(1); }}
+            options={isAdmin ? [...STATUS_OPTIONS, { value: "deleted", label: "已删除（归档）" }] : STATUS_OPTIONS}
+          />
+          <Select
+            size="small"
+            className={styles.filterSelect}
+            value={activeType}
+            onChange={(value) => { setLocationTarget(null); setActiveType(value); setSearchPage(1); }}
+            options={TYPE_OPTIONS}
+          />
+        </>}
         <StandardFilterInput
           size="small"
           className={styles.searchInput}
@@ -794,13 +816,14 @@ function ProductStandardPageContent() {
           resetVersion={resetVersion + searchResetVersion}
           onApply={applyFilters.search}
         />
-        <Button className={styles.resetFilterButton} size="small" onClick={resetFilters} icon={<ClearOutlined />}>
+        {(!isMobile || mobilePanel === "filters") && <Button className={styles.resetFilterButton} size="small" onClick={resetFilters} icon={<ClearOutlined />}>
           重置筛选
-        </Button>
-        <div className={styles.standardStats}>
+        </Button>}
+        {(!isMobile || mobilePanel === "more") && <div className={styles.standardStats}>
+          {isMobile && printButton}
           <StandardMissingDrawings key={authScope} refreshKey={drawingRefresh} ready={standardsScope === authScope && Boolean(refreshedAt)} />
-          <div className={styles.standardCount}>{globalSearch && <Tag color="blue">全部分类</Tag>}标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>
-        </div>
+          {!isMobile && <div className={styles.standardCount}>{globalSearch && <Tag color="blue">全部分类</Tag>}标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>}
+        </div>}
       </div>
 
       <div className={styles.tableWrap} data-cord={activeCategoryObj?.key === "air_pull_cord" || undefined} data-table-height-boundary>
@@ -808,6 +831,7 @@ function ProductStandardPageContent() {
         <ResponsiveTable
           columns={columns}
           loading={loading}
+          showHeader={!isMobile}
           fitViewport={!isMobile}
           bottomScrollbar={!isMobile && !virtualTable && activeCategoryObj?.key === "air_pull_cord"}
           virtual={!isMobile && virtualTable}

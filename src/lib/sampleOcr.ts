@@ -1,6 +1,9 @@
 import type { Worker as TextWorker } from 'tesseract.js';
 
+import { parseWaybill, waybillPanel } from './sampleWaybill';
+
 interface SampleOcrOptions {
+  waybill?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: number) => void;
 }
@@ -24,46 +27,133 @@ async function prepareImage(file: Blob, signal: AbortSignal) {
   }
 }
 
-export async function recognizeSampleImage(file: Blob, options: SampleOcrOptions = {}): Promise<string> {
-  if (file.type && (!file.type.startsWith('image/') || file.type === 'image/svg+xml')) {
-    throw new Error('请选择截图或照片。');
+function cardRegions(canvas: HTMLCanvasElement) {
+  const { width, height } = canvas;
+  const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+  const panel = waybillPanel(pixels, width, height);
+  if (!panel) return;
+  const { top: offset, left: origin, width: panelWidth, height: panelHeight } = panel;
+  function region(left: number, top: number, right: number, bottom: number, retry = false) {
+    const part = document.createElement('canvas');
+    const x = origin + Math.round(panelWidth * left), y = offset + Math.round(panelHeight * top);
+    const w = Math.round(panelWidth * (right - left)), h = Math.round(panelHeight * (bottom - top));
+    const scale = Math.max(1, Math.min(4, Math.round((retry ? 1200 : 880) / panelWidth)));
+    part.width = w * scale;
+    part.height = h * scale;
+    const ctx = part.getContext('2d')!;
+    ctx.imageSmoothingEnabled = retry;
+    ctx.drawImage(canvas, x, y, w, h, 0, 0, part.width, part.height);
+    if (top < .5 && !retry) return part;
+    const image = ctx.getImageData(0, 0, part.width, part.height);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const value = retry ? (image.data[i] - 150) * 2.5 : (image.data[i] - 195) * 4.25;
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = value;
+    }
+    ctx.putImageData(image, 0, 0);
+    return part;
   }
+  return {
+    number: (retry: boolean) => region(.015, .01, .98, .26, retry),
+    recipient: (retry: boolean) => region(.625, .67, .98, .91, retry),
+  };
+}
+
+interface Session {
+  worker: Promise<TextWorker>;
+  progress?: (value: number) => void;
+  fail?: (reason: unknown) => void;
+}
+
+let spare: Session | undefined;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+
+function release(session: Session) {
+  clearTimeout(expiry);
+  if (spare) void spare.worker.then(worker => worker.terminate());
+  session.progress = session.fail = undefined;
+  spare = session;
+  expiry = setTimeout(() => {
+    spare = undefined;
+    void session.worker.then(worker => worker.terminate());
+  }, 90_000);
+}
+
+async function acquire(signal: AbortSignal): Promise<Session> {
+  const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }] = await Promise.all([
+    import('tesseract.js'),
+    import('tesseract.js/dist/worker.min.js?url&no-inline'),
+    import('tesseract.js-core/tesseract-core-lstm.wasm.js?url&no-inline'),
+  ]);
+  signal.throwIfAborted();
+  if (spare) {
+    clearTimeout(expiry);
+    const session = spare;
+    spare = undefined;
+    return session;
+  }
+  const session: Session = {
+    worker: createWorker('eng+chi_sim', OEM.LSTM_ONLY, {
+      workerPath, corePath, workerBlobURL: false,
+      langPath: import.meta.env.BASE_URL + 'assets/sample-ocr',
+      errorHandler: error => session.fail?.(error),
+      logger: event => {
+        if (event.status === 'recognizing text') session.progress?.(event.progress);
+      },
+    }),
+  };
+  return session;
+}
+
+async function readImage(engine: TextWorker, canvas: HTMLCanvasElement, options: SampleOcrOptions, signal: AbortSignal) {
+  if (options.waybill) {
+    const parts = cardRegions(canvas);
+    if (parts) {
+      let number: string | undefined;
+      for (const retry of [false, true]) {
+        const code = (await engine.recognize(parts.number(retry))).data.text;
+        signal.throwIfAborted();
+        number = parseWaybill(code).number;
+        if (number?.startsWith('SF')) break;
+      }
+      if (number?.startsWith('SF')) {
+        options.onProgress?.(.65);
+        for (const retry of [false, true]) {
+          const name = (await engine.recognize(parts.recipient(retry))).data.text.replace(/\s/g, '');
+          signal.throwIfAborted();
+          if (/^[\p{Script=Han}·*×]{2,12}$/u.test(name)) return number + '\n收件人:' + name;
+        }
+        return number;
+      }
+    }
+  }
+  return (await engine.recognize(canvas)).data.text.trim();
+}
+
+export async function recognizeSampleImage(file: Blob, options: SampleOcrOptions = {}): Promise<string> {
+  if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) throw new Error('请选择 PNG、JPEG 或 WebP 图片。');
   if (!file.size || file.size > 12 * 1024 * 1024) throw new Error('图片大小需小于 12 MB。');
   const deadline = AbortSignal.timeout(60_000);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   signal.throwIfAborted();
-  options.onProgress?.(0);
-  let worker: TextWorker | undefined;
-  let disposed = false;
+  let session: Session | undefined;
+  let reading: Promise<string> | undefined;
   let rejectJob: (reason: unknown) => void = () => {};
   const interrupted = new Promise<never>((_, reject) => { rejectJob = reject; });
   const cancel = () => rejectJob(signal.reason);
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }, image] = await Promise.race([interrupted, Promise.all([
-      import('tesseract.js'),
-      import('tesseract.js/dist/worker.min.js?url&no-inline'),
-      import('tesseract.js-core/tesseract-core-lstm.wasm.js?url&no-inline'),
-      prepareImage(file, signal),
-    ])]);
-    options.onProgress?.(0.2);
-    const preparing = createWorker('eng+chi_sim', OEM.LSTM_ONLY, {
-      workerPath, corePath, workerBlobURL: false, cacheMethod: 'none',
-      langPath: import.meta.env.BASE_URL + 'assets/sample-ocr',
-      errorHandler: rejectJob,
-      logger: event => {
-        if (!disposed && event.status === 'recognizing text') {
-          options.onProgress?.(0.35 + Math.min(event.progress, 1) * 0.65);
-        }
-      },
-    }).then(instance => {
-      if (disposed) void instance.terminate();
-      else worker = instance;
-      return instance;
-    });
-    const engine = await Promise.race([preparing, interrupted]);
-    const { data } = await Promise.race([engine.recognize(image), interrupted]);
-    const text = data.text.trim();
+    const image = await Promise.race([prepareImage(file, signal), interrupted]);
+    session = await acquire(signal);
+    signal.throwIfAborted();
+    session.fail = rejectJob;
+    if (!options.waybill) session.progress = value => options.onProgress?.(.35 + value * .6);
+    options.onProgress?.(.2);
+    const engine = await Promise.race([session.worker, interrupted]);
+    options.onProgress?.(.35);
+    reading = readImage(engine, image, options, signal);
+    const text = await Promise.race([reading, interrupted]);
+    release(session);
+    session = undefined;
     if (!text) throw new Error('未识别到文字，请换一张清晰图片或手动填写。');
     options.onProgress?.(1);
     return text;
@@ -73,8 +163,18 @@ export async function recognizeSampleImage(file: Blob, options: SampleOcrOptions
     if (error instanceof Error && /[\p{Script=Han}]/u.test(error.message)) throw error;
     throw new Error('图片识别失败，请换一张清晰图片或手动填写。', { cause: error });
   } finally {
-    disposed = true;
     signal.removeEventListener('abort', cancel);
-    await worker?.terminate();
+    if (session) {
+      const worker = session.worker;
+      session.progress = session.fail = undefined;
+      // Tesseract converts the canvas asynchronously before posting to its worker.
+      // On a replacement, let the pending post finish before disposing the worker.
+      const stop = () => { void worker.then(instance => instance.terminate(), () => {}); };
+      if (reading && options.signal?.aborted && !deadline.aborted) {
+        const fallback = setTimeout(stop, 10_000);
+        const dispose = () => { clearTimeout(fallback); stop(); };
+        void reading.then(dispose, dispose);
+      } else stop();
+    }
   }
 }

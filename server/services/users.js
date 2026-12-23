@@ -1,3 +1,7 @@
+import { rosterDepartment } from "./organization.ts";
+import { withDepartmentGroups } from "./department-groups.ts";
+import { accessState, changeAccess, initializeDepartment } from './access.ts';
+import { accountRole, canManageAccount, hasAccess } from '../shared/access.ts';
 import { ENGINEERING_CHANGE_PERMISSION } from '../shared/engineering-change-content.ts';
 import { STOCK_PERMISSION, INVENTORY_COUNT_PERMISSION } from '../shared/inventory-count-access.ts';
 import { SAMPLE_PERMISSIONS } from '../shared/sample-access.ts';
@@ -53,6 +57,10 @@ function readUsersUnsafe({ strict = false } = {}) {
     const parsed = JSON.parse(fs.readFileSync(USERS_FILE, "utf-8"));
     if (strict && !Array.isArray(parsed.users)) throw new Error("平台账号文件格式无效");
     const users = parsed.users || [];
+    // Keep group definitions and effective user grants in the same atomic file snapshot.
+    users.groups = parsed.groups ?? [];
+    if (!Array.isArray(users.groups)) throw new Error("权限组格式无效");
+    users.groups = withDepartmentGroups(users.groups);
 
     // migrate: add default permissions to users without them
     let migrated = false;
@@ -82,7 +90,11 @@ function readUsersUnsafe({ strict = false } = {}) {
 function writeUsersUnsafe(users) {
   const dir = path.dirname(USERS_FILE);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(USERS_FILE, JSON.stringify({ users }, null, 2), "utf-8");
+  const temp = USERS_FILE + "." + crypto.randomUUID() + ".tmp";
+  try {
+    fs.writeFileSync(temp, JSON.stringify({ users, groups: users.groups }, null, 2), {flag:'wx', mode:0o600});
+    fs.renameSync(temp, USERS_FILE);
+  } finally { fs.rmSync(temp, {force:true}); }
 }
 
 // Thread-safe wrappers
@@ -96,7 +108,7 @@ async function writeUsers(users) {
 
 async function withUsers(fn) {
   return userMutex.run(async () => {
-    const users = readUsersUnsafe();
+    const users = fs.existsSync(USERS_FILE) ? readUsersUnsafe({strict:true}) : [];
     const result = await fn(users);
     writeUsersUnsafe(users);
     return result;
@@ -160,7 +172,7 @@ function generateId() {
 
 export async function initDefaultAdmin() {
   await userMutex.run(async () => {
-    const users = readUsersUnsafe();
+    const users = fs.existsSync(USERS_FILE) ? readUsersUnsafe({strict:true}) : [];
     if (users.some((u) => u.role === "admin")) return;
 
     let initialPassword = "admin123";
@@ -201,7 +213,7 @@ export async function registerUser({ name, username, password }) {
       passwordHash,
       role: "user",
       status: "pending",
-      permissions: [...DEFAULT_PERMISSIONS],
+      permissions: ["access_v2"],
       wecomUserid: "",
       createdAt: new Date().toISOString(),
     };
@@ -279,6 +291,7 @@ function resolveSelfServiceTarget(users, purpose, identity, { employees, links }
   return {
     name: employee.name.trim(),
     employeeId: employee.id,
+    department: rosterDepartment(employee.department),
     employeeNo,
     wecomUserid: suggestion.userId,
     revision: JSON.stringify([employee.id, employeeNo, suggestion.userId]),
@@ -307,20 +320,15 @@ export async function completeSelfServiceAuth({ purpose, identity, proof, userna
     if (purpose === "register") {
       users.push({
         id: generateId(), name: target.name, username, passwordHash,
-        role: "user", status: "active", permissions: [...DEFAULT_PERMISSIONS],
+        role: "user", status: "active", permissions: ["access_v2"],
         wecomUserid: target.wecomUserid, passwordVersion: 0, createdAt: new Date().toISOString(),
         selfRegisteredEmployeeId: target.employeeId, selfRegisteredEmployeeNo: target.employeeNo,
       });
+      initializeDepartment(users.at(-1), users.groups, current.department);
     } else {
       applyPasswordReset(target.user, passwordHash);
     }
-    const temporary = `${USERS_FILE}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(temporary, JSON.stringify({ users }, null, 2), { flag: "wx", mode: 0o600 });
-      fs.renameSync(temporary, USERS_FILE);
-    } finally {
-      fs.rmSync(temporary, { force: true });
-    }
+    writeUsersUnsafe(users);
     return { ok: true };
   });
 }
@@ -347,7 +355,7 @@ export async function loginUser({ username, password, rememberLogin = false }) {
     const token = issueToken(user, rememberLogin === true);
     return {
       token,
-      user: { id: user.id, name: user.name, username: user.username, role: user.role, permissions: user.permissions },
+      user: { id: user.id, name: user.name, username: user.username, role: user.role, status: user.status, permissions: user.permissions },
     };
   });
 }
@@ -405,10 +413,10 @@ export function getUserById(id) {
   return { id: user.id, name: user.name, username: user.username, role: user.role, status: user.status, permissions: user.permissions || DEFAULT_PERMISSIONS, wecomUserid: user.wecomUserid || "" };
 }
 
-export function hasProductionImportAccess(id) {
+export function hasProductionImportAccess(id, department) {
   const user = getUserById(id);
-  return Boolean(user?.status === "active" && (user.role === "admin" ||
-    (user.permissions.includes("production") && user.permissions.includes("production_import"))));
+  const pages = department ? [department] : ["assembly","injection"];
+  return user?.status === "active" && pages.some(page=>hasAccess(user,page) && hasAccess(user,page+"_import"));
 }
 
 export function listUsers() {
@@ -447,6 +455,10 @@ export async function setStandardMaintainers(input, actorId) {
       if (user.role === 'admin') continue;
       user.permissions = (user.permissions || []).filter(permission => permission !== 'engineering_maintain');
       if (selected.has(user.id)) user.permissions.push('engineering_maintain');
+      if (user.access) {
+        user.access.allow = user.access.allow.filter(key => key !== 'engineering_maintain');
+        if (selected.has(user.id)) user.access.allow.push('engineering_maintain');
+      }
     }
     return standardMaintainerRoster(users);
   });
@@ -459,8 +471,8 @@ export function listPendingRegistrations() {
 
 const PASSWORD_RECOVERY_VALID_MS = 7 * 24 * 60 * 60 * 1000;
 
-export function listPasswordRecoveryRequests() {
-  return readUsersUnsafe().filter(u => u.role !== "admin" && u.status === "active" && u.passwordResetRequest)
+export function listPasswordRecoveryRequests(actor) {
+  return readUsersUnsafe().filter(u => u.role !== "admin" && u.status === "active" && u.passwordResetRequest && (!actor || canManageAccount(actor, u)))
     .map(u => ({ id: u.id, name: u.name, username: u.username, requestedAt: u.passwordResetRequest.requestedAt }));
 }
 
@@ -486,9 +498,10 @@ export async function requestUserPasswordRecovery({ name, newPassword }) {
 export async function reviewUserPasswordRecovery(id, { requestId, approve }, actorId) {
   if (typeof approve !== "boolean" || typeof requestId !== "string") return { error: "审核参数错误" };
   return withUsers(async (users) => {
-    if (!users.some(u => u.id === actorId && u.role === "admin" && u.status === "active")) return { error: "仅管理员可以审核" };
+    const actor = users.find(u => u.id === actorId);
     const user = users.find(u => u.id === id && u.role !== "admin" && u.status === "active");
-    const request = user?.passwordResetRequest;
+    if (!user || !canManageAccount(actor, user)) return { error: "仅管理员可以审核普通用户申请" };
+    const request = user.passwordResetRequest;
     if (!request || request.id !== requestId) return { error: "申请已处理或已变更，请刷新后重试" };
     if (approve && (Date.now() - Date.parse(request.requestedAt) >= PASSWORD_RECOVERY_VALID_MS || !Number.isFinite(Date.parse(request.requestedAt)) || request.passwordVersion !== (user.passwordVersion || 0))) {
       return { error: "申请已过期或账号密码已变更，请重新申请" };
@@ -536,7 +549,7 @@ export async function importUserWecomDirectory(members, getEmployees, getLinks, 
     for (const { id, userId } of changes) users.find(user => user.id === id).wecomUserid = userId;
     const temporary = `${USERS_FILE}.${crypto.randomUUID()}.tmp`;
     try {
-      fs.writeFileSync(temporary, JSON.stringify({ users }, null, 2), { flag: 'wx', mode: 0o600 });
+      fs.writeFileSync(temporary, JSON.stringify({ users, groups: users.groups }, null, 2), { flag: 'wx', mode: 0o600 });
       writeWecomDirectory(members, () => fs.renameSync(temporary, USERS_FILE));
     } finally {
       fs.rmSync(temporary, { force: true });
@@ -566,7 +579,7 @@ export async function setUserWecomUserid(id, value, employeeUpdate) {
     const temporary = `${USERS_FILE}.${crypto.randomUUID()}.tmp`;
     let rollback;
     try {
-      fs.writeFileSync(temporary, JSON.stringify({ users }, null, 2), { flag: "wx", mode: 0o600 });
+      fs.writeFileSync(temporary, JSON.stringify({ users, groups: users.groups }, null, 2), { flag: "wx", mode: 0o600 });
       rollback = employeeUpdate?.commit();
       fs.renameSync(temporary, USERS_FILE);
     } catch (error) {
@@ -585,28 +598,49 @@ function persistDeactivation(users, user, actorId, source) {
     user.status = "disabled";
     user.passwordVersion = (user.passwordVersion || 0) + 1;
     user.deactivation = { by: actorId, at: new Date().toISOString(), source };
-    const temporary = `${USERS_FILE}.${crypto.randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(temporary, JSON.stringify({ users }, null, 2), { flag: "wx", mode: 0o600 });
-      fs.renameSync(temporary, USERS_FILE);
-    } finally {
-      fs.rmSync(temporary, { force: true });
-    }
+    writeUsersUnsafe(users);
   }
   return { ok: true, accountStatus: "disabled", alreadyDisabled };
+}
+
+export function setAccountRole(actorId, targetId, { role, expectedRole, confirmSuper }) {
+  return userMutex.run(() => {
+    const users = readUsersUnsafe({ strict: true });
+    const actor = users.find(u => u.id === actorId && u.status === "active");
+    const target = users.find(u => u.id === targetId && u.status === "active");
+    if (actor?.role !== "admin" || actorId === targetId) return { error: "仅超级管理员可设置其他账号的角色", status: 403 };
+    if (!target || accountRole(target) !== expectedRole) return { error: "账号已变化，请刷新后重试", status: 409 };
+    if (!["super_admin", "manager", "user"].includes(role) || role === expectedRole) return { error: "请选择新的角色", status: 400 };
+    if (role === "super_admin" && confirmSuper !== true) return { error: "请再次确认授予超级管理员权限", status: 400 };
+
+    // Change only the reserved role flags. In particular, do not expand legacy business permissions.
+    const business = keys => keys.filter(key => !["access_view", "access_manage", "admin"].includes(key));
+    target.role = role === "super_admin" ? "admin" : "user";
+    target.permissions = business(target.permissions);
+    if (target.access) {
+      target.access.allow = business(target.access.allow);
+      target.access.deny = business(target.access.deny);
+    }
+    if (role === "manager") target.permissions.push("access_manage");
+    target.passwordVersion = (target.passwordVersion || 0) + 1;
+    delete target.passwordResetRequest;
+    writeUsersUnsafe(users);
+    return { ok: true };
+  });
 }
 
 export function disableUser(actorId, targetId) {
   return userMutex.run(() => {
     const users = readUsersUnsafe({ strict: true });
     const actor = users.find(row => row.id === actorId);
-    if (actor?.role !== "admin" || actor.status !== "active") return { error: "仅有效管理员可以停用账号", status: 403 };
+    if (accountRole(actor) === "user" || actor.status !== "active") return { error: "仅有效管理员可以停用账号", status: 403 };
     if (actorId === targetId) return { error: "不能停用当前登录的管理员账号", status: 403 };
     const target = users.find(row => row.id === targetId);
     if (!target) return { error: "用户不存在", status: 404 };
+    if (!canManageAccount(actor, target)) return { error: "不能停用管理员账号", status: 403 };
     if (target.role === "admin" && target.status === "active" &&
       !users.some(row => row.id !== targetId && row.role === "admin" && row.status === "active")) {
-      return { error: "不能停用最后一个有效管理员", status: 403 };
+      return { error: "不能停用最后一个有效超级管理员", status: 403 };
     }
     return persistDeactivation(users, target, actorId, "manual");
   });
@@ -616,12 +650,12 @@ export function disableEmployeeAccount(actorId, resolveAccount, recordResignatio
   return userMutex.run(() => {
     const users = readUsersUnsafe({ strict: true });
     const actor = users.find(row => row.id === actorId && row.status === "active");
-    if (!actor || (actor.role !== "admin" && !actor.permissions.includes("hr"))) {
+    if (!actor || (actor.role !== "admin" && !hasAccess(actor,"employee_resign"))) {
       return { error: "没有办理离职的权限", status: 403 };
     }
     const target = resolveAccount(users);
-    if (target?.role === "admin" && target.status !== "disabled") {
-      return { error: "该员工关联管理员账号，请先由另一位有效管理员在用户管理中停用", status: 409 };
+    if (target && accountRole(target) !== "user" && target.status !== "disabled") {
+      return { error: "该员工关联管理员账号，请先由其他超级管理员在用户管理中停用", status: 409 };
     }
     const deactivation = target ? persistDeactivation(users, target, actorId, "resignation") : null;
     try {
@@ -632,29 +666,35 @@ export function disableEmployeeAccount(actorId, resolveAccount, recordResignatio
   });
 }
 
-export async function approveUser(id, wecomUserid) {
+export async function approveUser(id, wecomUserid, departments, actorId) {
   return withUsers(async (users) => {
     const idx = users.findIndex((u) => u.id === id);
     if (idx < 0) return { error: "用户不存在" };
+    if (actorId !== undefined && !canManageAccount(users.find(u => u.id === actorId), users[idx])) {
+      return { error: "不能操作该账号", status: 403 };
+    }
     if (users[idx].role === "admin") return { error: "不能审核管理员" };
-    if (users[idx].status === "disabled") return { error: "账号已停用" };
+    if (users[idx].status !== "pending") return { error: "该账号已处理，请刷新后查看" };
     if (wecomUserid !== undefined) {
-      if (users[idx].status !== 'pending') return { error: '该账号已处理，请刷新后查看' };
       const error = validateWecomBinding(users, id, wecomUserid);
       if (error) return { error };
       users[idx].wecomUserid = wecomUserid.trim();
     }
     users[idx].status = "active";
+    initializeDepartment(users[idx], users.groups, departments?.(users).get(id));
     return { ok: true };
   });
 }
 
-export async function rejectUser(id) {
+export async function rejectUser(id, actorId) {
   return withUsers(async (users) => {
     const idx = users.findIndex((u) => u.id === id);
     if (idx < 0) return { error: "用户不存在" };
+    if (actorId !== undefined && !canManageAccount(users.find(u => u.id === actorId), users[idx])) {
+      return { error: "不能操作该账号", status: 403 };
+    }
     if (users[idx].role === "admin") return { error: "不能驳回管理员" };
-    if (users[idx].status === "disabled") return { error: "账号已停用" };
+    if (users[idx].status !== "pending") return { error: "只能驳回待审核账号" };
     users.splice(idx, 1);
     return { ok: true };
   });
@@ -666,10 +706,13 @@ function applyPasswordReset(user, passwordHash) {
   delete user.passwordResetRequest;
 }
 
-export async function resetUserPassword(id, newPassword) {
+export async function resetUserPassword(id, newPassword, actorId) {
   return withUsers(async (users) => {
     const idx = users.findIndex((u) => u.id === id);
     if (idx < 0) return { error: "用户不存在" };
+    if (actorId !== undefined && !canManageAccount(users.find(u => u.id === actorId), users[idx])) {
+      return { error: "不能操作该账号", status: 403 };
+    }
     if (users[idx].role === "admin") return { error: "不能重置管理员密码" };
     if (users[idx].status !== "active") return { error: "该账号尚未激活，请联系管理员" };
     if (!newPassword) return { error: "请输入新密码" };
@@ -688,6 +731,7 @@ export async function setUserPermission(id, permission, enabled) {
     const idx = users.findIndex((u) => u.id === id);
     if (idx < 0) return { error: "用户不存在" };
     if (users[idx].role === "admin") return { error: "不能修改管理员权限" };
+    if (users[idx].access) return { error: "请使用新版权限配置" };
     if (!users[idx].permissions) users[idx].permissions = [...DEFAULT_PERMISSIONS];
     if (enabled) {
       if (!users[idx].permissions.includes(permission)) users[idx].permissions.push(permission);
@@ -722,3 +766,22 @@ export function refreshToken(oldToken) {
 }
 
 export { JWT_SECRET };
+
+export function permissionSnapshot(departments) {
+  const users = readUsersUnsafe({strict:true});
+  return accessState(users,users.groups,departments?.(users));
+}
+
+export function editPermissions(actorId, {edit,revision}, save, departments) {
+  return userMutex.run(() => {
+    const users = readUsersUnsafe({strict:true});
+    let impact;
+    try {
+      impact = changeAccess(users,users.groups,actorId,edit,revision,departments?.(users));
+    } catch (error) {
+      return {error:error.message};
+    }
+    if (save) writeUsersUnsafe(users);
+    return {impact};
+  });
+}

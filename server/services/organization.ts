@@ -10,6 +10,8 @@ interface Account {
   name: string;
   status: string;
   wecomUserid?: string;
+  selfRegisteredEmployeeId?: string;
+  selfRegisteredEmployeeNo?: string;
 }
 const normalize = (value?: string) => String(value ?? '').normalize('NFKC').trim();
 const userKey = (value?: string) => normalize(value).toLowerCase();
@@ -23,6 +25,9 @@ const isSupervisor = (position: string) => {
   return label.endsWith('主管') && !/(副|助理|代理)主管$/.test(label);
 };
 const departmentLabel = (value: string) => pathParts(value).at(-1) ?? '';
+export const rosterDepartment = (department: string) =>
+  formalDepartment(department) ? departmentLabel(department) : undefined;
+
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
 
 function indexBy<T>(values: T[], key: (value: T) => string) {
@@ -49,7 +54,7 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
 
   const links = () => db.prepare('SELECT employeeNo,name,userId FROM organization_employee_links').all() as EmployeeAccountLink[];
 
-  function snapshot() {
+  function snapshot(accounts = readAccounts()) {
     const employees = readEmployees();
     const active = employees.filter(row => row.status === 'active');
     const departments = indexBy(active, row => normalize(row.department));
@@ -57,7 +62,6 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
     const accountLinks = links();
     const unavailable = new Set(accountLinks.filter(link =>
       !employeeByNumber.get(link.employeeNo)?.some(row => normalize(row.name) === link.name)).map(link => link.userId));
-    const accounts = readAccounts();
     const people = accounts.filter(user => user.status === 'active' && !unavailable.has(user.id));
     return {
       active, departments, employeeByNumber, accountLinks, people, accounts,
@@ -76,6 +80,25 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
     if (!name || matches?.length !== 1 || state.staffNames.get(name)?.length !== 1) return;
     const [account] = matches;
     if (account.status === 'active' && !state.accountLinks.some(row => row.userId === account.id)) return account;
+  }
+
+  // Resolve membership from the same account snapshot used to preview or save access.
+  function accountDepartments(accounts: Account[]) {
+    const state = snapshot(accounts);
+    const result = new Map<string, string>();
+    for (const employee of state.active) {
+      const department = rosterDepartment(employee.department);
+      if (!department) continue;
+      const account = accountFor(employee, state);
+      if (!account) continue;
+      if (!state.accountLinks.some(link => link.userId === account.id)) {
+        if (account.selfRegisteredEmployeeId && account.selfRegisteredEmployeeId !== employee.id) continue;
+        if (account.selfRegisteredEmployeeNo &&
+          account.selfRegisteredEmployeeNo !== normalize(employee.employeeNo).toUpperCase()) continue;
+      }
+      result.set(account.id, department);
+    }
+    return result;
   }
 
   function linkedDepartment(userId: string) {
@@ -266,7 +289,7 @@ export function createOrganizationStore(db: Database.Database, readEmployees: ()
   }
 
   return {
-    view, departments, linkedDepartment, scrapDepartments, link, reconcile, bindings, routingConfig, confirmedLinks: links, commitEmployeeEdit, resignationAccount,
+    view, accountDepartments, departments, linkedDepartment, scrapDepartments, link, reconcile, bindings, routingConfig, confirmedLinks: links, commitEmployeeEdit, resignationAccount,
     employeeAccount: (id: string) => {
       const state = snapshot();
       const employee = state.active.find(row => row.id === id);

@@ -5,7 +5,7 @@ import { scheduleStatus, startScheduleSync, startStockSync, scheduleLedger, sche
 
 type UserRequest = Request & {user?: {id?: string; role?: string; permissions?: string[]}};
 const root = "/api/assembly-scheduling";
-const production = requirePermission("production");
+const production = requirePermission("schedule");
 const planner = requirePermission("production_schedule");
 const actor = (req: UserRequest) => String(req.user?.id ?? "unknown");
 const canEdit = (req: UserRequest) => req.user?.role === "admin" || !!req.user?.permissions?.includes("production_schedule");

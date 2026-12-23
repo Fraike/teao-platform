@@ -200,9 +200,9 @@ export function createSampleHistoryStore(directory: string, archives: () => Arch
     const where = ['1=1'];
     const args: Record<string, string | number> = {};
     if (query.customer) {
-      where.push('sample_matches(body,@customer,@sales,@engineering,@actor)');
+      where.push('sample_matches(body,@customer,@sales,@engineering)');
       Object.assign(args, { customer: query.customer, sales: Number(mayRead(actor, 'sales')),
-        engineering: Number(mayRead(actor, 'engineering')), actor: actor.id });
+        engineering: Number(mayRead(actor, 'engineering')) });
     }
     if (query.model) {
       where.push('instr(lower(model),lower(@model))>0');

@@ -1,3 +1,4 @@
+import {useAccess} from '../lib/useAccess'
 import { useTabPage, useTabState, useTabBusy, useTabInitialEffect, useTabPageAdapter } from "../lib/tabPageContext";
 import { useCallback, useMemo, useRef, } from "react";
 import {
@@ -175,6 +176,7 @@ export function ProductionReportPage() {
   };
 
   const check = repeatConfirmation?.check;
+  const canSend = useAccess("report_send");
   const handleSend = async (confirmation?: ReportSendConfirmation, received?: boolean) => {
     if (!singleDay || operationRef.current || loading || previewLoading) return;
     const confirmed = confirmation ? getConfirmedSendRequest(coordinator, confirmation) : null;
@@ -287,7 +289,7 @@ export function ProductionReportPage() {
         <Space className={styles.actions} wrap>
           <Button icon={<ReloadOutlined />} onClick={refresh} loading={loading} disabled={busy}>刷新数据</Button>
           <Button title={singleDay ? undefined : "企微日报仅支持单日"} icon={<EyeOutlined />} onClick={() => void handlePreview()} loading={previewLoading} disabled={busy || !singleDay}>消息预览</Button>
-          <Button title={singleDay ? undefined : "企微日报仅支持单日"} type="primary" icon={<SendOutlined />} onClick={() => void handleSend()} loading={operation === "send"} disabled={busy || !singleDay || !report || !config?.hasWebhook}>推送到企微</Button>
+          <Button title={singleDay ? undefined : "企微日报仅支持单日"} type="primary" icon={<SendOutlined />} onClick={() => void handleSend()} loading={operation === "send"} disabled={!canSend || busy || !singleDay || !report || !config?.hasWebhook}>推送到企微</Button>
         </Space>
       </div>
 

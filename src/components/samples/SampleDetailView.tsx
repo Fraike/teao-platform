@@ -143,7 +143,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
     <Card size="small" title="样品需求">
       <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={info} />
       {detail.registrationNote && <div className={styles.values}>工程备注：{detail.registrationNote}</div>}
-      {!detail.business && detail.registrationTrackingNo && <div>顺丰单号：{detail.registrationTrackingNo}</div>}
+      {!detail.business && (detail.trackingNo || detail.registrationTrackingNo) && <div>顺丰单号：{detail.trackingNo || detail.registrationTrackingNo}</div>}
     </Card>
     {detail.lots?.some(lot => lot.scrapped) && <Card size="small" title="样品报废台账">
       {detail.lots.map((lot, i) => <div key={i}>{lot.model} {demandTorque(lot.requestedTorque)} · 第 {lot.round} 轮

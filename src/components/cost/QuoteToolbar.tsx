@@ -1,3 +1,4 @@
+import {useAccess,confirmExportAccess} from '../../lib/useAccess'
 import { useRef } from "react";
 import { Button, Space } from "antd";
 import {
@@ -15,7 +16,9 @@ export default function QuoteToolbar({ onSaved }: { onSaved?: () => void }) {
   const saveQuote = useQuoteStore((s) => s.saveQuote);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleExport = () => {
+  const canExport = useAccess("cost_export");
+  const handleExport = async () => {
+    if (!await confirmExportAccess("cost_export")) return;
     const json = exportJSON();
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -46,7 +49,7 @@ export default function QuoteToolbar({ onSaved }: { onSaved?: () => void }) {
       <Button size="small" icon={<UploadOutlined />} onClick={handleImport}>
         导入 JSON
       </Button>
-      <Button size="small" icon={<DownloadOutlined />} onClick={handleExport}>
+      <Button size="small" icon={<DownloadOutlined />} disabled={!canExport} onClick={handleExport}>
         导出 JSON
       </Button>
       <Button size="small" icon={<SaveOutlined />} onClick={() => { saveQuote(); onSaved?.(); }}>

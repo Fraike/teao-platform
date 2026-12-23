@@ -1,3 +1,5 @@
+import { guideContact } from "../services/guide-contact.ts";
+import {hasAccess} from '../shared/access.ts';
 import { canMaintainStandards, readStandardMaintenance } from "../services/standard-maintenance.ts";
 import { canDirectRetire, retirementReviewers, createRetirementRequest, listRetirementRequests, reviewRetirementRequest } from "../services/standard-retirement.js";
 import { createHash } from "node:crypto";
@@ -52,6 +54,7 @@ function viewerVersion(user) {
 function currentUser(req, res, next) {
   const user = getUserById(req.user.id);
   if (!user || user.status !== "active") return res.status(401).json({ error: "登录状态已失效" });
+  if (!hasAccess(user,"standards")) return res.status(403).json({error:"没有产品标准访问权限"});
   req.user = user;
   next();
 }
@@ -63,6 +66,10 @@ function requireAdminImport(req, res, next) {
 
 export function registerStandardRoutes(app) {
   const reviewReminders = createStandardReviewReminders();
+  app.get("/api/standards/guide-contact", jwtAuth, currentUser, (_req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.json({ ok: true, data: guideContact("邓世艺") ?? null });
+  });
   // 分类字段模板
   app.get("/api/standards/categories", jwtAuth, currentUser, (_req, res) => {
     try {

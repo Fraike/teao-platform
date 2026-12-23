@@ -1,8 +1,9 @@
+import {hasAccess} from '../shared/access.ts';
 import {missingStandardDrawings, productDrawingStatuses} from '../services/product-drawing-status.ts';
 import {createProductImports} from '../services/product-imports.ts';
 import express from 'express';
 import type {Express,Request,Response,NextFunction} from 'express';
-import {jwtAuth} from '../middleware/jwt-auth.js';
+import {jwtAuth,requirePermission} from '../middleware/jwt-auth.js';
 import {getDB as getStandardDB} from '../services/standard-store.js';
 import {getTokenSessionUser,getUserById} from '../services/users.js';
 import {DATA_DIR} from '../config.js';
@@ -78,7 +79,7 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   const manager=(req:Request,_res:Response,next:NextFunction)=>{
     if(!canManageDrawings(userOf(req))) return next(productError('没有图纸管理权限',403));next();
   };
-  app.get('/api/products',jwtAuth,route((req,res)=>{
+  app.get('/api/products',jwtAuth,requirePermission('materials'),route((req,res)=>{
     const {svc,refs}=catalog(),data=svc.store.list(refs).filter(p=>p.productionAvailable||canManageDrawings(userOf(req)));
     res.json({ok:true,data,categories:svc.store.categoryTree(data),sync:svc.store.syncState()});
   }));
@@ -90,7 +91,7 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   app.get('/api/products/sync',jwtAuth,route((_req,res)=>res.json({ok:true,sync:get().store.syncState()})));
   app.post('/api/products/sync',jwtAuth,route(async(req,res)=>{
     const u=userOf(req);
-    if(u.role!=='admin'&&!u.permissions.some(p=>['basic_data','product_drawing_manage'].includes(p))) throw productError('没有同步金蝶的权限',403);
+    if(u.role!=='admin'&&!hasAccess(u,'catalog_sync')) throw productError('没有同步金蝶的权限',403);
     res.json({ok:true,sync:await get().sync.run()});
   }));
   const importServices=()=>{const {svc}=catalog();return createProductImports(svc.store,svc.drawings,()=>svc.store.list(references()));};
@@ -120,7 +121,7 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
     const { svc, refs } = catalog();
     res.set('Cache-Control', 'private, no-store').json({ ok: true, data: missingStandardDrawings(svc.store, svc.store.list(refs), refs, page) });
   }));
-  app.get('/api/products/:id',jwtAuth,route((req,res)=>{
+  app.get('/api/products/:id',jwtAuth,requirePermission('materials'),route((req,res)=>{
     const {svc,data}=product(String(req.params.id));
     res.json({ok:true,data,drawings:data.productionAvailable||canManageDrawings(userOf(req))?svc.drawings.list(data.id,userOf(req)):[],canExport:canExport(userOf(req)),canManage:canManageDrawings(userOf(req)),sync:svc.store.syncState()});
   }));
@@ -128,7 +129,7 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   app.get('/api/products/:id/kingdee',jwtAuth,route(async(req,res)=>{
     const {svc,data}=product(String(req.params.id));
     const viewer=userOf(req);
-    if(viewer.role!=='admin'&&!viewer.permissions.some(p=>['basic_data','business','production','product_drawing_manage'].includes(p))) throw productError('没有金蝶经营详情查看权限',403);
+    if(viewer.role!=='admin'&&!hasAccess(viewer,'kingdee_detail')) throw productError('没有金蝶经营详情查看权限',403);
     if(!data.kingdeeId||data.kingdeeMissing||data.issues.some(i=>i.includes('关联冲突'))) throw productError('商品未关联有效金蝶档案',409);
     const key=`detail:${data.kingdeeId}`;
     const cached=svc.store.getState<{data:ProductMaterial;fetchedAt:string}|null>(key,null);
@@ -182,9 +183,9 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
         'Content-Disposition':`${file.kind==='pdf'?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`}).send(output);
     });
   }
-  app.get('/api/products/:id/files/:fileId/preview', jwtAuth, drawingOutput('preview'));
-  app.get('/api/products/:id/files/:fileId/content', jwtAuth, drawingOutput('content'));
-  app.post('/api/products/:id/files/:fileId/print', jwtAuth, drawingOutput('print'));
+  app.get('/api/products/:id/files/:fileId/preview', jwtAuth, requirePermission('materials'), drawingOutput('preview'));
+  app.get('/api/products/:id/files/:fileId/content', jwtAuth, requirePermission('materials'), drawingOutput('content'));
+  app.post('/api/products/:id/files/:fileId/print', jwtAuth, requirePermission('materials'), drawingOutput('print'));
   app.use('/api/products',(error:unknown,_req:Request,res:Response,next:NextFunction)=>{ if(res.headersSent) { next(error); return; } handleError(res,error); });
   return {
     start:(cron:Parameters<ReturnType<typeof createProductSync>['start']>[0])=>get().sync.start(cron),

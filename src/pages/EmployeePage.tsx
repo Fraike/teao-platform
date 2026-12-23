@@ -1,3 +1,4 @@
+import {useAccess,confirmExportAccess} from '../lib/useAccess'
 import { useTabState, useTabPageAdapter, useTabBusy, useTabInitialEffect } from "../lib/tabPageContext";
 import { useCallback } from "react";
 import {
@@ -30,6 +31,9 @@ const DEPARTMENT_OPTIONS = [
 ];
 
 export function EmployeePage() {
+  const canEdit = useAccess("employee_edit");
+  const canResign = useAccess("employee_resign");
+  const canExport = useAccess("employee_export");
   const isAdmin = useAuthStore(state => state.user?.role === "admin");
   const [bindings, setBindings] = useTabState<EmployeeWecomBinding[]>("employee.wecom.bindings", []);
   const bindingsByEmployeeId = new Map(bindings.map(row => [
@@ -117,7 +121,8 @@ export function EmployeePage() {
     fetchEmployees();
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    if (!await confirmExportAccess("employee_export")) return;
     const headers = ["姓名","工号","部门","职位","性别","手机号","入职日期","工龄","学历","合同到期","合同类型","出生日期","身份证号","是否住宿","合同起始","合同结束","家庭地址","身份证有效期"];
     const keys = ["name","employeeNo","department","position","gender","phone","entryDate","yearsOfService","education","contractEndDate","contractType","birthDate","idCard","dormitory","contractStartDate","contractEndDate","address","idCardExpiry"];
 
@@ -178,7 +183,7 @@ export function EmployeePage() {
         const canEditBinding = binding.status === "unregistered" || (isAdmin && Boolean(binding.userId));
         return <Space size={4} wrap>
           <Tag color={binding.status === "linked" ? "success" : undefined}>{accountLabels[binding.status]}</Tag>
-          {canEditBinding ? <Button type="link" size="small" onClick={() => handleEdit(employee)}>{binding.wecomUserid || "填写企微账号"}</Button> : binding.wecomUserid}
+          {canEdit && canEditBinding ? <Button type="link" size="small" onClick={() => handleEdit(employee)}>{binding.wecomUserid || "填写企微账号"}</Button> : binding.wecomUserid}
         </Space>;
       },
     }] : []),
@@ -202,8 +207,8 @@ export function EmployeePage() {
       title: "操作", key: "action", width: 130, fixed: "right",
       render: (_: unknown, record: Employee) => (
         <Space>
-          <Button type="link" size="small" onClick={() => handleEdit(record)}>编辑</Button>
-          {record.status === "active" && (
+          <Button type="link" size="small" disabled={!canEdit} onClick={() => handleEdit(record)}>编辑</Button>
+          {canResign && record.status === "active" && (
             <Popconfirm
               title="确认将该员工标记为离职？"
               description="如能确认关联的平台账号，将一并停用账号并注销已有会话。"
@@ -228,11 +233,11 @@ export function EmployeePage() {
       <div className={styles.header}>
         <Title level={4} style={{ margin: 0 }}>员工管理</Title>
         <Space>
-          <Button icon={<ExportOutlined />} onClick={handleExport}>导出</Button>
+          <Button icon={<ExportOutlined />} disabled={!canExport} onClick={handleExport}>导出</Button>
           <Button onClick={() => void fetchEmployees()} loading={loading}>刷新</Button>
           {isAdmin && <WecomDirectoryImport onImported={fetchEmployees} />}
-          <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>导入</Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+          <Button icon={<UploadOutlined />} disabled={!canEdit} onClick={() => setImportOpen(true)}>导入</Button>
+          <Button type="primary" icon={<PlusOutlined />} disabled={!canEdit} onClick={handleAdd}>
             新增员工
           </Button>
         </Space>

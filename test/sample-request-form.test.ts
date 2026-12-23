@@ -12,7 +12,7 @@ import { SampleDetailView } from '../src/components/samples/SampleDetailView.tsx
 import { SampleManagementPage } from '../src/pages/SampleManagementPage.tsx';
 import { useAuthStore } from '../src/lib/authStore.ts';
 import { samplesApi } from '../src/lib/samples.ts';
-import { ApiError } from '../src/lib/api.ts';
+import { api, ApiError } from '../src/lib/api.ts';
 import { SAMPLE_ENGINEERING, SAMPLE_SALES } from '../server/shared/sample-access.ts';
 import { PRODUCT_CATEGORY_IDS } from '../server/shared/product-classification.ts';
 import type { SampleDetail, SampleDraftInput, SampleRequest } from '../src/types/samples.ts';
@@ -31,13 +31,13 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(new URLSearchParams(query).get('date'), 'shipped');
     return { data: { total: 4, rows: [{
       id: 'sample-1', number: 'SAMPLE-1', models: ['T013B', 'T013B'], createdAt: '2026-12-01T00:00:00Z',
-      status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], customer, contact: { address: '测试地址', name: '张三', phone: '13800138000' }, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
+      status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], trackingNo: 'SF1234567890123', customer, contact: { address: '测试地址', name: '张三', phone: '13800138000' }, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
         { model: 'T013B', requestedTorque: '选品阶段扭力随机 gf·cm', actualTorque: '650 gf·cm', quantity: 10 },
         { model: 'T013B', requestedTorque: '750 gf·cm', spec: '反向', quantity: 20 },
       ],
     }, { id: 'sample-2', number: 'SAMPLE-2', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
       status: 'pending_production', contact: { phone: '13800138001' }, dueOn: '2026-12-09', myTask: true, overdue: false, itemSummaries: [],
-      actions: ['finishProduction'],
+      actions: ['finishProduction', 'editRequest'],
     }, { id: 'sample-3', number: 'SAMPLE-3', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
       status: review.status, shippedOn: review.shippedOn, actions: review.actions, overdue: false, itemSummaries: [],
     }, { id: 'sample-4', number: 'SAMPLE-4', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
@@ -86,12 +86,29 @@ test('sample list shows each specification and offers direct shipment registrati
       window.dispatchEvent(new window.Event('resize'));
     });
     const copies: string[] = [];
+    const originalGet = api.get;
     try {
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true, value: { writeText: async (value: string) => { copies.push(value); } },
       });
+      const copyTracking = () => document.querySelector<HTMLButtonElement>('[aria-label="复制顺丰单号"]')!.click();
+      await act(async () => copyTracking());
+      assert.equal(copies.pop(), 'SF1234567890123');
       await act(async () => customerCell.querySelector<HTMLButtonElement>('[aria-label="复制收件信息"]')!.click());
       await resize(390);
+      await act(async () => copyTracking());
+      assert.equal(copies.pop(), 'SF1234567890123');
+      assert.doesNotMatch(document.querySelector('header')!.textContent!, /符立超/);
+      api.get = (async (url: string) => {
+        assert.equal(url, '/api/samples/guide-contact');
+        return { data: { name: '符立超', department: '工程部', phone: '13800138003' } };
+      }) as typeof api.get;
+      await act(async () => button('使用指南')!.click());
+      const phone = document.querySelector<HTMLButtonElement>('[aria-label="业务咨询"] button')!;
+      assert.match(phone.parentElement!.textContent!, /工程部 · 符立超/);
+      await act(async () => phone.click());
+      assert.equal(copies.pop(), '13800138003');
+      await act(async () => document.querySelector<HTMLButtonElement>('.ant-modal-close')!.click());
       const mobile = document.querySelectorAll<HTMLButtonElement>('.ant-card [aria-label="复制收件信息"]');
       assert.equal(mobile.length, 2);
       await act(async () => mobile[0].click());
@@ -99,6 +116,7 @@ test('sample list shows each specification and offers direct shipment registrati
       const expected = '张三 13800138000\n测试地址\n' + customer;
       assert.deepEqual(copies, [expected, expected, '13800138001']);
     } finally {
+      api.get = originalGet;
       await resize(width);
       if (clipboardBefore) Object.defineProperty(navigator, 'clipboard', clipboardBefore);
       else Reflect.deleteProperty(navigator, 'clipboard');
@@ -111,6 +129,8 @@ test('sample list shows each specification and offers direct shipment registrati
     const rows = [...button('SAMPLE-1')!.closest('tr')!.querySelectorAll('td li')].map(node => node.textContent);
     assert.deepEqual(rows, ['T013B随机扭矩 · 实测 650 gf·cm10', 'T013B750 gf·cm20']);
     assert.ok(button('复寄'));
+    assert.ok(button('修改需求'));
+    assert.equal(button('SAMPLE-1')?.closest('tr')?.querySelectorAll('[aria-label="复制顺丰单号"]').length, 1);
     await act(async () => button('制作完成并签字')!.click());
     assert.equal(document.querySelector('.ant-drawer'), null);
     assert.equal((document.querySelector('.ant-modal #items_0_model') as HTMLInputElement).value, 'T013B');
@@ -124,7 +144,8 @@ test('sample list shows each specification and offers direct shipment registrati
     const more = row('SAMPLE-3')!.querySelector<HTMLButtonElement>('[aria-label="更多操作 SAMPLE-3"]')!;
     await act(async () => more.click());
     const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    assert.ok(menu.some(item => item.textContent === '审核退回'));
+    assert.match(row('SAMPLE-3')!.textContent!, /审核退回/);
+    assert.ok(!menu.some(item => item.textContent === '审核退回'));
     await act(async () => menu.find(item => item.textContent === '改派审核人')!.click());
     assert.match(document.querySelector('.ant-modal-title')?.textContent ?? '', /改派审核人/);
     await act(async () => button('取消')!.click());
@@ -154,6 +175,8 @@ test('sample list shows each specification and offers direct shipment registrati
     await act(async () => submitShipment.click());
     assert.equal(submitted.length, 2);
     assert.match(shipment.textContent ?? '', /顺丰单号/);
+    assert.match(shipment.textContent ?? '', /截图识别请换用 Chrome 或 Edge/);
+    assert.equal(shipment.querySelector('input[type=file]'), null);
     await act(async () => setFieldValue('trackingNo', 'SF1234567890123'));
     await act(async () => submitShipment.click());
     assert.equal(submitted.length, 3);
@@ -171,7 +194,7 @@ test('sample list shows each specification and offers direct shipment registrati
       submitted.push({ id, version, action, values });
       return { data: { ...registered, version: version + 1 } };
     };
-    await act(async () => button('编辑寄样')!.click());
+    await act(async () => button('修改寄样信息')!.click());
     assert.equal(document.querySelector<HTMLInputElement>('#items_0_actualTorque')?.value, '650');
     assert.equal(document.querySelector<HTMLInputElement>('#trackingNo')?.value, registered.registrationTrackingNo);
     assert.equal(document.querySelector<HTMLTextAreaElement>('#note')?.value, '原备注');
@@ -183,6 +206,7 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(edit.values.items[0].actualTorque, '720 gf·cm');
     samplesApi.get = savedGet;
     samplesApi.act = savedAct;
+    assert.ok(button('刷新清单')?.closest('header'));
     const register = button('工程寄样登记');
     assert.ok(register);
     assert.equal(button('新建样品单')?.nextElementSibling, register);
@@ -194,6 +218,8 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(dialog?.querySelector('details'), null);
     await act(async () => button('新增样品')!.click());
     assert.ok(dialog?.querySelector('#items_1_model'));
+    assert.match(dialog!.textContent!, /样品 2/);
+    assert.match(dialog!.textContent!, /同一张单/);
     await act(async () => dialog!.querySelector<HTMLButtonElement>('[aria-label="移除第2项明细"]')!.click());
     assert.equal(dialog?.querySelector('#items_1_model'), null);
     await act(async () => useAuthStore.setState({ user: { ...engineer, permissions: [SAMPLE_SALES] } }));
@@ -246,6 +272,16 @@ test('pasting the sample brief fills editable fields and defaults reason and shi
     assert.equal(input('customer'), '测试部件有限公司');
     assert.equal(input('recipient_name'), '张小雨');
     assert.equal(input('recipient_address'), '东莞市测试路1号');
+    assert.equal(input('items_0_model'), 'RD-T015');
+    const add = [...document.querySelectorAll('button')].find(el => el.textContent?.includes('新增样品'))!;
+    assert.ok(add.classList.contains('ant-btn-primary'));
+    await act(async () => add.click());
+    await act(async () => add.click());
+    assert.match(document.body.textContent!, /样品 3/);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除第2项明细"]')!.click());
+    assert.doesNotMatch(document.body.textContent!, /样品 3/);
+    assert.ok(document.getElementById('items_1_model'));
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除第2项明细"]')!.click());
     assert.equal(input('items_0_model'), 'RD-T015');
     assert.equal(input('items_0_requestedTorque'), '700');
     assert.equal(input('items_0_torqueSource'), '700克扭矩');
@@ -599,5 +635,12 @@ test('shipped corrections keep source rows, default the reason and require free 
     assert.equal(submitted[0].shippedOn, detail.shippedOn);
     assert.equal((submitted[0].items as SampleRequest['items'])[0].sourceLine, '2');
     assert.equal(submitted[0].trackingNo, undefined);
+    const engineering: SampleDetail = { ...detail, trackingNo: '755123456789', actions: ['editShipment', 'correctShipment'] };
+    await act(async () => root.render(createElement(SampleActionDialog, { key: 'engineering', detail: engineering,
+      action: 'editShipment', busy: false, error: '', onClose() {}, onSubmit: async values => { submitted.push(values); } })));
+    assert.equal(document.querySelector<HTMLInputElement>('#trackingNo')?.value, engineering.trackingNo);
+    await act(async () => setFieldValue('trackingNo', '755123456780'));
+    await act(async () => submit());
+    assert.equal(submitted[2].trackingNo, '755123456780');
   } finally { await act(() => root.unmount()); samplesApi.catalog = load; }
 });

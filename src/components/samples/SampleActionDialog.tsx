@@ -1,9 +1,10 @@
+import { SampleTrackingField } from './SampleTrackingField';
 import { demandTorque } from '../../../server/shared/sample-torque.ts';
 import { useState } from 'react';
 import { InputNumber, Card, Alert, Button, Checkbox, Form, Input, Modal, Select, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd';
 import { encodeChangeAttachment } from '../../lib/engineeringChange';
-import { normalizeSampleTrackingNo, SAMPLE_ACTION, SAMPLE_CLOSURE_RESULTS, SAMPLE_TRACKING_PATTERN } from '../../../server/shared/sample-access.ts';
+import { SAMPLE_ACTION, SAMPLE_CLOSURE_RESULTS } from '../../../server/shared/sample-access.ts';
 import { sampleError } from '../../lib/samples';
 import type { SampleAction, SampleDetail, SampleOptions, SamplePerson, SampleRequest } from '../../types/samples';
 import { SampleDatePicker } from './SampleDatePicker';
@@ -94,14 +95,8 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
           收件信息 {[detail.recipient.name, detail.recipient.phone, detail.recipient.address].filter(Boolean).join(' · ')}
         </Typography.Paragraph>}
         <div className={styles.grid}>
-          <Form.Item name="trackingNo" label="顺丰单号" rules={[
-            { required: action === 'ship', whitespace: true },
-            { validator: (_, value?: string) => (action === 'correctShipment' && (value?.trim() || undefined) === detail.business?.trackingNo) ||
-              SAMPLE_TRACKING_PATTERN.test(normalizeSampleTrackingNo(value ?? ''))
-              ? Promise.resolve() : Promise.reject(new Error('顺丰单号须为 SF 加 13 位数字，或 12 位纯数字')) },
-          ]}>
-            <Input maxLength={160} autoFocus />
-          </Form.Item>
+          <SampleTrackingField mode={action === 'ship' ? 'ship' : 'edit'} original={detail.trackingNo ?? detail.business?.trackingNo}
+            recipient={detail.recipient.name} />
           <Form.Item name="shippedOn" label="实际寄出日" rules={required}><SampleDatePicker maxDate={today()} /></Form.Item>
         </div>
       </>;
@@ -157,7 +152,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   const initial = action === 'followUp' ? { followedOn: today() } : {
     items: detail.items, dueOn: detail.dueOn,
     recipient: detail.recipient,
-    shippedOn: action === 'correctShipment' ? detail.shippedOn : today(), trackingNo: detail.business?.trackingNo,
+    shippedOn: action === 'correctShipment' ? detail.shippedOn : today(), trackingNo: (detail.trackingNo ?? detail.business?.trackingNo),
   };
   async function submit(values: Record<string, unknown>) {
     if (action === 'scrap' || action === 'cancel') values.note = values.reason === '其他' ? values.note : values.reason;
@@ -178,7 +173,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   return <Modal className={styles.actionModal} open title={title + ' · ' + detail.number} width={requestForm ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
     footer={null} mask={{ closable: !busy && !encoding }} closable={!busy && !encoding} onCancel={onClose}>
     {requestForm ? <SampleRequestForm initial={detail}
-      shipment={action === 'editShipment' ? { shippedOn: detail.shippedOn, trackingNo: detail.business?.trackingNo,
+      shipment={action === 'editShipment' ? { shippedOn: detail.shippedOn, trackingNo: (detail.trackingNo ?? detail.business?.trackingNo),
         editTracking: detail.actions.includes('correctShipment'), showEmail: Boolean(detail.business) } : undefined} people={options?.sales ?? []} busy={busy} error={error}
       allowSalesOwner={ownRequest} isEditing status={detail.status} onCancel={onClose}
       onSave={(value: SampleRequest) => { void onSubmit({ ...value }); }} /> :

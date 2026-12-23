@@ -7,27 +7,27 @@ import { organizationStore } from "./organization.ts";
 import { jwtAuth, requirePermission, requireAnyPermission } from "../middleware/jwt-auth.js";
 
 export function registerEmployeeRoutes(app) {
-  const hrAuth = requirePermission("hr");
-  app.get("/api/employees", jwtAuth, hrAuth, (req, res) => {
+
+  app.get("/api/employees", jwtAuth, requirePermission("employee_view"), (req, res) => {
     const { status } = req.query;
     res.json(listEmployees(status || null));
   });
 
-  app.get("/api/employees/active-names", jwtAuth, requireAnyPermission(["hr", "production"]), (_req, res) => {
+  app.get("/api/employees/active-names", jwtAuth, requireAnyPermission(["employee_view","assembly","injection"]), (_req, res) => {
     res.json(listEmployees("active").map(({ name }) => ({ name })));
   });
 
-  app.get("/api/employees/reminders", jwtAuth, hrAuth, (_req, res) => {
+  app.get("/api/employees/reminders", jwtAuth, requirePermission("employee_view"), (_req, res) => {
     res.json(getContractReminders());
   });
 
-  app.get("/api/employees/:id", jwtAuth, hrAuth, (req, res) => {
+  app.get("/api/employees/:id", jwtAuth, requirePermission("employee_view"), (req, res) => {
     const emp = getEmployee(req.params.id);
     if (!emp) return res.status(404).json({ error: "员工不存在" });
     res.json(emp);
   });
 
-  app.post("/api/employees/import", jwtAuth, hrAuth, async (req, res) => {
+  app.post("/api/employees/import", jwtAuth, requirePermission("employee_edit"), async (req, res) => {
     try {
       const result = await replaceEmployees(req.body?.records);
       res.json({ ok: true, data: result });
@@ -36,7 +36,7 @@ export function registerEmployeeRoutes(app) {
     }
   });
 
-  app.post("/api/employees", jwtAuth, hrAuth, async (req, res) => {
+  app.post("/api/employees", jwtAuth, requirePermission("employee_edit"), async (req, res) => {
     const { wecomBinding, wecomUserid, registrationWecomUserid, ...data } = req.body ?? {};
     if (wecomBinding !== undefined || registrationWecomUserid !== undefined ||
         (wecomUserid !== undefined && typeof wecomUserid !== "string")) {
@@ -58,7 +58,7 @@ export function registerEmployeeRoutes(app) {
     }
   });
 
-  app.put("/api/employees/:id", jwtAuth, hrAuth, async (req, res) => {
+  app.put("/api/employees/:id", jwtAuth, requirePermission("employee_edit"), async (req, res) => {
     const { wecomBinding, wecomUserid, registrationWecomUserid, ...data } = req.body ?? {};
     if (registrationWecomUserid !== undefined ||
         (wecomUserid !== undefined && (typeof wecomUserid !== "string" || wecomBinding !== undefined))) {
@@ -98,7 +98,7 @@ export function registerEmployeeRoutes(app) {
     }
   });
 
-  app.delete("/api/employees/:id", jwtAuth, hrAuth, async (req, res) => {
+  app.delete("/api/employees/:id", jwtAuth, requirePermission("employee_resign"), async (req, res) => {
     try {
       const organization = organizationStore();
       const emp = await resignEmployee(req.params.id, (employee, roster, save) =>

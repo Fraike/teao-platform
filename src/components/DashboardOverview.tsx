@@ -91,7 +91,7 @@ export function DashboardOverview({ children }: { children: ReactNode }) {
       {result?.failed && <p className={styles.note} role="status">{data ? "刷新失败，当前显示上次读取的概况。" : "暂时无法加载概况，请刷新重试。"}</p>}
       {data && <>
         <div className={styles.primaryGrid}>
-          <OverviewCard title="产品标准" to="/product-standards" tone="standards">
+          {standards !== undefined && <OverviewCard title="产品标准" to="/product-standards" tone="standards">
             {standards === "unavailable" || !standards ? <p className={styles.note}>暂不可用</p> : <>
               <Metrics values={[["本月首次发布", standards.firstPublished], ["当前有效", standards.active]]} />
               {standards.recent.length > 0 ? (
@@ -110,7 +110,7 @@ export function DashboardOverview({ children }: { children: ReactNode }) {
                 </ul>
               ) : <p className={styles.note}>暂无已发布的产品标准</p>}
             </>}
-          </OverviewCard>
+          </OverviewCard>}
           {engineeringChanges !== undefined && (
             <OverviewCard title="工程变更" to="/engineering-changes" tone="engineering">
               {engineeringChanges === "unavailable" ? <p className={styles.note}>暂不可用</p> : <>

@@ -322,3 +322,11 @@
   cursor: ew-resize !important;
 }
 .tableWrap[data-cord] :global(.ant-table-body)::-webkit-scrollbar:horizontal { height: 0; }
+
+.mobileNav { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mobileCategory { flex: 1; min-width: 0; }
+.toolbar[data-mobile] .searchInput { order: -1; width: 100%; min-height: 32px; }
+.toolbar[data-mobile] .headerActions { width: 100%; }
+.toolbar[data-mobile] :global(.ant-btn) { min-height: 32px; }
+.toolbar[data-mobile] .filterSelect { width: calc(50% - 4px); min-height: 32px; }
+.toolbar[data-mobile] .standardStats { margin-inline-start: 0; }

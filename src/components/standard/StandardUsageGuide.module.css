@@ -1,31 +1,3 @@
-.trigger {
-  flex-shrink: 0;
-  color: #64748b;
-}
-
-.content {
-  width: min(390px, calc(100vw - 56px));
-  max-height: min(580px, calc(100dvh - 120px));
-  overflow-y: auto;
-  padding: 4px;
-  line-height: 1.65;
-}
-
-.title {
-  margin: 0;
-  font-size: 15px;
-  color: #1e293b;
-}
-
-.content :global(.ant-tabs-nav) {
-  margin-bottom: 16px;
-}
-
-.content :global(.ant-steps-item-description) {
-  font-size: 12px;
-  padding-bottom: 14px;
-}
-
 .returnNote {
   margin: 10px 0;
   padding: 8px 10px;

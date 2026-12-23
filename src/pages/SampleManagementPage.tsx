@@ -33,25 +33,29 @@ const initialRequest = (salesId?: string, source?: SampleDetail): RequestDraft =
     ({ sourceLine: String(index + 1), model, requestedTorque, torqueSource, spec, quantity, productId, productName, productNumber })) ?? [{ model: '' }],
 });
 
-function CustomerInfo({ row }: { row: SampleListRow }) {
+function CopyInfo({ text, label }: { text: string; label: string }) {
   const { message, modal } = App.useApp();
-  const { address, name, phone } = row.contact ?? {};
-  const person = [name, phone].map(value => value?.trim()).filter(Boolean).join(' ');
-  const text = [person, address?.trim(), row.customer?.trim()].filter(Boolean).join('\n');
-  async function copyRecipient() {
+  async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      void message.success('收件信息已复制');
+      void message.success(label + '已复制');
     } catch {
-      modal.info({ title: '请手动复制收件信息', okText: '关闭',
-        content: <Input.TextArea aria-label="收件信息" readOnly autoSize value={text}
+      modal.info({ title: '请手动复制' + label, okText: '关闭',
+        content: <Input.TextArea aria-label={label} readOnly autoSize value={text}
           onFocus={event => event.currentTarget.select()} /> });
     }
   }
+  return <Button type="link" size="small" icon={<CopyOutlined />} aria-label={'复制' + label}
+    title={'复制' + label} onClick={copy} />;
+}
+
+function CustomerInfo({ row }: { row: SampleListRow }) {
+  const { address, name, phone } = row.contact ?? {};
+  const person = [name, phone].map(value => value?.trim()).filter(Boolean).join(' ');
+  const text = [person, address?.trim(), row.customer?.trim()].filter(Boolean).join('\n');
   return <div className={styles.customerName}>
     <div><strong>{row.customer || (!text && '—')}</strong>
-      {text && <Button type="link" size="small" icon={<CopyOutlined />} aria-label="复制收件信息"
-        title="复制收件信息" onClick={copyRecipient} />}</div>
+      {text && <CopyInfo text={text} label="收件信息" />}</div>
     {address && <span>{address}</span>}
     {person && <span>{person}</span>}
   </div>;
@@ -72,7 +76,20 @@ function torqueSummary(item: SampleListRow['itemSummaries'][number], row: Sample
   return randomTorque + (['completed', 'shipped', 'cancelled'].includes(row.status) ? ' · 未记录' : ' · 待测量');
 }
 
-function columns(view: SampleView, page: number, open: (id: string) => void): NonNullable<TableProps<SampleListRow>['columns']> {
+type ShipmentEdit = (row: SampleListRow, action: SampleAction) => void;
+
+function ShipmentTracking({ row, edit }: { row: SampleListRow; edit: ShipmentEdit }) {
+  if (row.historical || !['shipped', 'completed'].includes(row.status)) return null;
+  const action = row.engineeringRegistration ? 'editRegistration' : 'editShipment';
+  const canEdit = row.actions?.includes(action) && (row.engineeringRegistration || row.actions.includes('correctShipment'));
+  return <div className={styles.waybill}>
+    {row.trackingNo && <><span translate="no">{row.trackingNo}</span><CopyInfo text={row.trackingNo} label="顺丰单号" /></>}
+    {canEdit && !row.trackingNo && <Button color="primary" variant="filled" size="small" icon={<PlusOutlined />} onClick={() => edit(row, action)}>
+      补录顺丰单号</Button>}
+  </div>;
+}
+
+function columns(view: SampleView, page: number, open: (id: string) => void, tracking: (row: SampleListRow) => React.ReactNode): NonNullable<TableProps<SampleListRow>['columns']> {
   return [
     { title: '序号', key: 'index', fixed: 'left', width: 56, align: 'center', render: (_, _row, index) => (page - 1) * 30 + index + 1 },
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
@@ -95,7 +112,8 @@ function columns(view: SampleView, page: number, open: (id: string) => void): No
     </Space> },
     { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 110, ellipsis: true,
       render: value => value || '—' },
-    { title: '实际送样日期', dataIndex: 'shippedOn', width: 132, render: value => value || '—' },
+    { title: '实际送样日期', dataIndex: 'shippedOn', width: 200,
+      render: (value, row) => <>{value || '—'}{tracking(row)}</> },
     ...(view === 'sales' ? [{ title: '客户项目号', dataIndex: 'project', width: 112, ellipsis: true, responsive: ['xl' as const] }] : []),
   ];
 }
@@ -411,11 +429,7 @@ export function SampleManagementPage() {
     ...(archiveAccess && !archive
       ? [{ key: 'archive', label: '原表档案', onClick: () => setShowArchives(true) }] : []),
   ];
-  if (!archive) moreActions.push(
-    { type: 'divider' },
-    { key: 'refresh', label: '刷新清单', icon: <ReloadOutlined />, onClick: bump },
-  );
-  const rowActions = (row: SampleListRow) => <SampleRowActions row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
+  const rowActions = (row: SampleListRow) => <SampleRowActions mobile={isMobile} row={row} busy={busy || Boolean(loadingRowAction || loadingSource || actionDialog)}
               loading={loadingRowAction === row.id || loadingSource === row.id}
               onOpen={() => pick(row.id)} onAction={action => openRowAction(row, action)}
               onApprove={approveSample} onResend={() => void resendFrom(row.id)} />;
@@ -433,6 +447,7 @@ export function SampleManagementPage() {
         </Button>}
       </div>
       <Space className={styles.pageActions} size={8} wrap>
+        {!archive && <Button icon={<ReloadOutlined />} onClick={bump}>刷新清单</Button>}
         <SampleTutorial archiveAccess={archiveAccess} />
         <Dropdown trigger={['click']} menu={{ items: moreActions }}>
           <Button loading={loadingDraft}>更多操作 <DownOutlined /></Button>
@@ -488,6 +503,7 @@ export function SampleManagementPage() {
               title={<Space>{(page - 1) * 30 + index + 1}<SampleNumber row={row} open={pick} /></Space>} extra={<Tag>{row.historical ? "历史已结束" : sampleStatusLabel(row.status, row.engineeringRegistration)}</Tag>}>
               <CustomerInfo row={row} />
               <Typography.Text type="secondary">{[row.owner, row.shippedOn, row.overdue && "逾期"].filter(Boolean).join(" · ")}</Typography.Text>
+              <ShipmentTracking row={row} edit={openRowAction} />
               <ul translate="no" className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
                 <li key={index}>{[item.model || row.models[index], torqueSummary(item, row),
                   item.quantity == null ? undefined : `数量 ${item.quantity}`].filter(Boolean).join(" · ")}</li>) :
@@ -495,9 +511,9 @@ export function SampleManagementPage() {
               {rowActions(row)}
             </Card>)}</div>}
           <Pagination simple current={page} pageSize={30} total={result?.total ?? 0} onChange={setPage} />
-        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1441} size="small" rowKey="id"
+        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1643} size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
-          columns={[...columns(view, page, pick), { title: '操作', width: 190,
+          columns={[...columns(view, page, pick, row => <ShipmentTracking row={row} edit={openRowAction} />), { title: '操作', width: 296,
             render: (_, row) => rowActions(row) }]}
           pagination={{ current: page, pageSize: 30, total: result?.total ?? 0, showSizeChanger: false, onChange: setPage }} />}
       </div>}

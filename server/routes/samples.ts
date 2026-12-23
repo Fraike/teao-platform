@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import type { Express, Request, Response } from 'express';
 import { DATA_DIR } from '../config.js';
 import { jwtAuth, adminAuth, requirePermission } from '../middleware/jwt-auth.js';
+import { guideContact } from '../services/guide-contact.ts';
 import { listUsers, getUserById } from '../services/users.js';
 import { registerSamplePending } from '../services/notifications.js';
 import { createSampleStore } from '../services/samples.ts';
@@ -99,6 +100,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     return { rows: [...live.rows, ...history.rows], total: live.total + history.total };
   }));
   app.get(base + '/options', respond(() => samples.options(listUsers())));
+  app.get(base + '/guide-contact', respond(() => guideContact('符立超') ?? null));
   app.get(base + '/draft', respond(req => samples.getDraft(req.user)));
   app.put(base + '/draft', respond(req => samples.saveDraft(req.user, req.body)));
   app.post(base + '/engineering-registration', respond(req => samples.registerShipment(req.user, req.body)));

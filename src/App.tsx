@@ -97,30 +97,30 @@ function renderTabPage(location:Location) {
               <Routes location={location}>
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/system-settings" element={<AuthGuard manageSession={false} requireAdmin><SystemSettingsPage /></AuthGuard>} />
-                <Route path="/admin" element={<AuthGuard manageSession={false} requireAdmin><AdminPage /></AuthGuard>} />
-                <Route path="/quotation" element={<AuthGuard manageSession={false} permission="business"><QuotationPage headerHeight={56} /></AuthGuard>} />
-                <Route path="/quotation-intl" element={<AuthGuard manageSession={false} permission="business"><QuotationPageIntl headerHeight={56} /></AuthGuard>} />
-                <Route path="/quotation-management" element={<AuthGuard manageSession={false} permission="business"><QuotationManagementPage /></AuthGuard>} />
-                <Route path="/cost" element={<AuthGuard manageSession={false} permission="business"><CostCalculatorPage headerHeight={56} /></AuthGuard>} />
-                {AssemblySchedulingPage && <Route path="/assembly-scheduling" element={<AuthGuard manageSession={false} permission="production"><AssemblySchedulingPage /></AuthGuard>} />}
-                <Route path="/production-report" element={<AuthGuard manageSession={false} permission="production"><ProductionReportPage /></AuthGuard>} />
-                <Route path="/production-entry" element={<AuthGuard manageSession={false} permission="production"><ProductionEntryPage /></AuthGuard>} />
-                <Route path="/automation-data" element={<AuthGuard manageSession={false} permission="production"><AutomationDataPage /></AuthGuard>} />
-                <Route path="/production-entry-injection" element={<AuthGuard manageSession={false} permission="production"><ProductionEntryInjectionPage /></AuthGuard>} />
+                <Route path="/admin" element={<AuthGuard manageSession={false} permission="access_manage"><AdminPage /></AuthGuard>} />
+                <Route path="/quotation" element={<AuthGuard manageSession={false} permission="domestic"><QuotationPage headerHeight={56} /></AuthGuard>} />
+                <Route path="/quotation-intl" element={<AuthGuard manageSession={false} permission="international"><QuotationPageIntl headerHeight={56} /></AuthGuard>} />
+                <Route path="/quotation-management" element={<AuthGuard manageSession={false} permission="quotes"><QuotationManagementPage /></AuthGuard>} />
+                <Route path="/cost" element={<AuthGuard manageSession={false} permission="cost"><CostCalculatorPage headerHeight={56} /></AuthGuard>} />
+                {AssemblySchedulingPage && <Route path="/assembly-scheduling" element={<AuthGuard manageSession={false} permission="schedule"><AssemblySchedulingPage /></AuthGuard>} />}
+                <Route path="/production-report" element={<AuthGuard manageSession={false} permission="reports"><ProductionReportPage /></AuthGuard>} />
+                <Route path="/production-entry" element={<AuthGuard manageSession={false} permission="assembly"><ProductionEntryPage /></AuthGuard>} />
+                <Route path="/automation-data" element={<AuthGuard manageSession={false} permission="automation"><AutomationDataPage /></AuthGuard>} />
+                <Route path="/production-entry-injection" element={<AuthGuard manageSession={false} permission="injection"><ProductionEntryInjectionPage /></AuthGuard>} />
                 <Route path={CUSTOMER_ACCOUNT_PATH} element={<AuthGuard manageSession={false} permission={CUSTOMER_ACCOUNT_PERMISSION}><CustomerSystemAccountsPage /></AuthGuard>} />
                 <Route path="/process" element={<AuthGuard manageSession={false} permission="tools"><ProcessCenter /></AuthGuard>} />
                 <Route path="/organization" element={<OrganizationPage />} />
-                <Route path="/employees" element={<AuthGuard manageSession={false} permission="hr"><EmployeePage /></AuthGuard>} />
-                <Route path="/materials" element={<MaterialDataPage />} />
-                <Route path="/materials/:id" element={<MaterialDetailPage />} />
-                <Route path="/customers" element={<AuthGuard manageSession={false} permission="basic_data"><CustomerDataPage /></AuthGuard>} />
-                <Route path="/suppliers" element={<AuthGuard manageSession={false} permission="basic_data"><SupplierDataPage /></AuthGuard>} />
-                <Route path="/customer-products" element={<AuthGuard manageSession={false} permission="basic_data"><CustomerProductPage /></AuthGuard>} />
+                <Route path="/employees" element={<AuthGuard manageSession={false} permission="employee_view"><EmployeePage /></AuthGuard>} />
+                <Route path="/materials" element={<AuthGuard manageSession={false} permission="materials"><MaterialDataPage /></AuthGuard>} />
+                <Route path="/materials/:id" element={<AuthGuard manageSession={false} permission="materials"><MaterialDetailPage /></AuthGuard>} />
+                <Route path="/customers" element={<AuthGuard manageSession={false} permission="customers"><CustomerDataPage /></AuthGuard>} />
+                <Route path="/suppliers" element={<AuthGuard manageSession={false} permission="suppliers"><SupplierDataPage /></AuthGuard>} />
+                <Route path="/customer-products" element={<AuthGuard manageSession={false} permission="customer_products"><CustomerProductPage /></AuthGuard>} />
                 <Route path="/engineering-changes" element={<AuthGuard manageSession={false} permission={ENGINEERING_CHANGE_PERMISSION}><EngineeringChangePage /></AuthGuard>} />
                 <Route path={STOCK_PATH} element={<AuthGuard manageSession={false} permission={STOCK_PERMISSION}><InventoryQueryPage /></AuthGuard>} />
                 <Route path={INVENTORY_COUNT_PATH} element={<AuthGuard manageSession={false} permission={INVENTORY_COUNT_PERMISSION}><InventoryCountPage /></AuthGuard>} />
                 <Route path={SAMPLE_PATH} element={<AuthGuard manageSession={false} permission={SAMPLE_ACCESS}><SampleManagementPage /></AuthGuard>} />
-                <Route path="/product-standards" element={<ProductStandardPage />} />
+                <Route path="/product-standards" element={<AuthGuard manageSession={false} permission="standards"><ProductStandardPage /></AuthGuard>} />
               </Routes>
   </Suspense>;
 }
@@ -410,6 +410,7 @@ function AppLayout() {
                   ...(user.role === "admin"
                     ? [{ key: "system-settings", icon: <SettingOutlined />, label: <Link to="/system-settings">系统设置</Link> }, { key: "admin", icon: <SettingOutlined />, label: <Link to="/admin">用户管理</Link> }]
                     : []),
+                  ...(user.role !== "admin" && user.permissions.includes("access_manage") ? [{key:"admin",icon:<SettingOutlined/>,label:<Link to="/admin">用户管理</Link>}] : []),
                   ...(user.role === "admin" ? [{ key: "change-password", label: "修改我的密码", onClick: () => setPasswordModalOpen(true) }] : []),
                   { key: "divider", type: "divider" as const },
                   {

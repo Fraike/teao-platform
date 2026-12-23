@@ -1,3 +1,4 @@
+import {confirmExportAccess} from '../lib/useAccess'
 import { useRef, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Space, message, Modal } from "antd";
@@ -60,6 +61,7 @@ export default function QuotationPage({ headerHeight }: Props) {
   }, [quotation.products, quotation.molds, tab.container, messageApi]);
 
   const handleExportPDF = useCallback(async () => {
+    if (!await confirmExportAccess("domestic")) return;
     if (!previewRef.current) return;
 
     const hasCustomer = quotation.customer.name.trim() !== "";

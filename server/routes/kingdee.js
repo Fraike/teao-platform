@@ -11,7 +11,7 @@ import { readKingdeeCache, writeKingdeeCache } from "../services/kingdee-cache.j
 import { jwtAuth, requireAnyPermission } from "../middleware/jwt-auth.js";
 import { splitProductionMaterials } from "../services/production-product.js";
 
-const TECHNICAL_DATA_PERMISSIONS = ["basic_data", "business", "production"];
+const TECHNICAL_DATA_PERMISSIONS = ["basic_data","business","production","domestic","international","cost","quotes","assembly","injection","schedule","customers","customer_products","suppliers","catalog_sync"];
 const pendingKingdeeRequests = new Map();
 
 export function getMaterialsCacheKey(category) {
@@ -175,7 +175,7 @@ export function registerKingdeeRoutes(app) {
    * GET /api/kingdee/materials/:id
    * 获取单个商品详情
    */
-  app.get("/api/kingdee/materials/:id", jwtAuth, requireAnyPermission(TECHNICAL_DATA_PERMISSIONS), async (_req, res) => {
+  app.get("/api/kingdee/materials/:id", jwtAuth, requireAnyPermission(["kingdee_detail"]), async (_req, res) => {
     try {
       const detail = await fetchMaterialDetail(_req.params.id);
       res.json({ ok: true, data: detail });
@@ -199,7 +199,7 @@ export function registerKingdeeRoutes(app) {
    * GET /api/kingdee/customers
    * 获取客户列表，支持 ?search=&refresh=1
    */
-  app.get("/api/kingdee/customers", jwtAuth, requireAnyPermission(TECHNICAL_DATA_PERMISSIONS), async (req, res) => {
+  app.get("/api/kingdee/customers", jwtAuth, requireAnyPermission(["customers","customer_products","domestic","international","production"]), async (req, res) => {
     const { search, refresh } = req.query;
     await respondWithCachedData(res, getQueryCacheKey("customers", { search }), () => fetchAllCustomers({ search }), {
       forceRefresh: refresh === "1",
@@ -212,13 +212,13 @@ export function registerKingdeeRoutes(app) {
    * GET /api/kingdee/suppliers
    * 获取供应商列表，支持 ?search=
    */
-  app.get("/api/kingdee/suppliers", jwtAuth, requireAnyPermission(TECHNICAL_DATA_PERMISSIONS), async (req, res) => {
+  app.get("/api/kingdee/suppliers", jwtAuth, requireAnyPermission(["suppliers","production","business"]), async (req, res) => {
     const { search } = req.query;
     await respondWithCachedData(res, getQueryCacheKey("suppliers", { search }), () => fetchAllSuppliers({ search }));
   });
 
   /** 外部商品库 — 客户商品资料 */
-  app.get("/api/kingdee/outside-materials", jwtAuth, requireAnyPermission(TECHNICAL_DATA_PERMISSIONS), async (req, res) => {
+  app.get("/api/kingdee/outside-materials", jwtAuth, requireAnyPermission(["customer_products","production","business"]), async (req, res) => {
     const { search, type } = req.query;
     const materials = await getCachedKingdeeData("materials", () => fetchAllMaterials(), false).catch(() => ({ data: [] }));
     const numbers = new Map(materials.data.map(material => [String(material.id), material.number]));

@@ -1,3 +1,4 @@
+import {hasAccess} from '../../server/shared/access.ts';
 import {ProductDrawingGuide} from '../components/ProductDrawingGuide';
 import {useTabState,useTabPage,useTabPageAdapter,useTabInitialEffect} from '../lib/tabPageContext';
 import {resolveProductBusinessFields,formatProductWeight} from '../lib/productBusinessFields';
@@ -30,7 +31,7 @@ export function ProductArchiveDetailPage() {
   const [kingdee, setKingdee] = useTabState<{ data: ProductMaterial; fetchedAt: string; stale: boolean } | null>('product:kingdee',null);
   const [detailError, setDetailError] = useState('');
   const user = useAuthStore(s => s.user);
-  const canReadKingdee = user?.role === 'admin' || user?.permissions.some(p => ['basic_data', 'business', 'production', 'product_drawing_manage'].includes(p));
+  const canReadKingdee = user?.role === 'admin' || hasAccess(user,'kingdee_detail');
   const standardId = params.get('standardId') || '';
   const returnTo = safeProductListReturn(params.get('returnTo'));
   const returnLabel=returnTo.split('?')[0]==='/product-standards'?'产品标准':'商品资料';

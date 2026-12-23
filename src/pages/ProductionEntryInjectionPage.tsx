@@ -1,3 +1,4 @@
+import {useAccess} from '../lib/useAccess'
 import { useTabDispose, useTabPage, useTabState, useTabBusy, useTabForm, useTabInitialEffect, useTabPageAdapter } from "../lib/tabPageContext";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
@@ -207,8 +208,9 @@ export function ProductionEntryInjectionPage() {
   useTabPageAdapter();
   const { container } = useTabPage();
   const [saveQueue] = useTabState("saveQueue", () => createProductionSaveQueue());
-  const currentUser = useAuthStore((s) => s.user);
-  const canImport = currentUser?.role === "admin" || (currentUser?.permissions.includes("production") && currentUser.permissions.includes("production_import"));
+  const canDelete = useAccess("injection_delete");
+  const canExport = useAccess("injection_export");
+  const canImport = useAccess("injection_import");
   const [dateFrom, setDateFrom] = useTabState("dateFrom", () => { const d = new Date(); d.setDate(d.getDate() - 9); return d.toISOString().slice(0, 10); });
   const [dateTo, setDateTo] = useTabState("dateTo", () => new Date().toISOString().slice(0, 10));
   const [machine, setMachine] = useTabState<string | null>("machine", null);
@@ -354,10 +356,10 @@ export function ProductionEntryInjectionPage() {
         <Tooltip title="复制"><Button type="link" size="small" icon={<CopyOutlined />} onClick={() => copy(r)} /></Tooltip>
         <Tooltip title="编辑"><Button type="link" size="small" icon={<EditOutlined />} onClick={() => edit(r)} /></Tooltip>
         <Tooltip title="历史"><Button type="link" size="small" icon={<HistoryOutlined />} onClick={() => showHist(r.id)} /></Tooltip>
-        <Popconfirm title="删除？" onConfirm={() => del(r.id)}><Tooltip title="删除"><Button type="link" size="small" danger icon={<DeleteOutlined />} /></Tooltip></Popconfirm>
+        {canDelete && <Popconfirm title="删除？" onConfirm={() => del(r.id)}><Tooltip title="删除"><Button type="link" size="small" danger icon={<DeleteOutlined />} /></Tooltip></Popconfirm>}
       </Space>),
     },
-  ], [cellSave, copy, del, edit, orderQtySort, showHist, toggleOrderQtySort]);
+  ], [canDelete, cellSave, copy, del, edit, orderQtySort, showHist, toggleOrderQtySort]);
 
   return (
     <div className={styles.page}>
@@ -376,7 +378,7 @@ export function ProductionEntryInjectionPage() {
         </div>
         <div className={styles.topActions}>
           <KingdeeDataRefreshButton />
-          <Tooltip title="导出 Excel"><Button size="small" icon={<DownloadOutlined />} onClick={exportExcel} loading={exporting} /></Tooltip>
+          <Tooltip title="导出 Excel"><Button size="small" icon={<DownloadOutlined />} disabled={!canExport} onClick={exportExcel} loading={exporting} /></Tooltip>
           {canImport && <Button size="small" icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>导入</Button>}
           <Button size="small" icon={<ReloadOutlined />} onClick={() => { invalidateHistory(); offsetRef.current = 0; fetchData(false); }} />
           <Button type="primary" size="small" icon={<PlusOutlined />} onClick={add}>新增录入</Button>

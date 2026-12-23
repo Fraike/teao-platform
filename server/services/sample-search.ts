@@ -19,12 +19,12 @@ function historicalFields(doc: SampleHistoryDetail, sales: boolean, engineering:
 // Search only fields readable on this record. Never match the serialized audit trail.
 export function installSampleSearch(db: Database.Database) {
   db.function('sample_matches', { deterministic: true },
-    (body: string, query: string, sales: number, engineering: number, actor: string) => {
+    (body: string, query: string, sales: number, engineering: number) => {
       const doc: Sample | SampleHistoryDetail = JSON.parse(body);
       const values = 'historical' in doc ? historicalFields(doc, !!sales, !!engineering) : [
         doc.customer, doc.number, doc.project, doc.recipient?.name, doc.recipient?.phone, doc.recipient?.address,
         sales ? doc.recipient?.email : undefined,
-        sales || (engineering && doc.engineeringRegistration && doc.creatorId === actor) ? doc.business?.trackingNo : undefined,
+        sales || engineering ? doc.business?.trackingNo : undefined,
       ];
       const text = normalize(values.filter(Boolean).join('\n'));
       const phone = compact(text.replaceAll('\n', '|'));

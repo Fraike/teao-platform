@@ -52,6 +52,17 @@ test('sample routes honor live permissions and project private fields through th
   }
 
   const base = '/api/samples';
+  const contact = { name: '符立超', department: '工程部', phone: '13800138000' };
+  const person = { ...contact, status: 'active', address: 'private' };
+  const contacts = async employees => {
+    writeFileSync(path.join(process.env.DATA_DIR, 'employees.json'), JSON.stringify({ employees }));
+    return (await call('sales', base + '/guide-contact')).data.data;
+  };
+  assert.equal((await call('other', base + '/guide-contact')).status, 403);
+  assert.deepEqual(await contacts([person, { ...person, department: '业务部' }]), contact);
+  assert.deepEqual(await contacts([{ ...person, phone: '' }]), { name: contact.name, department: contact.department });
+  assert.equal(await contacts([person, person]), null);
+  assert.equal(await contacts([{ ...person, status: 'resigned' }]), null);
   for (const view of ['sales', 'engineering']) assert.equal((await call('admin', base + '?view=' + view)).status, 200);
   const config = { intakeId: 'engineer', reviewerId: 'reviewer', backupIds: [] };
   assert.equal((await call('other', base)).status, 403);
@@ -84,10 +95,10 @@ test('sample routes honor live permissions and project private fields through th
     trackingNo: 'SF1234567890123', shippedOn: '2026-12-02', note: '更新备注',
     items: [{ model: 'RD-T018', quantity: 3, requestedTorque: '随机扭矩', actualTorque: '650 gf·cm' }] };
   const edit = (actor, changes = {}) => call(actor, update, 'POST', { ...fields, ...changes });
-  assert.equal((await edit('otherEngineer')).status, 403);
+  assert.equal((await edit('other')).status, 403);
   assert.equal((await edit('sales')).status, 403);
   assert.equal((await edit('engineer', { items: [{ ...fields.items[0], actualTorque: '' }] })).status, 400);
-  const updated = (await edit('engineer')).data.data;
+  const updated = (await edit('otherEngineer')).data.data;
   assert.equal(updated.number, stored.number);
   assert.equal(updated.status, 'completed');
   assert.equal(updated.registrationNote, fields.note);
@@ -105,9 +116,9 @@ test('sample routes honor live permissions and project private fields through th
   }
   assert.equal(await search('engineer', '长春 不匹配'), 0);
   assert.equal(await search('admin', '长春', 'request'), 0);
-  assert.equal(await search('otherEngineer', fields.trackingNo), 0);
+  assert.equal(await search('otherEngineer', fields.trackingNo), 1);
   assert.equal(await search('sales', fields.trackingNo), 1);
-  assert.doesNotMatch(JSON.stringify(await call('otherEngineer', base + '/' + stored.id)), /SF1234567890123/);
+  assert.equal((await call('engineer', base + '/' + stored.id)).data.data.registrationTrackingNo, fields.trackingNo);
   assert.equal((await edit('sales', { version: 2, trackingNo: '', note: '' })).status, 200);
   assert.equal(await search('sales', fields.trackingNo), 0);
   const last = (await edit('admin', { version: 3, items: record.items })).data.data;
@@ -222,6 +233,7 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal((await call('sales', actions, 'POST', shipment)).status, 409);
   const shipped = (await call('engineer', base + '?view=engineering&origin=current&status=sent')).data.data.rows.find(row => row.id === id);
   assert.equal(shipped.shippedOn, shipment.shippedOn);
+  assert.equal(shipped.trackingNo, shipment.trackingNo);
   assert.ok(!shipped.actions.includes('ship'));
   assert.equal((await setUserPermission('engineer', 'samples_engineering', false)).ok, true);
   assert.equal((await call('engineer', base + '?view=engineering')).status, 403);

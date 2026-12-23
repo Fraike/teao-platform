@@ -41,3 +41,8 @@
   gap: 6px;
   font-size: 12px;
 }
+.filter { width: 175px; }
+.memberHelp {
+  max-width: min(320px, 78vw);
+  line-height: 1.7;
+}
