@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Alert, Form, Input, Modal, Select } from 'antd';
+import { Alert, Button, Form, Input, Modal, Select, Space } from 'antd';
 import { useAuthStore } from '../../lib/authStore';
 import { allocationLabel, changeAction, changeApi, encodeChangeAttachment, errorText, scrapRows } from '../../lib/engineeringChange';
 import type { ChangePerson } from '../../lib/engineeringChange';
 import type { ChangeAction, ChangeDetail } from '../../types/engineeringChange';
 import type { SiteCheck } from '../../types/engineeringChange';
 import { ChangeSiteCheck } from './ChangeSiteCheck';
-import { siteMatches, hasExecutedScrap, roundAffectedMaterials } from '../../../server/shared/engineering-change-content.ts';
+import { assessmentSummary, siteMatches, hasExecutedScrap, roundAffectedMaterials } from '../../../server/shared/engineering-change-content.ts';
 import { ChangeInventoryReference } from './ChangeInventoryReference';
 import { ChangeEvidenceInput } from './ChangeEvidenceInput';
 import styles from './EngineeringChange.module.css';
@@ -92,6 +92,11 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
     return () => { active = false; };
   }, [action]);
 
+  const department = round?.reviewers[Number((reassignTask ?? (reviewTasks.length === 1 ? reviewTasks[0].key : '')).split(':')[1])]?.name;
+  const focus = department && ({
+    工程部: '技术方案、图纸和产品标准', 品质部: '检验标准及质量风险', 生管部: '库存、在制品和生产计划',
+    注塑部: '原料、半成品和现场物料', 装配部: '在制品及装配要求', 总经办: '变更合理性及执行要求',
+  } as Record<string, string>)[department];
   const initial = recording
     ? { lines: rows.map(row => ({ line: row.index, quantity: '' })), evidence: change.correction ? change.records.at(-1)?.evidence : '' }
     : action === 'return' ? { target: change.status === 'assessment' ? 'engineering' : 'pmc' } : {};
@@ -102,12 +107,20 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
     okText={okText} cancelText="取消" onCancel={onClose} onOk={() => form.submit()}
     confirmLoading={saving} closable={!saving} mask={{ closable: !saving }} cancelButtonProps={{ disabled: saving }}>
     {(error || settingsError || encodingError) && <Alert type="error" showIcon title={error || settingsError || encodingError} />}
+    {round && reviewTasks.length > 0 && <div className={styles.reviewSummary}>
+      <strong>{change.title}</strong>
+      {change.draft.effective && <div>生效要求 · {change.draft.effective}</div>}
+      <div>PMC · {round.noImpact && '无受影响库存及在制品 · '}{assessmentSummary(round) || '按评估明细执行'}</div>
+      {materials.length > 0 && <details><summary>涉及物料（{materials.length}）</summary>
+        {materials.map(row => <div key={row.id}>{row.code} · {row.name}</div>)}</details>}
+      {focus && <div>请核实{focus}</div>}
+    </div>}
     <Form form={form} layout="vertical" initialValues={initial} onFinish={values => void finish(values)} disabled={saving}>
       {reviewTasks.length > 1 && <Form.Item name="task" label="本次处理的会签部门" rules={[{ required: true }]}>
-        <Select options={reviewTasks.map(row => ({ value: row.key, label: row.title }))} placeholder="选择会签部门" />
+        <Select onChange={() => form.resetFields(['siteCheck', 'note'])} options={reviewTasks.map(row => ({ value: row.key, label: row.title }))} placeholder="选择会签部门" />
       </Form.Item>}
       {round && reviewTasks.length > 0 && <ChangeSiteCheck round={round} changeId={change.id} value={site}
-        department={round.reviewers[Number((reassignTask ?? (reviewTasks.length === 1 ? reviewTasks[0].key : '')).split(':')[1])]?.name}
+        department={department}
         mismatch={mismatch} />}
       {recording && <>
         {action === 'record' && <ChangeInventoryReference changeId={change.id}
@@ -158,6 +171,13 @@ export function ChangeActionDialog({ action, detail, busy, error, onClose, onSub
         <ChangeEvidenceInput name="verificationPhoto" label="报废现场照片" required={needsEvidence} photoOnly />
         <ChangeEvidenceInput name="kingdeeScrapEvidence" label="金蝶报废记录" required={needsEvidence} />
       </div>}
+      {action === 'approve' && !mismatch && <>
+        <Space wrap size={6}>{['已知悉', '按要求执行', '无异议'].map(note =>
+          <Button key={note} size="small" onClick={() => form.setFieldValue('note', note)}>{note}</Button>)}</Space>
+        <Form.Item name="note" label="会签意见（选填）" preserve={false}>
+          <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} maxLength={2000} placeholder="选择常用意见或自行填写" />
+        </Form.Item>
+      </>}
       {needsNote && <Form.Item name="note" preserve={false}
         label={hasDifference || action === 'difference' ? '数量差异原因' : action === 'return' ? '退回原因' :
           action === 'withdrawAssessment' ? '撤回原因' : '原因'}

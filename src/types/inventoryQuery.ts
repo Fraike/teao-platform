@@ -22,3 +22,11 @@ export interface InventoryResult {
   rows: StockItem[];
   warning?: string;
 }
+
+export interface StockFilters {
+  search: string;
+  group: StockItem['group'] | 'all';
+  category?: string;
+  warehouse?: string;
+  balance?: 'zero' | 'stock';
+}

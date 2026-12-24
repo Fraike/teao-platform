@@ -1,3 +1,4 @@
+import { registerSampleDelivery } from '../services/wecom-delivery-details.ts';
 import type { NotificationWindow } from '../services/notification-window.ts';
 import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
@@ -70,6 +71,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
   }
   const samples = store;
   const worker = notify(samples, getUserById, { reportFailure: recordWecomFailure });
+  registerSampleDelivery(app, samples, worker);
   app.use(base, jwtAuth, requirePermission(SAMPLE_ACCESS), (_req: Request, res: Response, next: () => void) => {
     res.set('Cache-Control', 'private, no-store');
     next();

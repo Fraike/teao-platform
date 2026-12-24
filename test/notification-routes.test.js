@@ -9,7 +9,7 @@ const express = require('express'), jwt = require('jsonwebtoken');
 process.env.DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'notification-routes-'));
 process.env.JWT_SECRET = 'notification-test-secret-at-least-32-characters';
 let users = [
-  { id: 'reviewer', name: '乙', username: 'reviewer', role: 'user', status: 'active', permissions: ['engineering_review'], passwordVersion: 0 },
+  { id: 'reviewer', name: '乙', username: 'reviewer', role: 'user', status: 'active', permissions: ['engineering_review', 'samples_access'], passwordVersion: 0 },
   { id: 'reader', name: '丙', username: 'reader', role: 'user', status: 'active', permissions: [], passwordVersion: 0 },
 ];
 const saveUsers = () => writeFileSync(path.join(process.env.DATA_DIR, 'users.json'), JSON.stringify({ users }));
@@ -26,7 +26,7 @@ test('real notification route caps items, excludes self/drafts, applies live per
   };
   for (let i = 0; i < 25; i++) add(`SP-${i}`, editor);
   add('SELF', users[0]); add('DRAFT', editor, false);
-  const app = express(); app.use(productionQueryMetrics); registerNotificationRoutes(app);
+  const app = express(); app.use(express.json()); app.use(productionQueryMetrics); registerNotificationRoutes(app);
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const original = console.info, logs = [];
   console.info = line => logs.push(JSON.parse(line));
@@ -50,6 +50,24 @@ test('real notification route caps items, excludes self/drafts, applies live per
     assert.equal(new Set(pages.flatMap(page => page.body.data.map(row => row.id))).size, 25);
     assert.equal((await call(token, query + '-1')).status, 400);
     assert(!response.text.includes('SELF') && !response.text.includes('DRAFT'));
+    const { recordWecomFailure } = await import('../server/services/wecom-delivery-alerts.ts');
+    const acknowledge = body => fetch(`http://127.0.0.1:${server.address().port}/api/notifications/wecom/acknowledge`, {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    for (let i = 0; i < 3; i++) recordWecomFailure({
+      key: 'test-' + i, module: '样品', subject: '测试', status: 'failed', actorId: users[0].id, link: '/samples?sampleId=1',
+    });
+    assert.equal((await call(token)).body.total, 28);
+    assert.equal((await acknowledge({ id: pages[0].body.data[0].id })).status, 400);
+    assert.equal((await (await acknowledge({ id: 'wecom_delivery:test-0' })).json()).changed, 1);
+    const reminders = (await call(token, '?groups=true')).body;
+    assert.equal(reminders.total, 27);
+    const group = reminders.data.find(row => row.type === 'wecom_delivery');
+    assert.equal(group.groupSize, 2);
+    const result = await acknowledge({ title: group.title, through: group.alertSequence });
+    assert.equal((await result.json()).changed, 2);
+    assert.equal((await call(token)).body.total, 25);
     users = users.map(user => ({ ...user, permissions: [] })); saveUsers();
     assert.equal((await call(token, query + 0)).body.data.length, 0);
     response = await call(token);

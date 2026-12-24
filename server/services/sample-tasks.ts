@@ -109,6 +109,13 @@ export function createSampleTasks(db: Database.Database) {
 
   return {
     sync, pending, claim, claimReviewSummary, reviewTasks,
+    delivery(id: string) {
+      return db.prepare('SELECT * FROM sample_messages WHERE id=?').get(id) as (SampleMessage & { status: string }) | undefined;
+    },
+    retryDelivery(message: SampleMessage & { status: string }) {
+      return db.transaction(() => this.current(message) && db.prepare(
+        "UPDATE sample_messages SET status='queued' WHERE id=? AND status=?").run(message.id, message.status).changes === 1).immediate();
+    },
     finishReviewSummary(day: string, userId: string, status: string) {
       if (status === 'cancelled') db.prepare("DELETE FROM sample_review_summaries WHERE day=? AND userId=? AND status='sending'").run(day, userId);
       else db.prepare("UPDATE sample_review_summaries SET status=? WHERE day=? AND userId=? AND status='sending'").run(status, day, userId);

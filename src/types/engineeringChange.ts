@@ -32,6 +32,8 @@ export interface ChangeDraftOptions {
 }
 
 export interface ChangeDraft {
+  changeType?: string;
+  effectiveMode?: string;
   title: string;
   content?: string;
   attachments?: ChangeAttachment[];
@@ -83,13 +85,16 @@ export interface SiteLine {
 }
 
 export interface SiteCheck {
-  kind: 'none' | 'keep' | 'scrap';
+  kind: 'none' | 'unrelated' | 'consume' | 'keep' | 'scrap';
   lines: SiteLine[];
   needsReview?: boolean;
 }
 
 export interface ChangeAssessmentValues {
+  impact?: 'none' | 'keep' | 'detail';
+  keepDisposition?: string;
   siteConfirmed?: boolean;
+  materialsConfirmed?: boolean;
   materials: ChangeMaterial[];
   lines: ChangeAssessmentLine[];
   noImpact: boolean;
@@ -126,6 +131,7 @@ export interface ChangeRound {
   note: string;
   at: string;
   lines: ChangeAllocation[];
+  keepDisposition?: string;
   noImpact?: boolean;
   affectedMaterials?: ChangeMaterial[];
   scrapDepartment?: string;
@@ -219,6 +225,7 @@ export interface ChangeReminderTarget extends ChangeTask {
 }
 
 export interface ChangeDetail {
+  taskSince?: Record<string, string>;
   change: EngineeringChange;
   actions: ChangeAction[];
   deliveries: ChangeDelivery[];

@@ -1,10 +1,10 @@
-import { App, Button, Card, Checkbox, DatePicker, Form, Input, Select, Space, Typography } from 'antd';
+import { App, Button, Card, Checkbox, DatePicker, Form, Input, Radio, Select, Space, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { FormInstance } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { blankAllocation, changeTime } from '../../lib/engineeringChange';
 import type { ChangeAssessmentLine, ChangeInventoryRow, ChangeMaterial, EngineeringChange } from '../../types/engineeringChange';
-import { allocationKey, changeDispositions, hasExecutedScrap, materialDefaultWarehouse, quantitySources, scrapExecution, warehouseScopes, workInProgressScope } from '../../../server/shared/engineering-change-content.ts';
+import { assessmentNoteRequired, allocationKey, keepDispositions, changeDispositions, hasExecutedScrap, materialDefaultWarehouse, quantitySources, scrapExecution, warehouseScopes, workInProgressScope } from '../../../server/shared/engineering-change-content.ts';
 import { ChangeInventoryReference } from './ChangeInventoryReference';
 import { ChangeMaterialSelect } from './ChangeMaterialSelect';
 import styles from './EngineeringChange.module.css';
@@ -21,7 +21,11 @@ export function ChangeAssessmentForm({ change, form }: Props) {
   const { message } = App.useApp();
   const lines = Form.useWatch<ChangeAssessmentLine[]>('lines', { form, preserve: true }) ?? [];
   const materials = Form.useWatch<ChangeMaterial[]>('materials', form) ?? [];
-  const noImpact = Form.useWatch<boolean>('noImpact', form);
+  const impact = Form.useWatch('impact', form);
+  const noImpact = impact === 'none';
+  const disposition = Form.useWatch('keepDisposition', form);
+  const hasScrap = impact === 'detail' && lines.some(line => line?.needsScrap && Number(line.scrap) > 0);
+  const requireNote = Boolean(impact) && assessmentNoteRequired(hasScrap, impact === 'keep' ? disposition : undefined);
   const executed = scrapExecution(change, lines).filter(row => Number(row.line.quantity) > 0);
   const lockedLocations = new Set(executed.map(row => row.key));
   const lockedScopes = new Set(executed.filter(row => row.savedScope).map(row => row.key));
@@ -69,10 +73,17 @@ export function ChangeAssessmentForm({ change, form }: Props) {
   }
 
   return <Space orientation="vertical" className={styles.stack}>
-    {!hasExecutedScrap(change) && <Form.Item name="noImpact" valuePropName="checked">
-      <Checkbox>无受影响的库存及在制品</Checkbox>
+    <Form.Item name="impact" label="库存及在制品评估" rules={[{ required: true, message: '请选择评估结果' }]}>
+      <Radio.Group className={styles.choiceRow}>
+        <Radio value="none" disabled={hasExecutedScrap(change)}>无受影响库存及在制品</Radio>
+        <Radio value="keep" disabled={hasExecutedScrap(change)}>有受影响物料，无需报废</Radio>
+        <Radio value="detail">需要报废或逐项评估</Radio>
+      </Radio.Group>
+    </Form.Item>
+    {impact === 'keep' && <Form.Item name="keepDisposition" label="统一处置方式" rules={[{ required: true, message: '请选择处置方式' }]}>
+      <Select placeholder="应用于下方全部物料" options={selectOptions(keepDispositions)} />
     </Form.Item>}
-    {!noImpact && <>
+    {impact && !noImpact && <>
       <Form.Item name="materials" label="受影响物料" className={styles.stack}
         rules={[{ type: 'array', required: true, message: '请选择受影响物料' }]}
         extra={change.draft.materials.length > 0 && <Button type="link" size="small" className={styles.assessmentImport}
@@ -80,9 +91,9 @@ export function ChangeAssessmentForm({ change, form }: Props) {
           onClick={() => syncMaterials([...materials, ...change.draft.materials.filter(row => !materials.some(item => item.id === row.id))])}>
           带入工程申请物料
         </Button>}>
-        <ChangeMaterialSelect assessmentId={change.id} label="受影响物料" onChange={syncMaterials} />
+        <ChangeMaterialSelect bulk assessmentId={change.id} label="受影响物料" onChange={syncMaterials} />
       </Form.Item>
-      {materials.length > 0 && <>
+      {impact === 'detail' && materials.length > 0 && <>
         <ChangeInventoryReference changeId={change.id} materials={materials} autoQuery renderApply={(row, reference) => {
           const targets = lines.flatMap((line, index) => referenceMatches(line, row, reference.materialId)
             ? [{ value: index, label: `明细 ${index + 1}` }] : []);
@@ -185,8 +196,8 @@ export function ChangeAssessmentForm({ change, form }: Props) {
         </div>}
       </>}
     </>}
-    <Form.Item name="note" label={noImpact ? '无影响说明' : '评估说明 / 无需报废原因'}
-      rules={noImpact ? [{ required: true, whitespace: true }] : undefined}>
+    <Form.Item name="note" label={noImpact ? '无影响说明' : impact === 'keep' ? '适用客户及补充说明' : impact === 'detail' && !hasScrap ? '无需报废原因' : '评估说明'}
+      rules={requireNote ? [{ required: true, whitespace: true, message: impact === 'detail' ? '请填写无需报废原因' : '请填写说明' }] : undefined}>
       <Input.TextArea rows={2} maxLength={2000} />
     </Form.Item>
   </Space>;

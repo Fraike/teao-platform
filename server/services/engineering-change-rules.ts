@@ -1,4 +1,4 @@
-import { allocationKey, changeCcRecipients, changeDispositions, materialDefaultWarehouse, quantitySources, scrapExecution, scrapFilingTitle, warehouseScopes } from '../shared/engineering-change-content.ts';
+import { changeTypes, effectiveModes, allocationKey, changeCcRecipients, changeDispositions, materialDefaultWarehouse, quantitySources, scrapExecution, scrapFilingTitle, warehouseScopes } from '../shared/engineering-change-content.ts';
 import type {
   ChangeAction, ChangeDraft, ChangeMaterial, ChangeRoutingSelection, ChangeRound, ChangeTask, EngineeringChange,
 } from '../../src/types/engineeringChange.ts';
@@ -40,6 +40,7 @@ export function readMaterials(input: unknown) {
       name: field(row.name, '物料名称'), unit: field(row.unit, '单位', 40), ...(defaultWarehouse ? { defaultWarehouse } : {}) };
   });
   if (materials.length !== new Set(materials.map(row => row.id)).size) fail(400, '物料不能重复');
+  if (new Set(materials.map(row => row.code.normalize('NFKC').toUpperCase())).size !== materials.length) fail(400, '内部料号不能重复');
   return materials;
 }
 
@@ -57,7 +58,12 @@ export function readDraft(input: unknown): ChangeDraft {
   const rawCc = data.ccUserIds ?? (data.ccUserId ? [data.ccUserId] : []);
   if (!Array.isArray(rawCc)) fail(400, '请选择要抄送的人员');
   const ccUserIds = [...new Set(rawCc.map(id => field(id, '抄送人', 120)))];
+  const changeType = field(data.changeType, '变更类型', 40, true);
+  const effectiveMode = field(data.effectiveMode, '生效方式', 40, true);
+  if (changeType && !changeTypes.includes(changeType)) fail(400, '请选择有效的变更类型');
+  if (effectiveMode && !effectiveModes.includes(effectiveMode)) fail(400, '请选择有效的生效方式');
   return {
+    ...(changeType && { changeType }), ...(effectiveMode && { effectiveMode }),
     title: field(data.title, '申请事项', 120, true),
     content: data.content === undefined ? undefined : field(data.content, '申请内容', 10000, true),
     reason: field(data.reason, '原因', 2000, true), before: field(data.before, '变更前', 2000, true),

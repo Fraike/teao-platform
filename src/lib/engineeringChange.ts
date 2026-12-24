@@ -1,6 +1,6 @@
 import { api } from './api';
 import type { ChangeCounts, ChangeScope, SiteLine } from '../types/engineeringChange';
-import { siteMatches, allocationKey, allocationWarehouse, roundAffectedMaterials, scrapExecution, workInProgressScope } from '../../server/shared/engineering-change-content.ts';
+import { applicationMaterialsChanged, siteMatches, allocationKey, allocationWarehouse, roundAffectedMaterials, scrapExecution, workInProgressScope } from '../../server/shared/engineering-change-content.ts';
 import type { ChangeAction, ChangeAllocation, ChangeAssessmentLine, ChangeAssessmentValues, ChangeAttachmentInput, ChangeConfig, ChangeDetail, ChangeDraftOptions, ChangeDraft, ChangeDraftTransfer, ChangeInventoryRow, ChangeListItem, ChangeMaterial, ChangeScrapDepartmentOption, ChangeReminderTarget, ChangeStatus, ChangeSummary, EngineeringChange } from '../types/engineeringChange';
 
 const base = '/api/engineering-changes';
@@ -32,6 +32,8 @@ export const changeApi = {
     api.get<{ data: ChangeDraftOptions }>(`${base}${id ? '/' + encodeURIComponent(id) : ''}/draft-options`, { signal }),
   attachment: (id: string, fileId: string, signal?: AbortSignal) =>
     api.getBlob(`${base}/${encodeURIComponent(id)}/attachments/${encodeURIComponent(fileId)}`, { signal }),
+  materialCodes: (codes: string[], assessmentId?: string) =>
+    api.post<{ data: ChangeMaterial[] }>(`${base}${assessmentId ? '/' + encodeURIComponent(assessmentId) : ''}/materials`, { codes }),
   materials: (search: string, signal: AbortSignal, assessmentId?: string) =>
     api.get<{ data: ChangeMaterial[] }>(`${base}${assessmentId ? '/' + encodeURIComponent(assessmentId) : ''}/materials?search=${encodeURIComponent(search)}`, { signal }),
   scrapDepartments: (id: string, signal: AbortSignal) =>
@@ -101,8 +103,14 @@ export function siteAllocation(department: string, line: SiteLine): ChangeAssess
 }
 
 export function initialAssessment(change: EngineeringChange): ChangeAssessmentValues {
-  const round = change.rounds.at(-1);
-  const materials = round ? [...roundAffectedMaterials(round)] : [];
+  const previous = change.rounds.at(-1);
+  // 工程重新提交后重新核对简化评估，撤回评估及现场差异仍需带回原明细。
+  const reset = previous && !previous.lines.length && !change.records?.length &&
+    !previous.reviewers.some(row => row.siteCheck?.needsReview) &&
+    change.history?.findLast(row => row.action === 'submit' || row.action === 'assess')?.action === 'submit';
+  const changed = applicationMaterialsChanged(change) && !change.records?.length;
+  const round = reset || changed ? undefined : previous;
+  const materials = round ? [...roundAffectedMaterials(round)] : [...change.draft.materials];
   const lines: ChangeAssessmentLine[] = (round?.lines ?? []).filter(row => materials.some(material => material.id === row.materialId)).map(row => ({
     ...row, checkedAt: undefined, originalWarehouse: row.warehouse,
     needsScrap: Number(row.scrap) > 0, legacyMixed: Number(row.stock) > 0 && Number(row.wip) > 0,
@@ -118,6 +126,8 @@ export function initialAssessment(change: EngineeringChange): ChangeAssessmentVa
     }
   }
   return {
+    impact: round ? (lines.length ? 'detail' : round.noImpact ? 'none' : round.keepDisposition ? 'keep' : 'detail') : undefined,
+    keepDisposition: round?.keepDisposition,
     note: round?.note ?? '',
     scrapDepartment: round?.scrapDepartment,
     materials,
@@ -126,7 +136,9 @@ export function initialAssessment(change: EngineeringChange): ChangeAssessmentVa
   };
 }
 
-export function assessmentSubmission({ lines, manualCheckedAt, noImpact, ...fields }: ChangeAssessmentValues) {
+export function assessmentSubmission({ lines, manualCheckedAt, impact, keepDisposition, noImpact, ...fields }: ChangeAssessmentValues) {
+  if (impact === 'keep') return { ...fields, noImpact: false, keepDisposition, lines: [], scrapDepartment: undefined };
+  if (impact) noImpact = impact === 'none';
   return { ...fields, noImpact, lines: noImpact ? [] : lines.map(line => {
     const inProgress = line.warehouseScope === workInProgressScope;
     return {

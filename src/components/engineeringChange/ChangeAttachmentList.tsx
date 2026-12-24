@@ -7,10 +7,12 @@ import styles from './EngineeringChange.module.css';
 interface Props {
   changeId: string;
   files: ChangeAttachment[];
+  onRemove?: (id: string) => void;
+  disabled?: boolean;
   loadFile?: (id: string, fileId: string, signal: AbortSignal) => Promise<Blob>;
 }
 
-export function ChangeAttachmentList({ changeId, files, loadFile = changeApi.attachment }: Props) {
+export function ChangeAttachmentList({ changeId, files, onRemove, disabled, loadFile = changeApi.attachment }: Props) {
   const { message } = App.useApp();
   const [loading, setLoading] = useState('');
   const [preview, setPreview] = useState<{ file: ChangeAttachment; url: string }>();
@@ -19,6 +21,7 @@ export function ChangeAttachmentList({ changeId, files, loadFile = changeApi.att
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
   async function open(file: ChangeAttachment, download: boolean) {
+    request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setLoading(file.id + (download ? ':download' : ':preview'));
@@ -47,6 +50,8 @@ export function ChangeAttachmentList({ changeId, files, loadFile = changeApi.att
           onClick={() => void open(file, false)}>预览</Button>
         <Button size="small" disabled={Boolean(loading)} loading={loading === file.id + ':download'}
           onClick={() => void open(file, true)}>下载</Button>
+        {onRemove && <Button size="small" type="text" danger disabled={disabled || Boolean(loading)}
+          onClick={() => onRemove(file.id)}>移除</Button>}
       </Space>
     </div>)}
     {preview && <Modal title={preview.file.name} open width={900} footer={null} onCancel={() => setPreview(undefined)}>

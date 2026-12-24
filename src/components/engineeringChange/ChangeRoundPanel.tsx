@@ -24,8 +24,10 @@ export function ChangeRoundPanel({ round, changeId, people, history }: Props) {
       <ChangeAttachmentList changeId={changeId} files={round.draft.attachments ?? []} />
     </>}
     <Typography.Text type="secondary">PMC 评估 · {changeTime(round.at)}</Typography.Text>
+    {round.keepDisposition && <Tag color="blue">无需报废 · {round.keepDisposition}</Tag>}
     {round.noImpact && <Tag>无受影响库存及在制品</Tag>}
-    {materials.length > 0 && <Typography.Text className={styles.contentText}>受影响物料 · {materials.map(material => `${material.code} ${material.name}`).join('、')}</Typography.Text>}
+    {materials.length > 0 && <details open={materials.length <= 3}><summary>受影响物料（{materials.length}）</summary>
+      {materials.map(row => <div className={styles.contentText} key={row.id}>{row.code} · {row.name}</div>)}</details>}
     {round.note && <Typography.Paragraph className={styles.contentText}>{round.note}</Typography.Paragraph>}
     {round.lines.length > 0 && (isMobile ? <div className={styles.mobileAllocations}>
       {round.lines.map((row, index) => <Card key={index} size="small" title={allocationLabel(row, materials)}>

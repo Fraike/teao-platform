@@ -17,7 +17,7 @@ function roundText(round: ChangeRound, name: (id: string) => string, currentCont
   return rows(`第 ${round.number} 轮 PMC 评估与会签 · ${progress}`, [
     ...(applicationContent(round.draft) !== currentContent ? [applicationContent(round.draft)] : []),
     ...(round.draft.attachments?.length ? [`附件：${round.draft.attachments.map(file => file.name).join('、')}`] : []),
-    [changeTime(round.at), round.noImpact && '无受影响库存及在制品', round.note].filter(Boolean).join(' · '),
+    [changeTime(round.at), round.noImpact && '无受影响库存及在制品', round.keepDisposition && '无需报废 · ' + round.keepDisposition, round.note].filter(Boolean).join(' · '),
     ...(materials.length ? [`受影响物料：${materials.map(item => `${item.code} ${item.name}`).join('、')}`] : []),
     ...round.lines.map(line => [allocationLabel(line, materials),
       `仓库实存 ${line.stock}${line.semi === undefined ? '' : ` / 入库半成品 ${line.semi}`} / 在制 ${line.wip} / 拟报废 ${line.scrap}`,

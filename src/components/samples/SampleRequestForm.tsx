@@ -45,7 +45,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
   const [recognition, setRecognition] = useState<{
     count: number; ambiguous?: string; ownerNotice?: string; quantityNeedsReview?: boolean; fromImage: boolean;
   }>();
-  const { image: ocr, read, clear, browserHint } = useSampleImage();
+  const { image: ocr, read, clear, browserHint, warm } = useSampleImage();
   const fileInput = useRef<HTMLInputElement>(null);
 
   function recognize(input: string, fromImage = false) {
@@ -127,7 +127,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
       <Typography.Title level={5}>商品</Typography.Title>
       {!isEditing && !resending && <div className={styles.paste}>
         <Form.Item label={browserHint ? '粘贴需求文字' : '粘贴需求文字或截图'} htmlFor="sample-paste" className={styles.pasteInput}>
-          <Input.TextArea id="sample-paste" value={text} autoSize={{ minRows: 1, maxRows: 3 }} maxLength={6000}
+          <Input.TextArea onFocus={warm} id="sample-paste" value={text} autoSize={{ minRows: 1, maxRows: 3 }} maxLength={6000}
             placeholder="例如：RD-T013B，650g，10个"
             onChange={event => { clear(); setRecognition(undefined); setText(event.target.value); }} onPaste={event => {
               const picture = Array.from(event.clipboardData.files ?? []).find(file => file.type.startsWith('image/'));
@@ -148,7 +148,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
         <Space wrap size={4} className={styles.pasteActions}>
           <Button color="primary" variant="filled" icon={<ScanOutlined />}
             onClick={() => recognizeText(text)} disabled={!text.trim()}>识别并填表</Button>
-          {!browserHint && <Button type="text" icon={<FileImageOutlined />}
+          {!browserHint && <Button type="text" onPointerEnter={warm} onFocus={warm} icon={<FileImageOutlined />}
             onClick={() => fileInput.current?.click()}>{ocr?.url ? '更换图片' : '上传图片识别'}</Button>}
         </Space>
         <Typography.Text type="secondary" className={styles.pasteNotice}>{browserHint || screenshotShortcut()}</Typography.Text>

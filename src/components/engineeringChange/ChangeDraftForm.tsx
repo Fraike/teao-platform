@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Select, Space, Tag, Typography, Upload } from 'antd';
+import dayjs from 'dayjs';
+import { Alert, Button, Card, DatePicker, Form, Input, Select, Space, Tag, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, CloseOutlined } from '@ant-design/icons';
 import type { ReactNode } from 'react';
 import { changeApi, encodeChangeAttachment, errorText } from '../../lib/engineeringChange';
-import { applicationContent, draftCcUserIds } from '../../../server/shared/engineering-change-content.ts';
+import { changeTypes, effectiveModes, draftCcUserIds } from '../../../server/shared/engineering-change-content.ts';
 import type { ChangeDraft, ChangeDraftOptions, ChangeDraftTransfer, ChangeDetail } from '../../types/engineeringChange';
+import { ChangeAttachmentList } from './ChangeAttachmentList';
 import { ChangeFlow } from './ChangeFlow';
 import { ChangeMaterialSelect } from './ChangeMaterialSelect';
 import styles from './EngineeringChange.module.css';
@@ -29,6 +31,8 @@ interface Props {
 
 export function ChangeDraftForm({ changeId, creatorId, previousDepartments, detail, draft, busy, onSave, title, titleExtra, error, pastRounds, onDiscard, onReminded, viewDeliveries }: Props) {
   const [form] = Form.useForm<ChangeDraft>();
+  const effectiveMode = Form.useWatch('effectiveMode', form);
+  const extraMode = (mode?: string) => ['指定日期', '指定客户', '其他'].includes(mode ?? '');
   const routing = Form.useWatch('routing', form);
   const chosen = routing?.departments ?? draft.routing?.departments ?? previousDepartments ?? [];
   const [activeDepartment, setActiveDepartment] = useState('');
@@ -57,7 +61,9 @@ export function ChangeDraftForm({ changeId, creatorId, previousDepartments, deta
     try {
       const uploads = files.flatMap(file => file.originFileObj ?? []);
       const attachmentIds = files.filter(file => !file.originFileObj).map(file => file.uid);
-      onSave(values, submit, { attachmentIds, uploads: await Promise.all(uploads.map(encodeChangeAttachment)) });
+      const mode = values.effectiveMode;
+      const effective = extraMode(mode) ? mode + '：' + (values.effective?.trim() ?? '') : mode;
+      onSave({ ...values, effective, references: draft.references }, submit, { attachmentIds, uploads: await Promise.all(uploads.map(encodeChangeAttachment)) });
     } catch (reason) { setFileError(errorText(reason)); }
     finally { setEncoding(false); }
   }
@@ -87,19 +93,86 @@ export function ChangeDraftForm({ changeId, creatorId, previousDepartments, deta
     <Card title={title} extra={titleExtra} classNames={{ header: styles.applicationHeader, title: styles.applicationTitle, body: styles.draftBody }}>
     {error && <Alert className={styles.formError} type="error" showIcon title={error} />}
     <Form<ChangeDraft> form={form} layout="vertical" initialValues={{
-    ...draft, content: applicationContent(draft), ccUserIds: draftCcUserIds(draft),
+    ...draft, content: draft.content || draft.reason, effectiveMode: draft.effectiveMode || (draft.effective ? '其他' : undefined),
+    effective: draft.effectiveMode ? draft.effective?.slice(draft.effectiveMode.length + 1) : draft.effective, ccUserIds: draftCcUserIds(draft),
     routing: draft.routing ?? { departments: previousDepartments ?? [] },
   }}
     disabled={disabled} onFinish={values => void save(values, true)}>
+    <Typography.Title level={5} className={styles.optionalTitle}>基本信息</Typography.Title>
     <Form.Item name="title" label="申请事项" rules={[{ required: true, whitespace: true, message: '请填写申请事项' }]}>
       <Input maxLength={120} />
     </Form.Item>
-    <Form.Item name="content" label="申请内容" extra="可写明变更原因、变更前后及计划生效条件。"
-      rules={[{ required: true, whitespace: true, message: '请填写申请内容' }]}>
-      <Input.TextArea rows={5} maxLength={10000} />
-    </Form.Item>
+    <div className={styles.formGrid}>
+      <Form.Item name="changeType" label="变更类型" rules={[{ required: true, message: '请选择变更类型' }]}>
+        <Select placeholder="选择类型" options={changeTypes.map(value => ({ value, label: value }))} />
+      </Form.Item>
+      <Form.Item name="effectiveMode" label="生效方式" rules={[{ required: true, message: '请选择生效方式' }]}>
+        <Select placeholder="选择生效方式" options={effectiveModes.map(value => ({ value, label: value }))}
+          onChange={() => form.setFieldValue('effective', undefined)} />
+      </Form.Item>
+      {extraMode(effectiveMode) && (effectiveMode === '指定日期' ?
+        <Form.Item name="effective" label="生效日期" rules={[{ required: true, message: '请选择生效日期' }]}
+          getValueProps={(date?: string) => ({ value: date ? dayjs(date) : null })}
+          normalize={(date: dayjs.Dayjs | null) => date?.format('YYYY-MM-DD')}>
+          <DatePicker className={styles.stack} format="YYYY-MM-DD" />
+        </Form.Item> :
+        <Form.Item name="effective" label={effectiveMode === '指定客户' ? '适用客户及要求' : '生效条件'}
+          rules={[{ required: true, whitespace: true, message: '请补充生效条件' }]}>
+          <Input maxLength={480} placeholder={effectiveMode === '指定客户' ? '客户名称、适用批次' : '填写具体要求'} />
+        </Form.Item>)}
+    </div>
+    <section className={styles.optionalSection}>
+      <Typography.Title level={5} className={styles.optionalTitle}>变更内容</Typography.Title>
+      <div className={styles.formGrid}>
+        <Form.Item name="before" label="变更前"><Input.TextArea rows={2} maxLength={2000} placeholder="原材料、规格或做法" /></Form.Item>
+        <Form.Item name="after" label="变更后"><Input.TextArea rows={2} maxLength={2000} placeholder="新材料、规格或做法" /></Form.Item>
+      </div>
+      <Form.Item name="content" label="变更原因及补充说明" dependencies={['before', 'after']}
+        rules={[{ validator: async (_, text) => {
+          if (!text?.trim() && !(form.getFieldValue('before')?.trim() && form.getFieldValue('after')?.trim())) {
+            throw new Error('请填写变更前后，或直接填写说明');
+          }
+        } }]}>
+        <Input.TextArea autoSize={{ minRows: 2, maxRows: 10 }} maxLength={10000} placeholder="通知类变更可直接在这里说明具体要求" />
+      </Form.Item>
+    </section>
+    <section className={styles.optionalSection} aria-labelledby="change-optional-title">
+      <Typography.Title level={5} id="change-optional-title" className={styles.optionalTitle}>关联物料与附件</Typography.Title>
+      <Form.Item name="materials" label="工程申请物料"><ChangeMaterialSelect bulk label="工程申请物料" /></Form.Item>
+      <Form.Item label="附件" extra="支持 JPG、PNG、WebP、PDF，最多 6 个，合计 8 MB。">
+        {fileError && <Alert type="error" title={fileError} />}
+        <Upload multiple accept="image/jpeg,image/png,image/webp,application/pdf" fileList={files} disabled={disabled}
+          beforeUpload={(file, batch) => {
+            if (files.length + batch.length > 6 || [...files, ...batch].reduce((sum, item) => sum + (item.size ?? 0), 0) > 8 * 1024 * 1024) {
+              setFileError('附件最多 6 个，合计 8 MB');
+              return Upload.LIST_IGNORE;
+            }
+            if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) {
+              setFileError('请上传 JPG、PNG、WebP 或 PDF 文件');
+              return Upload.LIST_IGNORE;
+            }
+            setFileError('');
+            return false;
+          }}
+          onChange={({ fileList }) => setFiles(fileList)} showUploadList={false}>
+          <Button disabled={disabled}>添加附件</Button>
+        </Upload>
+        <ChangeAttachmentList changeId={changeId ?? ''} disabled={disabled}
+          files={files.map(file => ({ id: file.uid, name: file.name, size: file.size ?? 0, mime: file.type ?? '' }))}
+          loadFile={async (id, fileId, signal) => {
+            const local = files.find(file => file.uid === fileId)?.originFileObj;
+            if (local) return local;
+            if (!id) throw new Error('附件不可用，请重新选择');
+            return changeApi.attachment(id, fileId, signal);
+          }}
+          onRemove={id => {
+            setFiles(current => current.filter(file => file.uid !== id));
+            setFileError('');
+          }} />
+      </Form.Item>
+    </section>
     <section className={styles.optionalSection} aria-labelledby="change-routing-title">
-      <Typography.Title level={5} id="change-routing-title" className={styles.optionalTitle}>本单审批流程</Typography.Title>
+      <Typography.Title level={5} id="change-routing-title" className={styles.optionalTitle}>审批与抄送</Typography.Title>
       {peopleError && <Alert type="warning" title={peopleError} />}
       {options && !departments.some(row => !row.disabled) && <Alert type="warning" title="暂无可选会签部门，请联系管理员维护部门主管" />}
       <Form.Item name={['routing', 'departments']} label="会签部门" extra={mode === 'parallel' ? '本单沿用并行会签。' : 'PMC 评估后，按下方顺序审批。'}
@@ -143,29 +216,6 @@ export function ChangeDraftForm({ changeId, creatorId, previousDepartments, deta
           <Select options={personOptions} showSearch={{ optionFilterProp: 'label' }} placeholder="选择报废复核人" />
         </Form.Item>
       </div>
-    </section>
-    <section className={styles.optionalSection} aria-labelledby="change-optional-title">
-      <Typography.Title level={5} id="change-optional-title" className={styles.optionalTitle}>补充信息（选填）</Typography.Title>
-      <Form.Item label="附件" extra="支持 JPG、PNG、WebP、PDF，最多 6 个，合计 8 MB。">
-        {fileError && <Alert type="error" title={fileError} />}
-        <Upload multiple accept="image/jpeg,image/png,image/webp,application/pdf" fileList={files}
-          beforeUpload={(file, batch) => {
-            if (files.length + batch.length > 6 || [...files, ...batch].reduce((sum, item) => sum + (item.size ?? 0), 0) > 8 * 1024 * 1024) {
-              setFileError('附件最多 6 个，合计 8 MB');
-              return Upload.LIST_IGNORE;
-            }
-            if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) {
-              setFileError('请上传 JPG、PNG、WebP 或 PDF 文件');
-              return Upload.LIST_IGNORE;
-            }
-            setFileError('');
-            return false;
-          }}
-          onChange={({ fileList }) => setFiles(fileList)} showUploadList={{ showPreviewIcon: false }}>
-          <Button disabled={disabled}>添加附件</Button>
-        </Upload>
-      </Form.Item>
-      <Form.Item name="materials" label="工程申请物料"><ChangeMaterialSelect label="工程申请物料" /></Form.Item>
       <Form.Item name="ccUserIds" label="抄送人员">
         <Select mode="multiple" allowClear showSearch={{ optionFilterProp: 'label' }} placeholder="搜索姓名，可选择多人"
           options={personOptions.filter(person => person.value !== creatorId)} />

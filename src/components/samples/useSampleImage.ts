@@ -7,6 +7,13 @@ export function useSampleImage(waybill = false) {
   const active = useRef<{ url: string; request: AbortController } | null>(null);
   const [image, setImage] = useState<{ url?: string; progress?: number; error?: string }>();
 
+  function warm() {
+    if (browserHint || active.current) return;
+    void import('../../lib/sampleOcr').then(module => {
+      if (!active.current) module.warmSampleOcr();
+    }).catch(() => {}); // A failed preload should not interrupt manual entry.
+  }
+
   function dispose() {
     if (!active.current) return;
     active.current.request.abort();
@@ -45,5 +52,5 @@ export function useSampleImage(waybill = false) {
       if (!signal.aborted) setImage({ url, error: sampleError(error) });
     }
   }
-  return { image, clear, read, browserHint };
+  return { image, clear, read, browserHint, warm };
 }

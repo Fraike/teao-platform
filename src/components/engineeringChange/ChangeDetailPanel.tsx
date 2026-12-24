@@ -3,7 +3,7 @@ import { useIsMobile } from '../../lib/useIsMobile';
 import { Alert, App, Button, Card, Collapse, Input, Space, Tag, Typography } from 'antd';
 import { changeAction, changeApi, changeDeliveryStatuses, changeTime, errorText } from '../../lib/engineeringChange';
 import type { ChangeAction, ChangeDetail, ChangeDraft, ChangeDraftTransfer } from '../../types/engineeringChange';
-import { applicationContent, changeCcRecipients } from '../../../server/shared/engineering-change-content.ts';
+import { assessmentSummary, applicationContent, changeCcRecipients } from '../../../server/shared/engineering-change-content.ts';
 import { openChangePrint } from '../../lib/engineeringChangePrint';
 import { ChangeRoundPanel } from './ChangeRoundPanel';
 import { ChangeScrapRecords } from './ChangeScrapRecords';
@@ -102,7 +102,6 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
           待办人 · {[...new Set(detail.tasks.map(task => name(task.userId)))].join('、')}
         </Typography.Text>}
       </header>
-      {isMobile && actionBar}
       {error && !canAssess && <Alert type="error" showIcon title={error} />}
       {change.status !== 'draft' && <div className={styles.detailActions}>
         <Space wrap>
@@ -112,7 +111,18 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
       </div>}
     </Card>
     <Card size="small" title="申请内容">
-      <Typography.Paragraph className={styles.contentText}>{applicationContent(draft) || '—'}</Typography.Paragraph>
+      {draft.changeType ? <>
+        <Space wrap><Tag color="blue">{draft.changeType}</Tag><Tag>工程物料 {draft.materials.length} 项</Tag>
+          {latest?.keepDisposition && <Tag color="green">无需报废</Tag>}</Space>
+        {(draft.before || draft.after) && <div className={styles.compare}>
+          <div><strong>变更前</strong>{draft.before || '—'}</div>
+          <div><strong>变更后</strong>{draft.after || '—'}</div>
+        </div>}
+        <p className={styles.contentText}><strong>生效要求 · </strong>{draft.effective || '待补充'}</p>
+        {(draft.content || draft.reason) && <p className={styles.contentText}>{draft.content || draft.reason}</p>}
+        {draft.references && <p className={styles.contentText}>资料引用 · {draft.references}</p>}
+        {latest && assessmentSummary(latest) && <p className={styles.contentText}>PMC · {assessmentSummary(latest)}</p>}
+      </> : <Typography.Paragraph className={styles.contentText}>{applicationContent(draft) || '—'}</Typography.Paragraph>}
       {Boolean(draft.attachments?.length) && <section className={styles.optionalSection}>
         <Typography.Text strong>申请附件</Typography.Text>
         <ChangeAttachmentList changeId={change.id} files={draft.attachments ?? []} />
@@ -131,14 +141,17 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
         </div>}
       </dl>
     </Card>
-    {draft.materials.length > 0 && <Card size="small" title="工程申请物料">
-      <ul className={styles.detailMaterials}>{draft.materials.map(row => <li key={row.id}>
+    {draft.materials.length > 0 && <Card size="small" title={`工程申请物料（${draft.materials.length}）`}>
+      <ul className={styles.detailMaterials}>{(isMobile ? draft.materials.slice(0, 3) : draft.materials).map(row => <li key={row.id}>
         <Typography.Text strong>{row.code}</Typography.Text>
         <Typography.Text>{row.name}</Typography.Text>
         <Typography.Text type="secondary">{row.unit}</Typography.Text>
       </li>)}</ul>
+      {isMobile && draft.materials.length > 3 && <details><summary>其余 {draft.materials.length - 3} 项物料</summary>
+        <ul className={styles.detailMaterials}>{draft.materials.slice(3).map(row =>
+          <li key={row.id}><strong>{row.code}</strong><span>{row.name}</span><span>{row.unit}</span></li>)}</ul></details>}
     </Card>}
-    {canAssess && <ChangeAssessmentPanel key={change.id} change={change} busy={busy} error={error} onSubmit={onAssess}
+    {canAssess && <ChangeAssessmentPanel key={JSON.stringify([change.id, change.rounds.length, change.submittedAt])} change={change} busy={busy} error={error} onSubmit={onAssess}
       onReturn={actions.includes('return') ? () => onAction('return') : undefined} />}
     {latest && <Card size="small" title={change.status === 'quality' ? 'PMC 评估与拟报废明细' :
       `PMC 评估与会签 · 已通过 ${latest.reviewers.filter(row => row.decision === 'approved').length}/${latest.reviewers.length}`}>
@@ -148,6 +161,6 @@ export function ChangeDetailPanel({ detail, viewDeliveries, busy, error, onActio
     {pastRounds}
   </Space>
     <ChangeFlow detail={detail} viewDeliveries={viewDeliveries} onReminded={onReminded} />
-    {!isMobile && actionBar}
+    {actionBar}
   </div>;
 }

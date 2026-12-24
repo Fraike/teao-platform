@@ -7,8 +7,19 @@ export function siteMatches(line: SiteLine, round: ChangeRound) {
     Number(line.quantity) === (Number(target.wip) || Number(target.stock)));
 }
 
+export const changeTypes: readonly string[] = ['材料变更', '产品结构变更', '模具变更', '工艺变更', '产品规格变更', '包装变更', '客户特殊要求', '其他'];
+export const effectiveModes: readonly string[] = ['审批通过后立即执行', '旧库存消耗后切换', '下一批次开始执行', '指定日期', '指定客户', '其他'];
+export const keepDispositions: readonly string[] = ['旧库存自然消耗，使用完后切换', '限定客户使用', '按原用途继续使用', '返工后使用', '隔离待处理', '其他'];
+export const needsSiteCheck = (department: string) => /装配|组装|注塑|生管|生产|仓库|仓储|PMC|制造|车间/i.test(department);
+export const assessmentSummary = (round: ChangeRound) => [round.keepDisposition, round.note].filter(Boolean).join(' · ');
+
+export const naturalConsumptionText = '现有物料继续使用，自然消耗完毕后切换新规格';
+export const canConsumeOnSite = (round: ChangeRound) => !round.lines.some(line => Number(line.scrap) > 0);
+
 export function siteSummary(check?: SiteCheck) {
   if (!check) return '';
+  if (check.kind === 'unrelated') return '本部门不涉及现场物料';
+  if (check.kind === 'consume') return naturalConsumptionText;
   if (check.kind === 'none') return '无现场物料';
   return check.lines.map(line => {
     const m = line.materials[0];
@@ -34,6 +45,20 @@ export const quantitySources: readonly string[] = ['金蝶即时库存', '现场
 export function materialDefaultWarehouse(value: unknown): ChangeMaterial['defaultWarehouse'] {
   const warehouse = typeof value === 'string' ? value.trim() : '';
   return warehouse === '成品仓' || warehouse === '半成品仓' ? warehouse : undefined;
+}
+
+export function applicationMaterialsChanged(change: EngineeringChange) {
+  const previous = change.rounds.at(-1);
+  if (!previous || change.history?.findLast(row => row.action === 'submit' || row.action === 'assess')?.action !== 'submit') return false;
+  const old = new Map(previous.draft.materials.map(item => [item.id, item]));
+  return old.size !== change.draft.materials.length || change.draft.materials.some(item => {
+    const prior = old.get(item.id);
+    return !prior || prior.code !== item.code || prior.unit !== item.unit || prior.name !== item.name;
+  });
+}
+
+export function assessmentNoteRequired(hasScrap: boolean, disposition?: string) {
+  return !hasScrap && (!disposition || disposition === '限定客户使用' || disposition === '其他');
 }
 
 export function roundAffectedMaterials(round: ChangeRound) {
@@ -94,6 +119,10 @@ export function scrapFilingTitle(department?: string, pending = false) {
 }
 
 export function applicationContent(draft: ChangeDraft) {
+  if (draft.changeType) return [
+    ['变更类型', draft.changeType], ['变更前', draft.before], ['变更后', draft.after],
+    ['变更原因及说明', draft.content || draft.reason], ['生效要求', draft.effective], ['资料引用', draft.references],
+  ].flatMap(([label, value]) => value ? [label + '：' + value] : []).join('\n');
   return draft.content ?? [
     ['原因', draft.reason], ['变更前', draft.before], ['变更后', draft.after],
     ['生效条件', draft.effective], ['资料引用', draft.references],

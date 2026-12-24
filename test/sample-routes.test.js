@@ -13,7 +13,7 @@ process.env.DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'teao-sample-http-'));
 process.env.JWT_SECRET = 'sample-http-fixture-secret-for-local-tests';
 const named = { engineer: '符立超', secondIntake: '张佑铖', reviewer: '邓世艺', otherEngineer: '王文涛', disabledEngineer: '停用工程账号' };
 const users = ['sales', 'engineer', 'secondIntake', 'reviewer', 'otherEngineer', 'disabledEngineer', 'other', 'admin'].map(id => ({
-  id, name: named[id] ?? id, username: id, role: id === 'admin' ? 'admin' : 'user',
+  id, wecomUserid: id === 'engineer' ? 'test-engineer' : '', name: named[id] ?? id, username: id, role: id === 'admin' ? 'admin' : 'user',
   status: id === 'disabledEngineer' ? 'disabled' : 'active', passwordVersion: 0,
   permissions: id === 'sales' ? ['samples_access', 'samples_sales'] :
     Object.hasOwn(named, id) ? ['samples_access', 'samples_engineering'] : [],
@@ -175,9 +175,33 @@ test('sample routes honor live permissions and project private fields through th
   assert.equal(notice.link, '/samples?sampleId=' + id);
   assert.doesNotMatch(JSON.stringify(notice), /测试收件|private@example/);
   assert.equal((await call('engineer', base + '/' + id + '/actions', 'POST', { action: 'ship', version: 1 })).status, 403);
+  const { recordWecomFailure } = await import('../server/services/wecom-delivery-alerts.ts');
+  const messageId = db.prepare("SELECT id FROM sample_messages WHERE sampleId=? AND kind='new'").get(id).id;
+  const report = () => {
+    db.prepare("UPDATE sample_messages SET status='failed' WHERE id=?").run(messageId);
+    recordWecomFailure({ key: 'sample:' + messageId, module: '样品寄送', actorId: 'sales',
+      recipientId: 'engineer', subject: requested.data.data.number, link: notice.link, status: 'failed' });
+  };
+  report();
+  const delivery = (actor, alertId, action = 'details') => call(actor, '/api/notifications/wecom/' + action, 'POST', { id: alertId });
+  const original = 'wecom_delivery:sample:' + messageId;
+  const failure = (await delivery('sales', original)).data.data;
+  assert.equal(failure.recipient, '符立超');
+  assert.equal(failure.stage, '样品制作待办');
+  assert.equal(failure.customer, body.customer);
+  assert.equal(failure.canRetry, true);
+  assert.equal((await delivery('otherEngineer', original)).status, 404);
+  const retries = await Promise.all(['sales', 'admin'].map(actor => delivery(actor, original, 'retry')));
+  assert.deepEqual(retries.map(item => item.status).sort(), [200, 409]);
+  assert.equal(db.prepare('SELECT status FROM sample_messages WHERE id=?').get(messageId).status, 'queued');
+  report();
+  const repeated = (await call('admin', '/api/notifications')).data.data.find(item => item.id.startsWith('wecom_delivery:retry:'));
+  assert.equal((await delivery('admin', repeated.id)).data.data.recipient, '符立超');
   const actions = base + '/' + id + '/actions';
   const finished = await call('engineer', actions, 'POST', { action: 'finishProduction', version: 1, confirm: true, items: [{ categoryKey: 'gear_damper', quantity: 1 }] });
   assert.equal(finished.status, 200);
+  assert.match((await delivery('admin', repeated.id)).data.data.note, /原待办已处理/);
+  assert.equal((await delivery('admin', repeated.id, 'retry')).status, 409);
   assert.equal(finished.data.data.history.at(-1).actorName, named.engineer);
   assert.equal(finished.data.data.owner, named.reviewer);
   const waiting = (await call('engineer', base + '?view=engineering')).data.data.rows.find(row => row.id === id);

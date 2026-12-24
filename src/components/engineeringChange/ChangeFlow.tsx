@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card, Tag, Typography } from 'antd';
 import { changeAction, changeDeliveryStatuses, changeTime, scrapRows } from '../../lib/engineeringChange';
 import type { ChangeAction, ChangeDetail, ChangeReviewMode, ChangeRound } from '../../types/engineeringChange';
@@ -28,7 +28,18 @@ interface Preview {
   mode: ChangeReviewMode;
 }
 
-function nodeList(nodes: FlowNode[], renderReminder?: (task: string) => React.ReactNode) {
+function WaitingTime({ since }: { since: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60000));
+  if (!Number.isFinite(minutes)) return null;
+  return <small title={changeTime(since)}>已等待 {minutes >= 60 ? Math.floor(minutes / 60) + ' 小时 ' : ''}{minutes % 60} 分钟</small>;
+}
+
+function nodeList(nodes: FlowNode[], renderReminder?: (task: string) => React.ReactNode, since?: Record<string, string>) {
   return <ol className={styles.flowNodes}>{nodes.map((node, index) => (
     <li key={index} className={styles.flowNode} data-state={node.state} data-current={node.state === 'current' || undefined}>
       <div className={styles.flowNodeHeading}>
@@ -38,6 +49,7 @@ function nodeList(nodes: FlowNode[], renderReminder?: (task: string) => React.Re
           {node.state === 'current' && node.task && renderReminder?.(node.task)}
         </span>
       </div>
+      {node.state === 'current' && node.task && since?.[node.task] && <WaitingTime since={since[node.task]} />}
       {(node.person || node.at) && <small>{[node.person, node.at && changeTime(node.at)].filter(Boolean).join(' · ')}</small>}
     </li>
   ))}</ol>;
@@ -130,6 +142,7 @@ export function ChangeFlow({ preview, detail, viewDeliveries, onReminded }: {
   const mode = preview?.mode ?? change?.reviewMode ?? 'parallel';
   const submitted = Boolean(change?.submittedAt || change?.history.some(row => row.action === 'submit'));
   const nodes = preview ? previewNodes(preview, submitted) : detail ? detailNodes(detail) : [];
+  const reviewers = change?.rounds.at(-1)?.reviewers;
   const past = change?.status === 'assessment' || change?.status === 'draft' ? change.rounds : change?.rounds.slice(0, -1);
   const events = change?.history ?? [];
   const deliveries = detail?.deliveries ?? [];
@@ -141,12 +154,12 @@ export function ChangeFlow({ preview, detail, viewDeliveries, onReminded }: {
   const name = (id: string) => detail?.people[id] ?? id;
   return <Card className={styles.flowCard} title="流程进度" size="small" extra={mode === 'parallel' ? '并行会签' : '顺序会签'}>
     {change?.rounds.length && change.status !== 'draft' && change.status !== 'assessment' ?
-      <Typography.Text type="secondary">第 {change.rounds.at(-1)?.number} 轮</Typography.Text> : null}
+      <Typography.Text type="secondary">第 {change.rounds.at(-1)?.number} 轮 · 会签通过 {reviewers?.filter(row => row.decision === 'approved').length}/{reviewers?.length}</Typography.Text> : null}
     {nodeList(nodes, task => {
       const target = detail?.reminderTargets?.find(row => row.key === task);
       return change && target && <ChangeRemindButton key={target.generation} id={change.id} name={name(target.userId)}
         target={target} onReminded={onReminded} />;
-    })}
+    }, detail?.taskSince)}
     {past?.map(round => <details className={styles.flowHistory} key={round.number}>
       <summary>第 {round.number} 轮{round.withdrawal ? '评估已撤回' : '会签'} · {changeTime(round.at)}</summary>
       {round.withdrawal ? <div className={styles.contentText}>

@@ -1,3 +1,4 @@
+import { registerChangeDelivery } from '../services/wecom-delivery-details.ts';
 import type { NotificationWindow } from '../services/notification-window.ts';
 import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import type { Express, Request, Response } from 'express';
@@ -54,6 +55,7 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
     return change;
   };
   const worker = createChangeNotificationWorker(store, getUserById, undefined, recordWecomFailure);
+  registerChangeDelivery(app, store, worker);
 
   for (const operation of ['trash', 'restore']) {
     app.post(`${base}/:id/${operation}`, adminAuth, route(req =>
@@ -89,24 +91,32 @@ export function registerEngineeringChangeRoutes(app: Express, inventory = create
   })));
   app.put(`${base}/settings`, adminAuth, route(req => store.configure(req.user, req.body)));
   const search = async (req: AuthenticatedRequest) => {
-    if (typeof req.query.search !== 'string' || !req.query.search.trim() || req.query.search.length > 100) return [];
+    const search = req.method === 'POST' ? req.body?.codes : req.query.search;
+    if (req.method === 'POST') {
+      if (!Array.isArray(search) || !search.length || search.length > 100 ||
+        search.some(code => typeof code !== 'string' || !code.trim() || code.length > 80)) fail(400, '每批限 1–100 个有效料号');
+    } else if (typeof search !== 'string' || !search.trim() || search.length > 100) return [];
     try {
-      const rows: KingdeeMaterial[] = await searchCachedKingdeeMaterials(req.query.search.trim(), 30);
+      const rows: KingdeeMaterial[] = await searchCachedKingdeeMaterials(search, 30);
       return rows.map(row => ({ id: String(row.id), code: row.number, name: row.name, unit: row.base_unit_name,
         defaultWarehouse: materialDefaultWarehouse(row.stock_name) }));
     } catch { fail(503, '金蝶物料暂时无法查询，请稍后重试'); }
   };
-  app.get(`${base}/materials`, route(req => {
+  const draftMaterials = route(req => {
     if (!canSubmit(req.user)) fail(403, '仅工程提交人员可查询物料');
     return search(req);
-  }));
-  app.get(`${base}/:id/materials`, route(req => {
+  });
+  const taskMaterials = route(req => {
     const change = store.get(req.user, String(req.params.id));
     if (!tasks(change).some(t => t.userId === req.user.id && (t.key === 'assessment' || t.key.startsWith('review:')))) {
       fail(403, '当前单据未分派给你评估或会签');
     }
     return search(req);
-  }));
+  });
+  app.get(`${base}/materials`, draftMaterials);
+  app.post(`${base}/materials`, draftMaterials);
+  app.get(`${base}/:id/materials`, taskMaterials);
+  app.post(`${base}/:id/materials`, taskMaterials);
   app.get(`${base}/:id/scrap-departments`, route(req => {
     assessable(req);
     return store.scrapDepartmentOptions();

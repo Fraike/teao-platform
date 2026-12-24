@@ -22,7 +22,7 @@ export function SampleTrackingField({ mode = 'edit', original, recipient }: Prop
   const name = Form.useWatch(['recipient', 'name'], form) as string | undefined;
   const tracking = Form.useWatch('trackingNo', form) as string | undefined;
   const expected = recipient ?? name;
-  const { image, read, clear, browserHint } = useSampleImage(true);
+  const { image, read, clear, browserHint, warm } = useSampleImage(true);
   const [result, setResult] = useState<ReturnType<typeof parseWaybill>>();
   const [confirmation, setConfirmation] = useState('');
   const comparison = compareRecipient(expected, result?.name);
@@ -63,13 +63,13 @@ export function SampleTrackingField({ mode = 'edit', original, recipient }: Prop
         }
       },
     }]}>
-      <Input maxLength={160} autoFocus={required} placeholder={browserHint ? '输入顺丰单号' : '输入单号或粘贴截图'}
+      <Input onFocus={warm} maxLength={160} autoFocus={required} placeholder={browserHint ? '输入顺丰单号' : '输入单号或粘贴截图'}
         onChange={() => { if (pending) reset(); setConfirmation(''); }}
         onPaste={event => {
           const file = Array.from(event.clipboardData.files).find(item => item.type.startsWith('image/'));
           if (file) { event.preventDefault(); if (!browserHint) scan(file); }
         }}
-        suffix={!browserHint && <Button type="link" size="small" icon={<ScanOutlined />} onClick={() => input.current?.click()}>
+        suffix={!browserHint && <Button type="link" size="small" onPointerEnter={warm} onFocus={warm} icon={<ScanOutlined />} onClick={() => input.current?.click()}>
           {image?.url ? '换图' : '上传识别'}</Button>} />
     </Form.Item>
     {!browserHint && <input className={styles.pasteFile} type="file" hidden accept="image/png,image/jpeg,image/webp"

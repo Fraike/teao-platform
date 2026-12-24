@@ -1,3 +1,4 @@
+import { registerCountDelivery } from '../services/wecom-delivery-details.ts';
 import { recordWecomFailure } from '../services/wecom-delivery-alerts.ts';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
@@ -135,6 +136,7 @@ export function registerInventoryCountRoutes(app: Express) {
     return queryStock(req.query.refresh === '1');
   }));
   const worker = createInventoryCountWorker(store, { restDay, reportFailure: recordWecomFailure });
+  registerCountDelivery(app, store, worker);
   registerInventoryCountPending(store.pending);
   app.use(base, jwtAuth, requirePermission(INVENTORY_COUNT_PERMISSION), (_req: Request, res: Response, next: () => void) => {
     res.set('Cache-Control', 'private, no-store'); next();

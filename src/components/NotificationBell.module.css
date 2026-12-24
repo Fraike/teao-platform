@@ -11,6 +11,9 @@
 .list { min-width: 0; overflow-wrap: anywhere; }
 .group { padding: 10px 4px; }
 .group + .group, .entry + .entry { border-top: 1px solid #edf0f4; }
+.groupHeader { display: flex; align-items: center; gap: 6px; }
+.groupHeader > .toggle { flex: 1; min-width: 0; }
+.drawerBody .groupHeader > button { min-height: 38px; }
 .toggle {
   display: flex;
   align-items: center;
@@ -47,3 +50,4 @@
   font-size: 12px;
 }
 .drawerBody .meta button { min-height: 38px; }
+.delivery { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 8px; overflow-wrap: anywhere; }

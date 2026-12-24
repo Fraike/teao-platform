@@ -89,3 +89,45 @@ test('linked shop floor discrepancies stay separate from Kingdee until PMC adds 
   assert.deepEqual([site.stock, site.wip, site.batch, site.scrap, site.sourceKind, site.warehouse],
     ['0', '3', 'B', '2', '现场盘点', '一线']);
 });
+
+test('PMC starts with engineering materials and bulk selection does not submit hidden allocations', () => {
+  const materials = [{ id: '1', code: 'B01', name: '底座', unit: '个' }];
+  const initial = initialAssessment({ rounds: [], draft: { materials } } as Parameters<typeof initialAssessment>[0]);
+  assert.deepEqual(initial.materials, materials);
+  assert.equal(initial.impact, undefined);
+  const result = assessmentSubmission({ ...initial, impact: 'keep', keepDisposition: '按原用途继续使用',
+    scrapDepartment: '装配部', lines: [{ ...blankAllocation('1'), needsScrap: true, scrap: '10' }] });
+  assert.deepEqual(result.lines, []);
+  assert.equal(result.noImpact, false);
+  assert.equal(result.scrapDepartment, undefined);
+  assert.equal('keepDisposition' in result && result.keepDisposition, '按原用途继续使用');
+});
+
+test('engineering resubmission resets a prior bulk decision while PMC withdrawal preserves it', () => {
+  const materials = [{ id: '2', code: 'B02', name: '新底座', unit: '个' }];
+  const change = { draft: { materials }, records: [], history: [{ action: 'assess' }, { action: 'withdrawAssessment' }],
+    rounds: [{ draft: { materials: [] }, lines: [], reviewers: [], affectedMaterials: [{ id: '1' }], keepDisposition: '限定客户使用', note: '仅原客户' }],
+  } as unknown as Parameters<typeof initialAssessment>[0];
+  assert.equal(initialAssessment(change).impact, 'keep');
+  change.history[1].action = 'submit';
+  const fresh = initialAssessment(change);
+  assert.deepEqual(fresh.materials, materials);
+  assert.equal(fresh.impact, undefined);
+  assert.equal(fresh.keepDisposition, undefined);
+  assert.equal(fresh.note, '');
+});
+
+test('a changed engineering material starts a fresh assessment with no inherited scrap or warehouse', () => {
+  const old = { id: '1', code: 'M01', name: '旧齿轮', unit: '个' };
+  const next = { ...old, code: 'M02', id: '2' };
+  const change = { draft: { materials: [next] }, history: [{ action: 'assess' }, { action: 'submit' }], records: [],
+    rounds: [{ draft: { materials: [old] }, lines: [{ materialId: '1', warehouse: '旧仓', scrap: '1' }],
+      affectedMaterials: [old], reviewers: [], scrapDepartment: '注塑部', note: '旧料报废' }],
+  } as unknown as Parameters<typeof initialAssessment>[0];
+  const fresh = initialAssessment(change);
+  assert.deepEqual(fresh.materials, [next]);
+  assert.deepEqual(fresh.lines, [blankAllocation('2')]);
+  assert.equal(fresh.impact, undefined);
+  assert.equal(fresh.note, '');
+  assert.equal(fresh.scrapDepartment, undefined);
+});

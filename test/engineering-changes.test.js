@@ -1,4 +1,4 @@
-import { roundAffectedMaterials } from '../server/shared/engineering-change-content.ts';
+import { roundAffectedMaterials, siteSummary } from '../server/shared/engineering-change-content.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from '../server/node_modules/better-sqlite3/lib/index.js';
@@ -141,6 +141,12 @@ test('withdrawal invalidates the PMC task and a new submission creates a new gen
   const original = current();
   const notification = store.claimMessage();
   assert.equal(notification.userId, pmc.id);
+  store.finishMessage(notification.key, 'failed');
+  const delivery = store.delivery(notification.key);
+  assert.equal(store.retryDelivery(delivery), true);
+  assert.equal(store.retryDelivery(delivery), false);
+  assert.equal(store.claimMessage().key, notification.key);
+  store.finishMessage(notification.key, 'failed');
   assert.throws(() => act(admin, 'withdraw'), { status: 403 });
   const draft = act(eng, 'withdraw');
   assert.equal(draft.status, 'draft');
@@ -148,6 +154,7 @@ test('withdrawal invalidates the PMC task and a new submission creates a new gen
   assert.equal(draft.history.at(-1).action, 'withdraw');
   assert.equal(store.pending(pmc).total, 0);
   assert.equal(store.messageCurrent(notification), false);
+  assert.equal(store.retryDelivery(delivery), false);
   assert.throws(() => store.act(pmc, draft.id, { action: 'assess', version: original.version }), { status: 409 });
   act(eng, 'save', { draft: { ...draft.draft, content: '修改变更说明' }, uploads: [proof.verificationPhoto] });
   act(eng, 'submit');
@@ -788,4 +795,93 @@ test('restored closure requires verified, single admin retry and restores visibi
   assert.equal(store.claimMessage().generation, '2');
   assert.ok(!store.claimMessage());
   db.close();
+});
+
+test('bulk no-scrap review keeps thirty items, effective condition and department decisions through closure', () => {
+  const { db, store, act } = fixture();
+  act(eng, 'withdraw');
+  const materials = Array.from({ length: 30 }, (_, i) => ({ ...engineeringMaterial, id: String(i), code: 'B' + i }));
+  const draft = { title: '齿轮切换', changeType: '材料变更', before: '旧材料', after: '新材料',
+    content: '说明'.repeat(56) + '按指定客户切换', effectiveMode: '指定客户', effective: '指定客户：甲客户',
+    routing: { departments: ['品质', '生产'] }, materials };
+  assert.throws(() => act(eng, 'save', { draft: { ...draft, materials: [materials[0], { ...materials[1], code: 'b0' }] } }), /料号不能重复/);
+  act(eng, 'save', { draft: { ...draft, effectiveMode: '指定日期', effective: '指定日期：2027-02-29' } });
+  assert.throws(() => act(eng, 'submit'), /日期无效/);
+  act(eng, 'save', { draft });
+  act(eng, 'submit');
+  const keep = { materials, keepDisposition: '限定客户使用', note: '甲客户使用新料，其余消耗旧料', lines: [] };
+  assert.throws(() => act(pmc, 'assess', { ...keep, note: '' }), /原因/);
+  assert.throws(() => act(pmc, 'assess', { ...keep, noImpact: true }), /冲突/);
+  assert.throws(() => act(pmc, 'assess', { ...keep, lines: [{ scrap: '1' }] }), /冲突/);
+  const review = act(pmc, 'assess', keep);
+  assert.equal(review.status, 'review');
+  assert.equal(review.rounds.at(-1).affectedMaterials.length, 30);
+  assert.equal(review.rounds.at(-1).noImpact, false);
+  assert.ok(store.detail(qa, review.id).taskSince['review:0']);
+  const unrelated = { siteCheck: { kind: 'unrelated' }, note: '按要求执行' };
+  act(qa, 'approve', unrelated);
+  assert.throws(() => act(prod, 'approve', unrelated), /现场物料核实/);
+  const closed = act(prod, 'approve');
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.rounds.at(-1).reviewers[0].note, '按要求执行');
+  assert.deepEqual(store.detail(admin, review.id).taskSince, {});
+  const { content } = db.prepare("SELECT content FROM engineering_change_messages WHERE event='closure'").get();
+  for (const term of ['工程申请物料：30 项', '涉及 30 项物料，无需报废', '限定客户使用', '指定客户：甲客户', '按指定客户切换']) {
+    assert.ok(content.includes(term), content);
+  }
+  assert.doesNotMatch(content, /无受影响库存及在制品/);
+});
+
+test('no-scrap natural transition accepts a preset without entering quantities or repeating a note', () => {
+  const { act } = fixture();
+  const review = act(pmc, 'assess', { materials: [engineeringMaterial], keepDisposition: '旧库存自然消耗，使用完后切换', lines: [] });
+  assert.equal(review.rounds[0].keepDisposition, '旧库存自然消耗，使用完后切换');
+  assert.equal(review.status, 'review');
+});
+
+test('departments can confirm natural consumption without lines or opinion and advance in order', () => {
+  const { act, store } = fixture();
+  const review = act(pmc, 'assess', { materials: [engineeringMaterial], keepDisposition: '旧库存自然消耗，使用完后切换', lines: [] });
+  act(qa, 'approve', { siteCheck: { kind: 'consume' } });
+  assert.deepEqual(store.detail(admin, review.id).tasks.map(task => task.userId), [prod.id]);
+  const result = act(prod, 'approve', { siteCheck: { kind: 'consume' }, note: '旧齿轮用完切换' });
+  assert.equal(result.status, 'closed');
+  for (const row of result.rounds[0].reviewers) {
+    assert.deepEqual(row.siteCheck, { kind: 'consume', lines: [] });
+    assert.equal(siteSummary(row.siteCheck), '现有物料继续使用，自然消耗完毕后切换新规格');
+  }
+  assert.equal(result.rounds[0].reviewers[1].note, '旧齿轮用完切换');
+});
+
+test('planned scrap blocks natural consumption and preserves the pending review', () => {
+  const { act, store } = fixture();
+  const review = assess(act, '1');
+  assert.throws(() => act(qa, 'approve', { siteCheck: { kind: 'consume' } }), /不能选择自然消耗/);
+  assert.deepEqual(store.detail(admin, review.id).tasks.map(task => task.userId), [qa.id]);
+});
+
+test('replaced application materials require a new PMC check and preserve previous scrap history', () => {
+  const { act } = fixture();
+  assess(act, '1');
+  const returned = act(qa, 'return', { target: 'engineering', note: '更换料号' });
+  const materials = [{ ...engineeringMaterial, id: 'm2', code: 'M02' }];
+  act(eng, 'save', { draft: { ...returned.draft, materials } });
+  act(eng, 'submit');
+  const keep = { materials, keepDisposition: '按原用途继续使用', lines: [] };
+  assert.throws(() => act(pmc, 'assess', keep), /重新核对/);
+  const result = act(pmc, 'assess', { ...keep, materialsConfirmed: true });
+  assert.equal(result.rounds[0].lines[0].scrap, '1');
+  assert.equal(result.rounds[1].affectedMaterials[0].code, 'M02');
+  assert.equal(result.rounds[1].scrapRequest, undefined);
+});
+
+test('closure distinguishes initial PMC findings from on-site consumption', () => {
+  const { act, db } = fixture();
+  act(pmc, 'assess', { noImpact: true, note: '未发现库存' });
+  act(qa, 'approve');
+  act(prod, 'approve', { siteCheck: { kind: 'consume' } });
+  const { content } = db.prepare("SELECT content FROM engineering_change_messages WHERE event='closure'").get();
+  assert.match(content, /PMC 评估：初评未发现受影响库存/);
+  assert.match(content, /生产：现有物料继续使用，自然消耗完毕后切换新规格/);
+  assert.doesNotMatch(content, /处置结果：未发现库存/);
 });

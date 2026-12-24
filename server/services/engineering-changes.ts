@@ -387,7 +387,9 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       ...row, name: historyName(row.name, row.actor, accounts.get(row.actor)),
       note: row.action === 'reassign' ? assignmentNote(row.note, id => people[id] ?? actorName({ id })) : row.note,
     }));
+    const since = db.prepare('SELECT task, at FROM engineering_change_tasks WHERE changeId=?').all(id) as { task: string; at: string }[];
     return { change, actions: actions(change, actor), deliveries, people, tasks: tasks(change),
+      taskSince: Object.fromEntries(since.map(row => [row.task, row.at])),
       reassignments, scrapReassignmentIds, reminderTargets: canRemind(actor, change) ? reminderTargets(id) : [] };
   }
 
@@ -466,6 +468,18 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
       .run('closure:' + id + ':' + generation, id, row.userId, generation, row.content, new Date().toISOString(), actor.id);
   }).immediate;
 
+  function delivery(key: string) {
+    return db.prepare('SELECT * FROM engineering_change_messages WHERE key=?').get(key) as (ChangeMessage & { status: string }) | undefined;
+  }
+
+  const retryDelivery = db.transaction((message: ChangeMessage & { status: string }) => {
+    if (!messageCurrent(message) || message.task === 'closure') return false;
+    return db.prepare(`UPDATE engineering_change_messages SET status='queued', failureReason=NULL WHERE key=? AND status=?
+      AND NOT EXISTS (SELECT 1 FROM engineering_change_messages newer WHERE newer.changeId=? AND newer.task=?
+        AND newer.userId=? AND newer.generation=? AND newer.rowid > (SELECT rowid FROM engineering_change_messages WHERE key=?))`)
+      .run(message.key, message.status, message.changeId, message.task, message.userId, message.generation, message.key).changes === 1;
+  }).immediate;
+
   function finishMessage(key: string, status: string, failureReason?: string) {
     db.prepare("UPDATE engineering_change_messages SET status=?, failureReason=? WHERE key=? AND status='sending'").run(status, failureReason ?? null, key);
   }
@@ -477,5 +491,5 @@ export function createEngineeringChangeStore(db: Database.Database, lookup: Look
 
   const attachment = (actor: Actor, id: string, fileId: string) => attachments.content(get(actor, id), fileId);
 
-  return { recycle, retryClosure, create, openDraft, get, detail, attachment, act, remind, list, listCounts, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
+  return { delivery, retryDelivery, recycle, retryClosure, create, openDraft, get, detail, attachment, act, remind, list, listCounts, pending, dashboardSummary, config, configure, claimMessage, messageCurrent, finishMessage, recoverMessages, routingConfig, scrapDepartmentOptions };
 }

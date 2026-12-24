@@ -160,6 +160,12 @@ test('the worker sends one assignment and one deadline reminder and keeps in-app
   assert.equal(store.pending(owner).total, 1);
   assert.match(sent[0], /已分派/);
   assert.deepEqual(failures, [owner.id]);
+  const notice = { month: '2026-12', kind: 'assigned' };
+  assert.equal(store.delivery(notice)?.status, 'failed');
+  assert.equal(store.retryDelivery(notice, 'failed'), true);
+  assert.equal(store.retryDelivery(notice, 'failed'), false);
+  assert.deepEqual(store.takeNotice(), notice);
+  store.finishNotice(notice, 'sent');
   assert.match(sent[0], /抽样 20 项 · 截止 2026-12-31/);
   assert.match(sent[0], /逐项录入实盘数量/);
   assert.match(sent[0], /https:\/\/teao\.work\/inventory-counts\?task=2026-12/);

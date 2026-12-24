@@ -1,4 +1,4 @@
-import { siteMatches, allocationKey, applicationContent, canAccessEngineeringChanges, changeCcRecipients, draftCcUserIds, hasExecutedScrap, roundAffectedMaterials, scrapRequestDecision } from '../shared/engineering-change-content.ts';
+import { applicationMaterialsChanged, assessmentNoteRequired, canConsumeOnSite, needsSiteCheck, keepDispositions, siteMatches, allocationKey, applicationContent, canAccessEngineeringChanges, changeCcRecipients, draftCcUserIds, hasExecutedScrap, roundAffectedMaterials, scrapRequestDecision } from '../shared/engineering-change-content.ts';
 import type { SiteCheck, ChangeConfig, ChangeScrapDepartmentOption, EngineeringChange } from '../../src/types/engineeringChange.ts';
 import {
   executed, fail, field, hasDifference, latestRound, obj, quantity, readAssessment,
@@ -65,8 +65,15 @@ export function scrapMemberIds(department: string, departments: ScrapDepartments
 }
 
 function startReview(change: EngineeringChange, body: Record<string, unknown>, now: string, lookup: LookupUser, departments: ScrapDepartments) {
+  if (applicationMaterialsChanged(change) && body.materialsConfirmed !== true) {
+    fail(400, '工程申请物料已变化，请重新核对本轮物料及处置方案');
+  }
   const noImpact = body.noImpact === true;
-  if (noImpact && hasExecutedScrap(change)) fail(400, '已有报废记录，请核对并保留处置明细');
+  const keepDisposition = field(body.keepDisposition, '统一处置方式', 100, true);
+  if (keepDisposition && (!keepDispositions.includes(keepDisposition) || noImpact || !Array.isArray(body.lines) || body.lines.length)) {
+    fail(400, '统一处置方式无效或与报废明细冲突');
+  }
+  if ((noImpact || keepDisposition) && hasExecutedScrap(change)) fail(400, '已有报废记录，请核对并保留处置明细');
   const previous = change.rounds.at(-1);
   if (previous?.reviewers.some(row => row.siteCheck?.needsReview) && body.siteConfirmed !== true) {
     fail(400, '请确认已核对并汇总部门反馈的现场物料');
@@ -74,9 +81,9 @@ function startReview(change: EngineeringChange, body: Record<string, unknown>, n
   const known = new Map([...(previous ? roundAffectedMaterials(previous) : []), ...change.draft.materials].map(row => [row.id, row]));
   const materials = noImpact ? [] : readMaterials(body.materials).map(row => known.get(row.id) ?? row);
   if (!noImpact && !materials.length) fail(400, '请选择受影响物料，或确认无受影响库存及在制品');
-  const lines = noImpact ? [] : readAssessment(change, materials, body.lines);
+  const lines = noImpact || keepDisposition ? [] : readAssessment(change, materials, body.lines);
   const noScrap = lines.every(row => units(row.scrap) === 0);
-  const note = field(body.note, noImpact ? '无影响说明' : noScrap ? '无需报废原因' : '评估说明', 2000, !noScrap);
+  const note = field(body.note, noImpact ? '无影响说明' : noScrap ? '无需报废原因' : '评估说明', 2000, !assessmentNoteRequired(!noScrap, keepDisposition));
   const selected = typeof body.scrapDepartment === 'string' ? body.scrapDepartment.trim() : undefined;
   const { hasRemaining, existing } = scrapRequestDecision(change, lines, selected);
   let department: ScrapDepartment | undefined;
@@ -88,7 +95,7 @@ function startReview(change: EngineeringChange, body: Record<string, unknown>, n
     if (issue) fail(400, `「${department.name}」${issue}，请联系管理员处理`);
   }
   const reviewers = change.assignment!.departments.map(row => ({ ...row, userId: activeUser(row.userId, lookup) }));
-  change.rounds.push({ number: change.rounds.length + 1, note, at: now, lines, noImpact, affectedMaterials: materials,
+  change.rounds.push({ number: change.rounds.length + 1, note, at: now, lines, noImpact, ...(keepDisposition && { keepDisposition }), affectedMaterials: materials,
     draft: change.draft, reviewers, scrapDepartment: department?.name,
     qualityUserId: existing ? previous?.qualityUserId : department?.supervisorId, scrapRequest: existing });
   change.status = hasRemaining && !existing ? 'quality' : 'review';
@@ -177,9 +184,14 @@ function reviewTarget(change: EngineeringChange, actor: Actor, task: unknown) {
   return latestRound(change).reviewers[Number(target.key.split(':')[1])];
 }
 
-function checkSite(change: EngineeringChange, input: unknown): SiteCheck {
+function checkSite(change: EngineeringChange, department: string, input: unknown): SiteCheck {
   const data = obj(input ?? {});
+  if (data.kind === 'unrelated' && !needsSiteCheck(department)) return { kind: 'unrelated', lines: [] };
   if (data.kind === 'none') return { kind: 'none', lines: [] };
+  if (data.kind === 'consume') {
+    if (!canConsumeOnSite(latestRound(change))) fail(400, '本轮 PMC 已登记拟报废物料，不能选择自然消耗');
+    return { kind: 'consume', lines: [] };
+  }
   if ((data.kind !== 'keep' && data.kind !== 'scrap') || !Array.isArray(data.lines) ||
       !data.lines.length || data.lines.length > 100) fail(400, '请完成本部门现场物料核实');
   const round = latestRound(change);
@@ -210,7 +222,7 @@ function checkSite(change: EngineeringChange, input: unknown): SiteCheck {
 
 function approve(change: EngineeringChange, actor: Actor, task: unknown, note: string, now: string, input: unknown) {
   const row = reviewTarget(change, actor, task);
-  row.siteCheck = checkSite(change, input);
+  row.siteCheck = checkSite(change, row.name, input);
   if (row.siteCheck.needsReview) fail(400, '存在新增或数量不符的现场物料，请退回 PMC 汇总');
   Object.assign(row, { decision: 'approved', note, at: now });
   if (latestRound(change).reviewers.every(item => item.decision === 'approved')) {
@@ -253,6 +265,17 @@ export function applyAction(change: EngineeringChange, actor: Actor, body: Recor
       break;
     case 'submit': {
       const draft = change.draft;
+      if (draft.changeType) {
+        if (!draft.content?.trim() && !(draft.before && draft.after)) fail(400, '请填写变更前后或补充说明');
+        if (!draft.effectiveMode || !draft.effective) fail(400, '请填写生效要求');
+        const mode = draft.effectiveMode;
+        if (['指定日期', '指定客户', '其他'].includes(mode)) {
+          const value = draft.effective.slice(mode.length + 1);
+          if (!draft.effective.startsWith(mode + '：') || !value.trim()) fail(400, '请补充生效条件');
+          if (mode === '指定日期' && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) ||
+            new Date(value).toISOString().slice(0, 10) !== value)) fail(400, '生效日期无效');
+        } else if (mode !== draft.effective) fail(400, '生效方式和要求不一致');
+      }
       if (!draft.title || !applicationContent(draft).trim()) fail(400, '请填写申请事项和申请内容');
       const previous = new Map(changeCcRecipients(change).map(row => [row.userId, row]));
       change.ccRecipients = draftCcUserIds(draft).map(value => {
@@ -274,7 +297,7 @@ export function applyAction(change: EngineeringChange, actor: Actor, body: Recor
       if (body.target === 'engineering' && change.records.length) fail(400, '已有报废执行记录，请退回 PMC 修正处置方案');
       const row = change.status === 'review' ? reviewTarget(change, actor, body.task) : undefined;
       if (row) {
-        row.siteCheck = checkSite(change, body.siteCheck);
+        row.siteCheck = checkSite(change, row.name, body.siteCheck);
         if (row.siteCheck.needsReview && body.target !== 'pmc') fail(400, '新增或变动的现场报废物料须退回 PMC');
         Object.assign(row, { decision: 'returned', note, at: now });
       }

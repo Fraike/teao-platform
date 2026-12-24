@@ -1,4 +1,7 @@
-import type { Worker as TextWorker } from 'tesseract.js';
+import { createWorker, OEM, type Worker as TextWorker } from 'tesseract.js';
+import workerPath from 'tesseract.js/dist/worker.min.js?url&no-inline';
+import baseCore from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
+import simdCore from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url';
 
 import { parseWaybill, waybillPanel } from './sampleWaybill';
 
@@ -69,39 +72,53 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function release(session: Session) {
   clearTimeout(expiry);
-  if (spare) void spare.worker.then(worker => worker.terminate());
+  if (spare) void spare.worker.then(worker => worker.terminate(), () => {});
   session.progress = session.fail = undefined;
   spare = session;
   expiry = setTimeout(() => {
     spare = undefined;
-    void session.worker.then(worker => worker.terminate());
+    void session.worker.then(worker => worker.terminate(), () => {});
   }, 90_000);
 }
 
-async function acquire(signal: AbortSignal): Promise<Session> {
-  const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }] = await Promise.all([
-    import('tesseract.js'),
-    import('tesseract.js/dist/worker.min.js?url&no-inline'),
-    import('tesseract.js-core/tesseract-core-lstm.wasm.js?url&no-inline'),
-  ]);
-  signal.throwIfAborted();
+// Probe WebAssembly SIMD (i8x16.splat + i8x16.popcnt) before loading the local core.
+const corePath = WebAssembly.validate(new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11,
+])) ? simdCore : baseCore;
+
+function acquire(): Session {
   if (spare) {
     clearTimeout(expiry);
     const session = spare;
     spare = undefined;
     return session;
   }
+  // Language loading can fail through errorHandler before createWorker resolves.
+  let rejectInit!: (reason: unknown) => void;
+  const failed = new Promise<never>((_, reject) => { rejectInit = reject; });
   const session: Session = {
-    worker: createWorker('eng+chi_sim', OEM.LSTM_ONLY, {
+    worker: Promise.race([failed, createWorker('eng+chi_sim', OEM.LSTM_ONLY, {
       workerPath, corePath, workerBlobURL: false,
       langPath: import.meta.env.BASE_URL + 'assets/sample-ocr',
-      errorHandler: error => session.fail?.(error),
+      errorHandler: error => { rejectInit(error); session.fail?.(error); },
       logger: event => {
         if (event.status === 'recognizing text') session.progress?.(event.progress);
       },
-    }),
+    })]),
   };
   return session;
+}
+
+export function warmSampleOcr() {
+  if (spare) return;
+  const session = acquire();
+  release(session);
+  void session.worker.catch(() => {
+    if (spare === session) {
+      clearTimeout(expiry);
+      spare = undefined;
+    }
+  });
 }
 
 async function readImage(engine: TextWorker, canvas: HTMLCanvasElement, options: SampleOcrOptions, signal: AbortSignal) {
@@ -142,13 +159,12 @@ export async function recognizeSampleImage(file: Blob, options: SampleOcrOptions
   const cancel = () => rejectJob(signal.reason);
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    const image = await Promise.race([prepareImage(file, signal), interrupted]);
-    session = await acquire(signal);
+    session = acquire();
     signal.throwIfAborted();
     session.fail = rejectJob;
     if (!options.waybill) session.progress = value => options.onProgress?.(.35 + value * .6);
     options.onProgress?.(.2);
-    const engine = await Promise.race([session.worker, interrupted]);
+    const [engine, image] = await Promise.race([Promise.all([session.worker, prepareImage(file, signal)]), interrupted]);
     options.onProgress?.(.35);
     reading = readImage(engine, image, options, signal);
     const text = await Promise.race([reading, interrupted]);

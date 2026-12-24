@@ -59,6 +59,7 @@ function EvidenceUpload({ id, label, formats, hint, value, onChange }: {
     </Upload.Dragger>
     {value && url && <Space>
       <Button size="small" onClick={() => setPreview(true)}>预览</Button>
+      <Button size="small" href={url} download={value.name}>下载</Button>
       <Button size="small" type="text" onClick={() => { onChange?.(undefined); setUrl(''); }}>移除</Button>
     </Space>}
     {value && url && preview && <Modal open title={value.name} width={850} footer={null} onCancel={() => setPreview(false)}>

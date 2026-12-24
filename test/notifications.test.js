@@ -101,3 +101,30 @@ test('standard and notification metrics record supplied bytes and rows, includin
     }
   } finally { console.info = original; }
 });
+
+test('acknowledgements respect visibility, group snapshot, other accounts and delivery history', async () => {
+  const { recordWecomFailure, listWecomFailures, acknowledgeWecomFailures } = await import('../server/services/wecom-delivery-alerts.ts');
+  const isolated = new Database(':memory:');
+  const owner = { id: 'one', permissions: ['samples_access'] };
+  const admin = { id: 'admin', role: 'admin' };
+  const add = (key, status = 'failed') => recordWecomFailure({
+    key, module: '样品寄送', subject: key, link: '/samples?sampleId=1', actorId: owner.id, status,
+  }, isolated);
+  for (let i = 0; i < 25; i++) add(String(i));
+  add('uncertain', 'unknown');
+  const single = { id: 'wecom_delivery:0' };
+  assert.equal(acknowledgeWecomFailures({ ...owner, id: 'other' }, single, isolated), 0);
+  assert.equal(acknowledgeWecomFailures({ id: owner.id }, single, isolated), 0);
+  assert.equal(acknowledgeWecomFailures(owner, single, isolated), 1);
+  assert.equal(acknowledgeWecomFailures(owner, single, isolated), 0);
+  const group = listWecomFailures(owner, isolated, 'groups').data.find(row => row.groupSize === 24);
+  const target = { title: group.title, through: group.alertSequence };
+  add('new');
+  assert.equal(acknowledgeWecomFailures(owner, target, isolated), 24);
+  assert.equal(acknowledgeWecomFailures(owner, target, isolated), 0);
+  assert.deepEqual(listWecomFailures(owner, isolated).data.map(row => row.id).sort(),
+    ['wecom_delivery:new', 'wecom_delivery:uncertain']);
+  assert.equal(listWecomFailures(admin, isolated).total, 27);
+  assert.equal(isolated.prepare('SELECT count(*) AS n FROM wecom_delivery_alerts').get().n, 27);
+  isolated.close();
+});

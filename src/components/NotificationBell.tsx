@@ -5,7 +5,8 @@ import { useNavigate } from "react-router-dom";
 import { api, getToken, isApiError } from "../lib/api";
 import { useAuthStore } from "../lib/authStore";
 import { useIsMobile } from "../lib/useIsMobile";
-import type { NotificationItem } from "../types/notification";
+import type { NotificationItem, WecomAcknowledgement } from "../types/notification";
+import { DeliveryDetailModal } from "./DeliveryDetailModal";
 import styles from "./NotificationBell.module.css";
 
 function urgent(item: NotificationItem) {
@@ -25,24 +26,34 @@ function groupNotifications(items: NotificationItem[]) {
   })).sort((a, b) => Number(b.priority) - Number(a.priority));
 }
 
-function Entries({ rows, go }: { rows: NotificationItem[]; go: (link: string) => void }) {
+interface Actions {
+  go: (link: string) => void;
+  inspect: (item: NotificationItem) => void;
+  acknowledge: (target: WecomAcknowledgement) => void;
+  busy: boolean;
+}
+
+function Entries({ rows, go, inspect, acknowledge, busy }: Actions & { rows: NotificationItem[] }) {
   const [limit, setLimit] = useState(10);
   return <>
     {rows.slice(0, limit).map(item => <div key={item.id} className={styles.entry}>
       <div>{item.overdue && <strong className={styles.urgent}>已逾期 · </strong>}{item.description}</div>
       <div className={styles.meta}>
         <time>{item.time && new Date(item.time).toLocaleString("zh-CN", { hour12: false })}</time>
-        <Button type="link" size="small" onClick={() => go(item.link)}>
-          {item.type === "wecom_delivery" ? "查看相关单据" : "去处理"}
+        <Button type="link" size="small" onClick={() => item.type === "wecom_delivery" ? inspect(item) : go(item.link)}>
+          {item.type === "wecom_delivery" ? "查看失败详情" : "去处理"}
         </Button>
+        {item.type === "wecom_delivery" && <Button size="small" disabled={busy}
+          onClick={() => acknowledge({ id: item.id })}>已知晓</Button>}
       </div>
     </div>)}
     {rows.length > limit && <Button type="link" block onClick={() => setLimit(limit + 10)}>查看更多</Button>}
   </>;
 }
 
-function GroupPage({ first, go }: { first: NotificationItem; go: (link: string) => void }) {
-  const [offset, setOffset] = useState(0);
+function GroupPage({ first, ...actions }: Actions & { first: NotificationItem }) {
+  const [requested, setOffset] = useState(0);
+  const offset = Math.min(requested, Math.floor(((first.groupSize ?? 1) - 1) / 10) * 10);
   const [data, setData] = useState<NotificationItem[]>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -58,27 +69,33 @@ function GroupPage({ first, go }: { first: NotificationItem; go: (link: string) 
   if (failed) return <Button onClick={() => { setFailed(false); setRetry(n => n + 1); }}>加载失败，点击重试</Button>;
   if (!data) return <span role="status">加载中…</span>;
   return <>
-    {data.length ? <Entries rows={data} go={go} /> : <span>暂无待处理通知</span>}
+    {data.length ? <Entries rows={data} {...actions} /> : <span>暂无待处理通知</span>}
     {offset > 0 && <Button type="link" onClick={() => changePage(offset - 10)}>上一页</Button>}
     {offset + data.length < (first.groupSize ?? 0) && data.length === 10 &&
       <Button type="link" onClick={() => changePage(offset + 10)}>下一页</Button>}
   </>;
 }
 
-function NotificationGroup({ title, rows, priority, go }: {
-  title: string; rows: NotificationItem[]; priority: boolean; go: (link: string) => void;
+function NotificationGroup({ title, rows, priority, ...actions }: Actions & {
+  title: string; rows: NotificationItem[]; priority: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const label = <strong className={priority ? styles.urgent : undefined}>{title}</strong>;
   const count = rows[0].groupSize ?? rows.length;
   if (count === 1) return <section className={styles.group}>
-    {label}<Entries rows={rows} go={go} />
+    {label}<Entries rows={rows} {...actions} />
   </section>;
+  const through = Math.max(...rows.map(item => item.alertSequence ?? 0));
   return <section className={styles.group}>
-    <button type="button" className={styles.toggle} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {label}<span className={styles.count}>{count}</span><RightOutlined rotate={expanded ? 90 : 0} />
-    </button>
-    {expanded && (rows[0].groupSize ? <GroupPage first={rows[0]} go={go} /> : <Entries rows={rows} go={go} />)}
+    <div className={styles.groupHeader}>
+      <button type="button" className={styles.toggle} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {label}<span className={styles.count}>{count}</span><RightOutlined rotate={expanded ? 90 : 0} />
+      </button>
+      {rows[0].type === "wecom_delivery" && through > 0 &&
+        <Button size="small" type="link" disabled={actions.busy}
+          onClick={() => actions.acknowledge({ title, through })}>全部知晓</Button>}
+    </div>
+    {expanded && (rows[0].groupSize ? <GroupPage first={rows[0]} {...actions} /> : <Entries rows={rows} {...actions} />)}
   </section>;
 }
 
@@ -88,7 +105,8 @@ function NotificationGroup({ title, rows, priority, go }: {
  */
 export function NotificationBell() {
   const navigate = useNavigate();
-  const { notification } = App.useApp();
+  const { notification, message } = App.useApp();
+  const [saving, setSaving] = useState(false);
   const user = useAuthStore((state) => state.user);
   const token = getToken();
   const sessionKey = JSON.stringify([token, user?.id, user?.role, user?.status, user?.name, user?.username, user?.permissions]);
@@ -98,6 +116,8 @@ export function NotificationBell() {
   const current = snapshot?.owner === user && snapshot?.sessionKey === sessionKey ? snapshot : null;
   const items = current?.items ?? [];
   const total = current?.total ?? 0;
+  const [selected, setSelected] = useState<{ item: NotificationItem; sessionKey: string }>();
+  const inspect = (item: NotificationItem) => { setOpen(false); setSelected({ item, sessionKey }); };
   const [open, setOpen] = useState(false);
   const mobile = useIsMobile();
   const detailed = open && total > 20;
@@ -174,21 +194,42 @@ export function NotificationBell() {
     navigate(link);
   };
 
+  const acknowledge = async (target: WecomAcknowledgement) => {
+    if (saving || getToken() !== token || useAuthStore.getState().user !== user) return;
+    setSaving(true);
+    try {
+      await api.post("/api/notifications/wecom/acknowledge", target);
+      setSelected(undefined);
+      setRetry(n => n + 1);
+    } catch {
+      message.error("未能标记已知晓，请重试");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const title = total ? `通知中心 · 共 ${total} 条` : "通知中心";
   const content = <div className={styles.list} key={user?.id}>
     {failed && <Button block onClick={() => { setFailed(false); setRetry(n => n + 1); }}>加载失败，点击重试</Button>}
     {!failed && total > items.length && !items.some(item => item.groupSize) && <div role="status">正在加载全部通知…</div>}
     {!failed && !total && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无通知" />}
-    {open && groupNotifications(items).map(({ key, ...group }) => <NotificationGroup key={key} {...group} go={go} />)}
+    {open && groupNotifications(items).map(({ key, ...group }) =>
+      <NotificationGroup key={key} {...group} go={go} inspect={inspect} acknowledge={acknowledge}
+        busy={saving || (total > items.length && !group.rows[0].groupSize)} />)}
   </div>;
   const bell = <Badge count={total} size="small" offset={[-2, 2]}>
     <Button type="text" aria-label="通知" icon={<BellOutlined />} onClick={mobile ? () => setOpen(true) : undefined} />
   </Badge>;
+  const details = selected?.sessionKey === sessionKey && <DeliveryDetailModal item={selected.item} busy={saving}
+    onClose={() => setSelected(undefined)} onAcknowledge={() => acknowledge({ id: selected.item.id })}
+    onQueued={() => { setSelected(undefined); setRetry(n => n + 1); }}
+    go={link => { setSelected(undefined); go(link); }} />;
   if (mobile) return <>
+    {details}
     {bell}
     <Drawer placement="bottom" size="80dvh" title={title} open={open} onClose={() => setOpen(false)}
       classNames={{ body: styles.drawerBody }}>{content}</Drawer>
   </>;
-  return <Popover trigger="click" open={open} onOpenChange={setOpen} placement="bottomRight"
-    title={title} content={<div className={styles.panel}>{content}</div>}>{bell}</Popover>;
+  return <>{details}<Popover trigger="click" open={open} onOpenChange={setOpen} placement="bottomRight"
+    title={title} content={<div className={styles.panel}>{content}</div>}>{bell}</Popover></>;
 }

@@ -187,3 +187,8 @@ test('a queued notice does not disclose the change after the recipient loses pag
   assert.ok(store.detail(admin,id).reassignments.some(task => task.userId === 'pmc'));
   db.close();
 });
+
+test('bulk material lookup only returns exact codes and preserves ambiguous matches for review', () => {
+  const items = ['B01', 'B010', 'B02', 'b02', 'B03'].map(number => ({ name: '测试', number }));
+  assert.deepEqual(matchEngineeringMaterials(items, ['Ｂ０１', ' B02 ', '缺失'], 30).map(row => row.number), ['B01', 'B02', 'b02']);
+});

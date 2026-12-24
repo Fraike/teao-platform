@@ -1,9 +1,10 @@
+import dayjs from 'dayjs';
 import { sampleBrief } from '../../server/shared/sample-message.ts';
 import { isRandomTorque, randomTorque } from '../../server/shared/sample-torque.ts';
 import { useIsMobile } from '../lib/useIsMobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Pagination, Empty, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeftOutlined, CopyOutlined, DownOutlined, FilterOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CopyOutlined, DownOutlined, FilterOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SendOutlined, UndoOutlined } from '@ant-design/icons';
 import type { MenuProps, TableProps } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { ResponsiveTable } from '../components/ResponsiveTable';
@@ -275,6 +276,11 @@ export function SampleManagementPage() {
       status: previous.status === 'historical' ? undefined : previous.status }));
     setSearch(next);
   };
+  function resetFilters() {
+    setFilters({});
+    setDebounced({ customer: '', model: '' });
+    setPage(1);
+  }
   const changeFilter = (update: Partial<Filters>) => {
     setFilters(previous => ({ ...previous, ...update }));
     setPage(1);
@@ -483,6 +489,7 @@ export function SampleManagementPage() {
                   { value: 'completed', label: '已结案' },
                   { value: 'historical', label: '历史已结束' }]} /></div>
           </div>
+          <Button icon={<UndoOutlined />} onClick={resetFilters}>重置筛选</Button>
           <Button icon={<FilterOutlined />} aria-expanded={showAdvancedFilters} aria-controls="sample-advanced-filters"
             onClick={() => setShowAdvancedFilters(value => !value)}>{showAdvancedFilters ? '收起筛选' : '更多筛选'}</Button>
         </div>
@@ -499,7 +506,9 @@ export function SampleManagementPage() {
             <Select aria-labelledby="sample-date-label" value={dateFilter} onChange={date => changeFilter({ date })}
               options={[{ value: 'shipped', label: '实际送样日期' }, { value: 'created', label: '申请日期' }, { value: 'due', label: '预计送样日期' }]} /></div>
           <div className={styles.filter}><span className={styles.filterLabel}>日期区间</span>
-            <DatePicker.RangePicker aria-label="日期区间" onChange={(_, dates) => changeFilter({ from: dates[0], to: dates[1] })} /></div>
+            <DatePicker.RangePicker aria-label="日期区间"
+              value={filters.from && filters.to ? [dayjs(filters.from), dayjs(filters.to)] : null}
+              onChange={(_, dates) => changeFilter({ from: dates[0], to: dates[1] })} /></div>
         </div>
     </Card>}
     {archive ? <SampleArchives /> : <>

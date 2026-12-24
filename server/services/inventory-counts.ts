@@ -271,6 +271,12 @@ export function createInventoryCountStore(db: Database.Database, { readStock, lo
 
   return { configure, settings, defaultAssignee, attempt, detail, list, updateDraft, submit, analysis, reassign, generate, get,
     queueDue, takeNotice, recoverNotices, pending, noticeIsCurrent,
+    delivery({ month, kind }: Notice) {
+      return db.prepare('SELECT status FROM inventory_count_notices WHERE month=? AND kind=?').get(month, kind) as { status: string } | undefined;
+    },
+    retryDelivery: db.transaction((notice: Notice, status: string) => noticeIsCurrent(notice) && db.prepare(
+      "UPDATE inventory_count_notices SET status='pending' WHERE month=? AND kind=? AND status=?")
+      .run(notice.month, notice.kind, status).changes === 1).immediate,
     finishNotice: ({ month, kind }: Notice, status: string) => db.prepare(
       "UPDATE inventory_count_notices SET status=? WHERE month=? AND kind=? AND status='claimed'").run(status, month, kind) };
 }
