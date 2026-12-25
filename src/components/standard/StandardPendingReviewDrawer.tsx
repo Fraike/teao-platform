@@ -1,6 +1,6 @@
 import {useTabBusy,useTabState,useTabInitialEffect,useTabPage} from "../../lib/tabPageContext";
 import { useRef } from "react";
-import { Button, Drawer, Empty, List, Pagination, Select, Spin, Tag } from "antd";
+import { Button, Drawer, Empty, Pagination, Select, Spin, Tag } from "antd";
 import { api } from "../../lib/api";
 import type { StandardPendingReviewDrawerProps, StandardPendingReviewPage } from "../../types/standard";
 import styles from "./StandardPendingReviewDrawer.module.css";
@@ -44,12 +44,23 @@ export function StandardPendingReviewDrawer({ open, category, scope, version, ad
     </div>
     <div className={styles.list}>
       {current?.error ? <div role="alert">待审清单加载失败 <Button onClick={() => setRetry(value => value + 1)}>重试</Button></div>
-        : <Spin spinning={!current}><List dataSource={current?.data?.data ?? []} locale={{ emptyText: current ? <Empty description="暂无待审事项" /> : " " }}
-          renderItem={item => <List.Item actions={[<Button key="open" size="small" type="primary" onClick={() => onOpen(item)}>查看 / 处理</Button>]}>
-            <List.Item.Meta title={<div className={styles.title}><Tag color={item.kind === "retirement" ? "orange" : "blue"}>{item.kind === "retirement" ? "停用申请" : "标准审核"}</Tag><strong>{item.serialNo}</strong><span>{item.categoryName}</span></div>}
-              description={<div className={styles.description}><span>{item.customer} · {item.model}</span>{admin && <span>审核人：{item.reviewerName}</span>}
-                <span>提交于：{new Date(item.submittedAt).toLocaleString("zh-CN", { hour12: false })}</span></div>} />
-          </List.Item>} /></Spin>}
+        : <Spin spinning={!current}>
+          {current?.data?.data.length ? <ul aria-label="待审事项" className={styles.items}>
+            {current.data.data.map(item => <li key={item.taskId} className={styles.item}>
+              <div className={styles.meta}>
+                <div className={styles.title}>
+                  <Tag color={item.kind === "retirement" ? "orange" : "blue"}>{item.kind === "retirement" ? "停用申请" : "标准审核"}</Tag>
+                  <strong>{item.serialNo}</strong><span>{item.categoryName}</span>
+                </div>
+                <div className={styles.description}>
+                  <span>{item.customer} · {item.model}</span>{admin && <span>审核人：{item.reviewerName}</span>}
+                  <span>提交于：{new Date(item.submittedAt).toLocaleString("zh-CN", { hour12: false })}</span>
+                </div>
+              </div>
+              <Button size="small" type="primary" onClick={() => onOpen(item)}>查看 / 处理</Button>
+            </li>)}
+          </ul> : current ? <Empty description="暂无待审事项" /> : null}
+        </Spin>}
     </div>
     <Pagination current={page} pageSize={20} total={current?.data?.total ?? 0} showSizeChanger={false} onChange={setPage} size="small" />
   </Drawer>;

@@ -7,5 +7,12 @@ try{
  const result=store.listStandardPage({serialNo:'0001',customer:'甲',category:'gear_damper'});assert.equal(result.total,1);assert.equal(result.data[0].serialNo,'SP0001-A');
  assert.equal(store.listStandardPage({serialNo:'SP0001-A%'}).total,0);
  assert.throws(()=>store.listStandardPage({serialNo:['bad']}),/格式/);
+ const first = store.listStandardPage({pageSize:1}).data[0];
+ const day = new Date(new Date(first.updatedAt).getTime()+8*3600000).toISOString().slice(0,10);
+ const filtered = store.listStandardPage({typeStatus:'受控 已发布',updatedAt:day,categoryName:'齿',pageSize:1,page:2});
+ assert.equal(filtered.total,3);
+ assert.equal(filtered.data.length,1);
+ assert.equal(store.listStandardPage({typeStatus:'临时'}).total,0);
+ assert.equal(store.listStandardPage({updatedAt:'1900/1/1'}).total,0);
  console.log('internal number substring filter is scoped, case insensitive and combines with customer/category');
 }finally{store.closeDB();}

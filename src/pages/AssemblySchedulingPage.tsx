@@ -99,7 +99,7 @@ export function AssemblySchedulingPage() {
     </div>}
     <Tabs activeKey={tab} onChange={setTab} items={[
       {key:"plan",label:"出货指令单",children:<>
-        {canEdit && !status?.settings.shipmentField && <Alert type="warning" message="请先核对出库口径及可用仓库，再发布出货指令单。" />}
+        {canEdit && !status?.settings.shipmentField && <Alert type="warning" title="请先核对出库口径及可用仓库，再发布出货指令单。" />}
         <div className={styles.planTools}>
         {canEdit && <Space wrap className={styles.actions}>
           <Select value={mode} onChange={setMode} options={[{value:"draft",label:"最新草案"},{value:"published",label:"已发布"},{value:"scheduled",label:"下午草案"}]} />
@@ -117,8 +117,8 @@ export function AssemblySchedulingPage() {
         </Space>
         </div>
         {canEdit && mode === "draft" && published && <PlanChanges current={rows} previous={published.rows} />}
-        {!!preview?.conflicts?.length && <Alert type="error" showIcon message={`以下已开工任务不能在草案中减少数量或移动产线：${preview.conflicts.map(row => `${row.line} ${row.order.product}`).join("、")}`} />}
-        {omitted > 0 && <Alert type="warning" showIcon message={`已列入 20 条，另有 ${omitted} 条未列入，请到销售订单核对并调整出货安排。`} />}
+        {!!preview?.conflicts?.length && <Alert type="error" showIcon title={`以下已开工任务不能在草案中减少数量或移动产线：${preview.conflicts.map(row => `${row.line} ${row.order.product}`).join("、")}`} />}
+        {omitted > 0 && <Alert type="warning" showIcon title={`已列入 20 条，另有 ${omitted} 条未列入，请到销售订单核对并调整出货安排。`} />}
         <div className={styles.print}>
           <div className={styles.planHeading}><Typography.Title level={5}>出货指令单 · {date}{published && (mode==="published" || !canEdit) ? ` · V${published.version}` : ""}</Typography.Title>
           <Space wrap><strong>{rows.length} 条 · 当天出货需求 {demandSummary(rows,date)}</strong>
@@ -207,7 +207,7 @@ function PlanChanges({current,previous}:{current:ScheduleRow[];previous:Schedule
     if (a?.planned === b?.planned && a?.line === b?.line && a?.due === b?.due && a?.demand === b?.demand && a?.stock === b?.stock) return [];
     return [`${(b ?? a)?.order.product}（${(b ?? a)?.order.customer}） ${a ? `需求 ${a.demand}、${a.line || "无产线"} ${a.planned}` : "未排"} → ${b ? `需求 ${b.demand}、${b.line || "无产线"} ${b.planned}` : "未排"}`];
   });
-  return changes.length ? <Alert type="info" showIcon message="与上次发布的差异" description={changes.join(" ｜ ")} /> : null;
+  return changes.length ? <Alert type="info" showIcon title="与上次发布的差异" description={changes.join(" ｜ ")} /> : null;
 }
 
 async function exportPlan(date:string, rows:ScheduleRow[], version?:number,progressAt?:string) {

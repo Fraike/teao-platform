@@ -4,4 +4,11 @@
 .list { flex: 1; min-height: 0; overflow-y: auto; }
 .title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 13px; overflow-wrap: anywhere; }
 .description { display: flex; flex-direction: column; gap: 3px; font-size: 12px; overflow-wrap: anywhere; }
-@media (max-width: 600px) { .list :global(.ant-list-item) { flex-wrap: wrap; gap: 8px; } .list :global(.ant-list-item-meta) { min-width: 0; flex-basis: 100%; } .list :global(.ant-list-item-action) { margin-inline-start: 0; } }
+.items { list-style: none; padding: 0; margin: 0; }
+.item { display: flex; align-items: center; gap: 12px; padding-block: 12px; }
+.item + .item { border-top: 1px solid #f0f0f0; }
+.meta { flex: 1; min-width: 0; display: grid; gap: 4px; }
+@media (max-width: 600px) {
+  .item { flex-wrap: wrap; gap: 8px; }
+  .meta { flex-basis: 100%; }
+}

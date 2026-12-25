@@ -1,5 +1,8 @@
 import type {StandardCategory,StandardPageResponse,StandardStatus,StandardType} from './standard';
-export interface StandardPageFilters {search:string;serialNo:string;customer:string;model:string;customerPartNo:string;vehicleModel:string;}
+export interface StandardPageFilters {search:string;serialNo:string;customer:string;model:string;customerPartNo:string;vehicleModel:string;
+  typeStatus?:string; updatedAt?:string; categoryName?:string;
+  [key: `spec.${string}`]:string;
+}
 export interface StandardScrollPosition {
   tableTop:number;tableLeft:number;pageTop:number;pageLeft:number;anchorId:string;anchorOffset:number;
 }

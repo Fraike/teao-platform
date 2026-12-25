@@ -8,13 +8,14 @@ interface StandardFilterInputProps extends Omit<InputProps, "value" | "defaultVa
   initialValue?: string;
   resetVersion: number;
   onApply: (value: string) => void;
+  transient?: boolean;
   inputRef?: Ref<InputRef>;
 }
 
 export const StandardFilterInput = memo(function StandardFilterInput({
-  initialValue = "", resetVersion, onApply, inputRef, ...props
+  initialValue = "", resetVersion, onApply, inputRef, transient, ...props
 }: StandardFilterInputProps) {
-  const { inputProps, reset } = useImeSafeFilter(initialValue, 180, onApply, `standard:filter:${props.placeholder ?? "search"}`);
+  const { inputProps, reset } = useImeSafeFilter(initialValue, 180, onApply, transient ? undefined : `standard:filter:${props.placeholder ?? "search"}`);
   const previousReset = useRef(resetVersion);
   useEffect(() => {
     if (previousReset.current === resetVersion) return;

@@ -17,7 +17,8 @@ interface Task {
 export interface SampleMessage extends Task { id: string; kind: 'new' | 'overdue' }
 
 export const taskAllowed = (key: Task['key'], user?: SampleActor | null) =>
-  key === 'pending_shipment' || key === 'shipped' ? sampleSales(user) : sampleEngineer(user) || sampleAdmin(user);
+  key === 'shipped' ? sampleSales(user) : sampleEngineer(user) || sampleAdmin(user) ||
+    (key === 'pending_shipment' && sampleSales(user));
 const pendingTitle = (key: Task['key']) =>
   key === 'shipped' ? '样品待跟进' : key === 'pending_production' ? '样品制作待办' : '样品' + SAMPLE_STATUS[key];
 
@@ -25,8 +26,11 @@ export function sampleMessageTitle(message: Pick<SampleMessage, 'key' | 'kind'>)
   return message.kind === 'overdue' ? pendingTitle(message.key) + '（已逾期）' : pendingTitle(message.key);
 }
 
-export function createSampleTasks(db: Database.Database) {
+export function createSampleTasks(db: Database.Database, staff: () => SampleActor[], clock: () => Date) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS sample_shipment_owner (
+      id INTEGER PRIMARY KEY CHECK(id=1), userId TEXT, available INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sample_tasks (
       sampleId TEXT PRIMARY KEY, number TEXT NOT NULL, key TEXT NOT NULL, userId TEXT NOT NULL,
       generation TEXT NOT NULL, at TEXT NOT NULL, dueOn TEXT
@@ -53,8 +57,23 @@ export function createSampleTasks(db: Database.Database) {
     enqueue.run({ ...task, kind, id: JSON.stringify([task.sampleId, task.key, task.userId, task.generation,
       kind, kind === 'overdue' ? task.dueOn : null]) });
   };
-  const sync = (sample: Sample, at: string) => {
-    const task = sampleTask(sample);
+  // Resolve the name only for initial setup. A namesake must not inherit the binding.
+  function shipmentDirectory() {
+    const users = staff();
+    const saved = db.prepare('SELECT userId,available FROM sample_shipment_owner WHERE id=1').get() as
+      { userId: string | null; available: number } | undefined;
+    const eligible = users.filter(user => sampleEngineer(user) || sampleAdmin(user));
+    const matches = eligible.filter(user => user.name?.trim() === '符立超');
+    const id = saved?.userId ?? (matches.length === 1 ? matches[0].id : null);
+    const owner = eligible.find(user => user.id === id);
+    if (saved?.userId !== id || saved?.available !== Number(Boolean(owner))) {
+      db.prepare('INSERT OR REPLACE INTO sample_shipment_owner VALUES (1,?,?)').run(id, Number(Boolean(owner)));
+    }
+    return (salesId?: string) => owner?.id ?? users.find(user => user.id === salesId && sampleSales(user))?.id
+      ?? users.find(sampleAdmin)?.id ?? salesId;
+  }
+  const sync = (sample: Sample, at: string, owner?: string) => {
+    const task = sampleTask(sample, sample.status === 'pending_shipment' ? owner ?? shipmentDirectory()(sample.salesId) : undefined);
     const previous = load.get(sample.id) as Task | undefined;
     if (!task) {
       db.prepare('DELETE FROM sample_tasks WHERE sampleId=?').run(sample.id);
@@ -68,8 +87,39 @@ export function createSampleTasks(db: Database.Database) {
       at: sameTask ? previous.at : at, dueOn: task.dueOn ?? null,
     };
     db.prepare('INSERT OR REPLACE INTO sample_tasks VALUES (@sampleId,@number,@key,@userId,@generation,@at,@dueOn)').run(row);
-    if (!sameTask) queue(row, 'new');
+    if (!sameTask && previous?.key === 'pending_shipment') {
+      db.prepare("UPDATE sample_messages SET status='cancelled' WHERE sampleId=? AND key='pending_shipment' AND status='queued'").run(sample.id);
+    }
+    if (!sameTask) {
+      const late = row.key === 'pending_shipment' && row.dueOn && row.dueOn < formatShanghaiDate(clock());
+      queue(row, late ? 'overdue' : 'new');
+    }
   };
+  // Reconcile the pending index on restart and before each reminder sweep.
+  const reconcileShipments = db.transaction(() => {
+    const rows = db.prepare(`SELECT s.id, json_extract(s.body,'$.salesId') AS salesId, t.userId, t.key, t.at
+      FROM samples s LEFT JOIN sample_tasks t ON t.sampleId=s.id
+      WHERE json_extract(s.body,'$.status')='pending_shipment'`).all() as
+      { id: string; salesId: string; userId?: string; key?: string; at?: string }[];
+    if (!rows.length) return;
+    const resolve = shipmentDirectory();
+    for (const row of rows) {
+      const owner = resolve(row.salesId);
+      if (row.userId === owner && row.key === 'pending_shipment') continue;
+      const { body } = db.prepare('SELECT body FROM samples WHERE id=?').get(row.id) as { body: string };
+      const sample = JSON.parse(body) as Sample;
+      sync(sample, row.at ?? sample.createdAt, owner);
+    }
+  }).immediate;
+  reconcileShipments();
+
+  function canReceive(message: SampleMessage, actor?: SampleActor | null) {
+    if (!actor || actor.id !== message.userId || !taskAllowed(message.key, actor)) return false;
+    if (message.key !== 'pending_shipment' || sampleEngineer(actor) || sampleAdmin(actor)) return true;
+    return Boolean(db.prepare("SELECT 1 FROM samples WHERE id=? AND json_extract(body,'$.salesId')=?")
+      .get(message.sampleId, actor.id));
+  }
+
   const claim = db.transaction((at: string, overdueSlot: boolean) => {
     const row = db.prepare("SELECT * FROM sample_messages WHERE status='queued' AND (kind='new' OR ?=1) ORDER BY rowid LIMIT 1")
       .get(Number(overdueSlot)) as SampleMessage | undefined;
@@ -83,13 +133,17 @@ export function createSampleTasks(db: Database.Database) {
     const args = { userId: actor.id, keys: JSON.stringify(keys) };
     const { total } = db.prepare('SELECT count(*) AS total FROM sample_tasks WHERE ' + where).get(args) as { total: number };
     const titles = Object.fromEntries(keys.map(key => [key, pendingTitle(key as Task['key'])]));
+    const warning = sampleAdmin(actor) && db.prepare(`SELECT 1 FROM sample_shipment_owner
+      WHERE available=0 AND EXISTS (SELECT 1 FROM sample_tasks WHERE key='pending_shipment')`).get();
     const query = notificationWindow(`SELECT sampleId AS id, number, at AS time,
       json_extract(@titles,'$.' || key) || CASE WHEN dueOn <> '' AND dueOn < @today THEN '（已逾期）' ELSE '' END AS title
-      FROM sample_tasks WHERE ${where}`, view);
+      FROM sample_tasks WHERE ${where}
+      ${warning ? `UNION ALL SELECT 'shipment-owner', '请核对符立超的账号和样品工程权限', MAX(at),
+        '样品寄出负责人不可用，已启用备用分派' FROM sample_tasks WHERE key='pending_shipment'` : ''}`, view);
     const rows = db.prepare(query.sql).all({ ...args, titles: JSON.stringify(titles), today: formatShanghaiDate(now), ...query.params }) as
       { id: string; title: string; time: string; number: string; groupSize?: number }[];
-    return { total, data: rows.map(row => ({
-      id: 'sample:' + row.id, type: 'sample', time: row.time, link: sampleLink(row.id),
+    return { total: total + (warning ? 1 : 0), data: rows.map(row => ({
+      id: 'sample:' + row.id, type: 'sample', time: row.time, link: row.id === 'shipment-owner' ? '/samples' : sampleLink(row.id),
       description: row.number, title: row.title, ...(row.groupSize ? { groupSize: row.groupSize } : {}),
     })) };
   }
@@ -108,7 +162,7 @@ export function createSampleTasks(db: Database.Database) {
   }
 
   return {
-    sync, pending, claim, claimReviewSummary, reviewTasks,
+    sync, pending, reconcileShipments, canReceive, get: (id: string) => load.get(id) as Task | undefined, claim, claimReviewSummary, reviewTasks,
     delivery(id: string) {
       return db.prepare('SELECT * FROM sample_messages WHERE id=?').get(id) as (SampleMessage & { status: string }) | undefined;
     },
@@ -125,9 +179,12 @@ export function createSampleTasks(db: Database.Database) {
         WHERE status='sending' AND attemptedAt<? RETURNING day,userId`).all(before) as { day: string; userId: string }[];
     },
     queueOverdue: db.transaction((today: string) => {
+      db.prepare(`UPDATE sample_messages SET status='cancelled' WHERE key='pending_shipment' AND kind='new'
+        AND status='queued' AND sampleId IN (SELECT sampleId FROM sample_tasks WHERE key='pending_shipment' AND dueOn < ?)`).run(today);
       const rows = db.prepare(`SELECT t.* FROM sample_tasks t WHERE t.dueOn < ? AND NOT EXISTS (
         SELECT 1 FROM sample_messages m WHERE m.sampleId=t.sampleId AND m.kind='overdue'
-          AND m.dueOn=t.dueOn AND (m.key='shipped')=(t.key='shipped') AND m.status<>'cancelled'
+          AND m.dueOn=t.dueOn AND (t.key<>'pending_shipment' OR (m.key=t.key AND m.userId=t.userId))
+          AND (m.key='shipped')=(t.key='shipped') AND m.status<>'cancelled'
       )`).all(today) as Task[];
       for (const row of rows) queue(row, 'overdue');
     }).immediate,

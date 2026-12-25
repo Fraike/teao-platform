@@ -1,3 +1,5 @@
+import { commonStandardFilters, specificationFilter } from '../lib/standardColumnFilters';
+import type { StandardPageFilters } from '../types/standardPageSession';
 import { standardWinterPeriod } from "../lib/standardWinterPeriod";
 import { columnUnit, compactStandardTorque } from "../../server/shared/standard-torque.ts";
 import { useIsMobile } from '../lib/useIsMobile';
@@ -58,6 +60,13 @@ import {
 import styles from "./ProductStandardPage.module.css";
 
 const { Title } = Typography;
+
+function visibleStandardFields(activeCategoryObj: StandardCategory | undefined) {
+  return activeStandardFields(activeCategoryObj).filter(field =>
+      field.key !== "winter_test_standard" && field.key !== "winter_spring"
+      && !(field.key === "import_note"
+        && ["barrel_damper", "rack_damper", "lock_sync", "air_pull_handle", "air_pull_cord"].includes(activeCategoryObj?.key || "")));
+}
 
 function createColumnFilterControl() {
   const inputRef = createRef<InputRef>();
@@ -165,30 +174,47 @@ function ProductStandardPageContent() {
   const globalSearch = Boolean(filters.search.trim());
   const [locationTarget, setLocationTarget] = useTabState<{ id: string; query: string; scope: string } | null>("standard:locationTarget", null);
   const completedLocation = useRef<typeof locationTarget>(null);
-  const filterControls = useMemo(() => ({ serialNo: createColumnFilterControl(), customer: createColumnFilterControl(), model: createColumnFilterControl(),
-    customerPartNo: createColumnFilterControl(), vehicleModel: createColumnFilterControl() }), []);
-  useEffect(() => () => Object.values(filterControls).forEach(control => control.cancelFocus()), [filterControls]);
-  const applyFilters = useMemo(() => {
-    const apply = (key: keyof typeof filters) => (value: string) => {
-      setFilters((current) => current[key] === value ? current : { ...current, [key]: value });
-      setSearchPage(1);
-      if (value.trim()) setLocationTarget(null);
-    };
-    return { search: apply("search"), serialNo: apply("serialNo"), customer: apply("customer"), model: apply("model"),
-      customerPartNo: apply("customerPartNo"), vehicleModel: apply("vehicleModel") };
+  const activeCategoryObj = useMemo(
+    () => globalSearch ? undefined : categories.find((c) => c.key === activeCategory),
+    [categories, activeCategory, globalSearch]
+  );
+
+  const applyFilter = useCallback((key: keyof StandardPageFilters, value: string) => {
+    setFilters(current => {
+      if (current[key] === value) return current;
+      const modeChanged = key === 'search' && Boolean(current.search.trim()) !== Boolean(value.trim());
+      return { ...(modeChanged ? commonStandardFilters(current) : current), [key]: value };
+    });
+    setSearchPage(1);
+    if (value.trim()) setLocationTarget(null);
   }, [setFilters, setSearchPage, setLocationTarget]);
-  // 普通输入及防抖提交不会改变下拉渲染函数，避免 rc-table 重挂载输入框。
-  const filterDropdowns = useMemo(() => {
-    const dropdown = (key: keyof typeof filterControls, placeholder: string) =>
-      ({ selectedKeys }: FilterDropdownProps) => (
+
+  // Keep dropdown functions stable while the table updates after a debounced search.
+  const columnControls = useMemo(() => {
+    const create = (key: keyof StandardPageFilters, label: string) => {
+      const control = createColumnFilterControl();
+      const placeholder = '筛选' + label;
+      const filterDropdown = ({ selectedKeys }: FilterDropdownProps) => (
         <div className={styles.filterDropdown}>
-          <StandardFilterInput size="small" allowClear inputRef={filterControls[key].inputRef} placeholder={placeholder}
-            initialValue={String(selectedKeys[0] ?? "")} resetVersion={resetVersion} onApply={applyFilters[key]} />
+          <StandardFilterInput key={key.startsWith('spec.') ? activeCategoryObj?.key + key : key}
+            size="small" allowClear inputRef={control.inputRef} placeholder={placeholder}
+            transient={key.startsWith('spec.') || key === 'categoryName'}
+            initialValue={String(selectedKeys[0] ?? '')} resetVersion={resetVersion} onApply={value => applyFilter(key, value)} />
         </div>
       );
-    return { serialNo: dropdown("serialNo", "筛选内部料号"), customer: dropdown("customer", "筛选客户名"), model: dropdown("model", "筛选型号"),
-      customerPartNo: dropdown("customerPartNo", "筛选客户料号"), vehicleModel: dropdown("vehicleModel", "筛选项目代号") };
-  }, [applyFilters, resetVersion, filterControls]);
+      return { ...control, filterDropdown, label };
+    };
+    const controls = new Map<keyof StandardPageFilters, ReturnType<typeof create>>();
+    const labels = { serialNo: '内部料号', customer: '客户名', vehicleModel: '项目代号', model: '型号',
+      customerPartNo: '客户料号', typeStatus: '性质/状态', updatedAt: '更新时间', categoryName: '分类' };
+    for (const key of Object.keys(labels) as (keyof typeof labels)[]) controls.set(key, create(key, labels[key]));
+    for (const field of visibleStandardFields(activeCategoryObj)) {
+      const key = `spec.${field.key}` as const;
+      controls.set(key, create(key, field.key === 'test_standard' ? '测试标准' : field.label));
+    }
+    return controls;
+  }, [activeCategoryObj, applyFilter, resetVersion]);
+  useEffect(() => () => columnControls.forEach(control => control.cancelFocus()), [columnControls]);
 
   const [detailId, setDetailId] = useTabState<string | null>("standard:detailId",null);
   const [detailOpen, setDetailOpen] = useTabState("standard:detailOpen",false);
@@ -371,26 +397,27 @@ function ProductStandardPageContent() {
     };
   }, [tab.managed]);
 
-  const activeCategoryObj = useMemo(
-    () => globalSearch ? undefined : categories.find((c) => c.key === activeCategory),
-    [categories, activeCategory, globalSearch]
-  );
-
+  const [mobileColumn, setMobileColumn] = useState<keyof StandardPageFilters>('serialNo');
+  const mobileFields = isMobile ? [...columnControls].filter(([key]) =>
+    (key !== 'categoryName' || globalSearch) && (key !== 'customerPartNo' || activeCategoryObj?.key !== 'sanitary_damper')) : [];
+  const mobileFilterCount = mobileFields.filter(([key]) => filters[key]?.trim()).length;
+  const selectedColumn = mobileFields.some(([key]) => key === mobileColumn) ? mobileColumn : 'serialNo';
+  const hasSpecFilter = Object.entries(filters).some(([key, value]) => key.startsWith('spec.') && value.trim());
   const showingRequestedRows = standardsScope === authScope && displayedQuery === requestQuery;
   const filtered = useMemo(() => {
     if (!showingRequestedRows) return [];
     if (globalSearch) return standards;
     const rank = (record: StandardListItem) => record.fields.part_type === "盖" ? 0 : record.fields.part_type === "座" ? 1 : 2;
-    return [...standards].sort((a, b) => {
+    return standards.filter(specificationFilter(filters)).sort((a, b) => {
       const reviewOrder = Number(b.status === "pending_review") - Number(a.status === "pending_review");
       if (reviewOrder || activeCategory !== "sanitary_damper") return reviewOrder;
       return rank(a) - rank(b) || a.serialNo.localeCompare(b.serialNo, "zh-CN", { numeric: true }) || a.id.localeCompare(b.id);
     });
-  }, [showingRequestedRows, globalSearch, standards, activeCategory]);
+  }, [showingRequestedRows, globalSearch, standards, activeCategory, filters]);
   const [virtualized,setVirtualized]=useTabState('standard:virtualized',false);
   const virtualTable=virtualized||filtered.length>=100||(overallTotal??0)>=100;
   useEffect(()=>{if(virtualTable&&!virtualized)setVirtualized(true)},[virtualTable,virtualized,setVirtualized]);
-  const visibleTotal = showingRequestedRows ? total : 0;
+  const visibleTotal = !showingRequestedRows ? 0 : hasSpecFilter && !globalSearch ? filtered.length : total;
 
   const openDetail = useCallback((id: string) => {
     setDetailId(id);
@@ -545,10 +572,17 @@ function ProductStandardPageContent() {
       {rowActions(record)}
     </div> }];
 
-    const fields = activeStandardFields(activeCategoryObj).filter(field =>
-      field.key !== "winter_test_standard" && field.key !== "winter_spring"
-      && !(field.key === "import_note"
-        && ["barrel_damper", "rack_damper", "lock_sync", "air_pull_handle", "air_pull_cord"].includes(activeCategoryObj?.key || "")));
+    const columnFilter = (key: keyof StandardPageFilters) => {
+      const control = columnControls.get(key)!;
+      const value = filters[key]?.trim();
+      return {
+        filterDropdown: control.filterDropdown,
+        filterDropdownProps: control.dropdownProps,
+        filterIcon: (active: boolean) => <SearchOutlined className={active ? styles.filterIconActive : styles.filterIcon} />,
+        filteredValue: value ? [value] : null,
+      };
+    };
+    const fields = visibleStandardFields(activeCategoryObj);
     const unit = columnUnit(activeCategoryObj?.key ?? "");
     const suffix = unit ? "（" + unit + "）" : "";
     const toFieldColumn = (field: (typeof fields)[number]) => ({
@@ -557,6 +591,7 @@ function ProductStandardPageContent() {
         : field.key === "torque_standard" ? "扭矩标准" + suffix
         : field.label,
       key: field.key,
+      ...columnFilter(`spec.${field.key}`),
       width: CATEGORY_FIELD_COLUMN_WIDTHS[activeCategoryObj?.key ?? ""]?.[field.key]
         ?? FIELD_COLUMN_WIDTHS[field.key] ?? (field.key.endsWith("_torque") ? 108 : 136),
       render: (_: unknown, record: StandardListItem) => field.key === "test_standard"
@@ -587,10 +622,7 @@ function ProductStandardPageContent() {
       {
         title: "内部料号",
         dataIndex: "serialNo",
-        filterDropdown: filterDropdowns.serialNo,
-        filterDropdownProps: filterControls.serialNo.dropdownProps,
-        filterIcon: (filtered: boolean) => <SearchOutlined className={filtered ? styles.filterIconActive : styles.filterIcon} />,
-        filteredValue: filters.serialNo ? [filters.serialNo] : null,
+        ...columnFilter("serialNo"),
         width: 110,
         fixed: "left",
         render: (value: string, record: StandardListItem) => (
@@ -606,12 +638,7 @@ function ProductStandardPageContent() {
         title: "客户名",
         dataIndex: "customer",
         width: 160,
-        filterDropdown: filterDropdowns.customer,
-        filterDropdownProps: filterControls.customer.dropdownProps,
-        filterIcon: (filtered: boolean) => (
-          <SearchOutlined className={filtered ? styles.filterIconActive : styles.filterIcon} />
-        ),
-        filteredValue: filters.customer ? [filters.customer] : null,
+        ...columnFilter("customer"),
         render: (_: unknown, record: StandardListItem) => {
           const notice = getStandardPublicationNotice(record);
           return <div className={styles.customerCell}>
@@ -624,12 +651,7 @@ function ProductStandardPageContent() {
         title: "项目代号",
         dataIndex: "vehicleModel",
         width: 100,
-        filterDropdown: filterDropdowns.vehicleModel,
-        filterDropdownProps: filterControls.vehicleModel.dropdownProps,
-        filterIcon: (filtered: boolean) => (
-          <SearchOutlined className={filtered ? styles.filterIconActive : styles.filterIcon} />
-        ),
-        filteredValue: filters.vehicleModel ? [filters.vehicleModel] : null,
+        ...columnFilter("vehicleModel"),
         render: (value: string) => value || "-",
       },
       {
@@ -637,27 +659,18 @@ function ProductStandardPageContent() {
         dataIndex: "model",
         width: 120,
         render: (value: string) => <span translate="no" className={value ? styles.modelValue : styles.parameterValue}>{value || "—"}</span>,
-        filterDropdown: filterDropdowns.model,
-        filterDropdownProps: filterControls.model.dropdownProps,
-        filterIcon: (filtered: boolean) => (
-          <SearchOutlined className={filtered ? styles.filterIconActive : styles.filterIcon} />
-        ),
-        filteredValue: filters.model ? [filters.model] : null,
+        ...columnFilter("model"),
       },
       {
         title: "客户料号",
         dataIndex: "customerPartNo",
         width: 130,
-        filterDropdown: filterDropdowns.customerPartNo,
-        filterDropdownProps: filterControls.customerPartNo.dropdownProps,
-        filterIcon: (filtered: boolean) => (
-          <SearchOutlined className={filtered ? styles.filterIconActive : styles.filterIcon} />
-        ),
-        filteredValue: filters.customerPartNo ? [filters.customerPartNo] : null,
+        ...columnFilter("customerPartNo"),
       },
       ...(globalSearch ? [{
         title: "分类",
         dataIndex: "categoryName",
+        ...columnFilter("categoryName"),
         width: 148,
         render: (name: string, record: StandardListItem) => (
           <Button type="link" size="small" className={styles.categoryLocation}
@@ -670,6 +683,7 @@ function ProductStandardPageContent() {
       {
         title: "性质/状态",
         key: "typeStatus",
+        ...columnFilter("typeStatus"),
         width: 150,
         render: (_: unknown, record: StandardListItem) => (
           <Space size={4} wrap>
@@ -685,9 +699,10 @@ function ProductStandardPageContent() {
       {
         title: "更新时间",
         dataIndex: "updatedAt",
+        ...columnFilter("updatedAt"),
         width: 150,
         render: (value: string) =>
-          value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "-",
+          value ? new Date(value).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "-",
       },
       {
         title: "操作",
@@ -699,8 +714,7 @@ function ProductStandardPageContent() {
     ];
     return result.filter(column => activeCategoryObj?.key !== "sanitary_damper" || !("dataIndex" in column && column.dataIndex === "customerPartNo"))
       .map((column) => ({ ...column, shouldCellUpdate: (record, previous) => record !== previous }));
-  }, [isMobile,rememberRow,filters.serialNo, activeCategoryObj, globalSearch, locateStandard, filterDropdowns, filterControls, filters.customer, filters.vehicleModel, filters.model,
-    filters.customerPartNo, canEdit, canReview, canRetire, isAdmin, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);
+  }, [isMobile,rememberRow,filters, activeCategoryObj, globalSearch, locateStandard, columnControls, canEdit, canReview, canRetire, isAdmin, currentUserId, user, fetchData, openDetail, openHistory, copyStandard, editStandard,setPendingAction,setRetireTarget]);
 
   const handleSaved = (detail: StandardDetail) => {
     setFormOpen(false);
@@ -718,7 +732,7 @@ function ProductStandardPageContent() {
   const selectCategory = (category: string) => {
     setLocationTarget(null);
     setActiveCategory(category);
-    setFilters(current => current.search ? { ...current, search: "" } : current);
+    setFilters(current => ({ ...commonStandardFilters(current), search: "" }));
     setSearchPage(1);
     setSearchResetVersion(version => version + 1);
   };
@@ -782,8 +796,8 @@ function ProductStandardPageContent() {
           }}>刷新</Button>
           {isMobile && <>
             <Button aria-expanded={mobilePanel === "filters"} size="small"
-              type={mobilePanel === "filters" || visibleStatus !== "all" || activeType !== "all" ? "primary" : "default"}
-              onClick={() => setMobilePanel(mobilePanel === "filters" ? null : "filters")}>筛选</Button>
+              type={mobilePanel === "filters" || mobileFilterCount > 0 || visibleStatus !== "all" || activeType !== "all" ? "primary" : "default"}
+              onClick={() => setMobilePanel(mobilePanel === "filters" ? null : "filters")}>筛选{mobileFilterCount ? ` (${mobileFilterCount})` : ""}</Button>
             <Button aria-expanded={mobilePanel === "more"} size="small"
               onClick={() => setMobilePanel(mobilePanel === "more" ? null : "more")}>更多</Button>
           </>}
@@ -804,6 +818,15 @@ function ProductStandardPageContent() {
             onChange={(value) => { setLocationTarget(null); setActiveType(value); setSearchPage(1); }}
             options={TYPE_OPTIONS}
           />
+          {isMobile && <>
+            <Select size="small" className={styles.filterSelect} aria-label="筛选列"
+              value={selectedColumn} onChange={setMobileColumn}
+              options={mobileFields.map(([key, control]) => ({ value: key,
+                label: control.label + (filters[key]?.trim() ? ' · 已筛选' : '') }))} />
+            <StandardFilterInput key={activeCategory + selectedColumn + globalSearch} transient size="small" allowClear
+              className={styles.filterSelect} placeholder={'筛选' + columnControls.get(selectedColumn)?.label}
+              initialValue={filters[selectedColumn]} resetVersion={resetVersion} onApply={value => applyFilter(selectedColumn, value)} />
+          </>}
         </>}
         <StandardFilterInput
           size="small"
@@ -814,7 +837,7 @@ function ProductStandardPageContent() {
           allowClear
           initialValue={filters.search}
           resetVersion={resetVersion + searchResetVersion}
-          onApply={applyFilters.search}
+          onApply={value => applyFilter("search", value)}
         />
         {(!isMobile || mobilePanel === "filters") && <Button className={styles.resetFilterButton} size="small" onClick={resetFilters} icon={<ClearOutlined />}>
           重置筛选

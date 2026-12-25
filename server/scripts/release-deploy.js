@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -123,7 +124,7 @@ export async function deploy(options, run = command) {
   const stateFile = path.join(root, 'state.json');
   const currentFile = path.join(options.stateRoot, 'current.json');
   const state = { site: options.site, root, previous: path.join(root, 'previous'), failed: path.join(root, 'failed'), nginxFile: options.nginxFile, unitFile: options.unitFile,
-    marker: path.join(options.stateRoot, 'maintenance'), previousStateFile: fs.existsSync(currentFile) ? JSON.parse(fs.readFileSync(currentFile)).stateFile : null,
+    dataDir: check.data, marker: path.join(options.stateRoot, 'maintenance'), previousStateFile: fs.existsSync(currentFile) ? JSON.parse(fs.readFileSync(currentFile)).stateFile : null,
     manifest: check.manifest, moved: [], installed: [], status: 'preparing' };
   journal(stateFile, state);
   let stopped = false, nginxChanged = false, nginxReady = false, maintenanceInstalled = false, dataMayHaveChanged = false;
@@ -200,6 +201,33 @@ export async function deploy(options, run = command) {
   }
 }
 
+// V1.3.0 only understands sales-owned shipment tasks. Rebuild this index only,
+// preserving current orders, signatures, follow-ups and sent message history.
+function legacyShipmentDatabase(state) {
+  if (!state.dataDir) return null;
+  const oldTasks = path.join(state.previous, 'server/services/sample-tasks.ts');
+  const file = path.join(state.dataDir, 'samples.db');
+  if (!fs.existsSync(file) || !fs.existsSync(oldTasks) ||
+      fs.readFileSync(oldTasks, 'utf8').includes('sample_shipment_owner')) return null;
+  return file;
+}
+
+export function restoreSalesShipments(file) {
+  const db = new DatabaseSync(file, { open: true });
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sample_shipment_owner'").get()) return;
+    db.exec(`BEGIN IMMEDIATE;
+      UPDATE sample_tasks AS t SET userId=json_extract(s.body,'$.salesId')
+        FROM samples AS s WHERE t.sampleId=s.id AND t.key='pending_shipment'
+        AND json_extract(s.body,'$.status')='pending_shipment'
+        AND length(json_extract(s.body,'$.salesId'))>0;
+      UPDATE sample_messages AS m SET status='cancelled'
+        WHERE m.key='pending_shipment' AND m.status='queued'
+        AND EXISTS (SELECT 1 FROM sample_tasks t WHERE t.sampleId=m.sampleId AND t.userId<>m.userId);
+      COMMIT;`);
+  } finally { db.close(); }
+}
+
 export async function rollback(stateFile, { apply = false, confirm } = {}, run = command) {
   const raw = fs.readFileSync(stateFile), state = JSON.parse(raw), fingerprint = digest(raw);
   validateBaseline(state.baselineHealth);
@@ -212,7 +240,9 @@ export async function rollback(stateFile, { apply = false, confirm } = {}, run =
     const name = file.name.startsWith('dist/') ? file.name.slice(5) : file.name;
     if (digest(fs.readFileSync(path.join(state.site, name))) !== file.sha256) throw new Error('线上代码已偏离当前release，需重新审阅');
   }
-  if (!apply) return { mode: 'rollback-preview', fingerprint, site: state.site, dataRestored: false };
+  const shipments = legacyShipmentDatabase(state);
+  if (!apply) return { mode: 'rollback-preview', fingerprint, site: state.site, dataRestored: false,
+    restoreSalesShipmentTasks: Boolean(shipments) };
   if (confirm !== fingerprint) throw new Error('回滚需 --confirm 匹配预览 fingerprint');
   const lock = path.join(path.dirname(state.root), 'lock'); fs.mkdirSync(lock, { mode: 0o700 });
   if (fs.existsSync(state.marker)) throw new Error('已有维护窗口');
@@ -223,6 +253,7 @@ export async function rollback(stateFile, { apply = false, confirm } = {}, run =
     if (!nginxUser) throw new Error('无法确定nginx worker用户');
     run('runuser', ['-u', nginxUser, '--', 'test', '-r', state.marker]);
     run('systemctl', ['stop', 'teao-api']);
+    if (shipments) restoreSalesShipments(shipments);
     restoreCode(state, stateFile);
     fs.copyFileSync(path.join(state.root, 'unit.before'), state.unitFile);
     // Keep the working maintenance-aware nginx config until recovery is healthy.

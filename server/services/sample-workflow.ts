@@ -29,11 +29,11 @@ export const personName = (actor?: SampleActor | null) => actor?.name?.trim() ||
 export const canTakeOverSampleReview = (sample: Sample, user?: SampleActor | null): user is SampleActor =>
   Boolean(user && (sampleEngineer(user) || sampleAdmin(user)) && user.id !== sample.makerId && user.id !== sample.reviewerId);
 
-export function sampleTask(sample: Sample) {
+export function sampleTask(sample: Sample, shipmentOwnerId?: string) {
   const key = sample.status === 'in_production' ? 'pending_production' : sample.status;
   const assignments = {
     pending_intake: sample.intakeId, pending_production: sample.makerId, pending_inspection: undefined,
-    pending_review: sample.reviewerId, pending_shipment: sample.salesId, shipped: sample.salesId, completed: undefined, cancelled: undefined,
+    pending_review: sample.reviewerId, pending_shipment: shipmentOwnerId ?? sample.salesId, shipped: sample.salesId, completed: undefined, cancelled: undefined,
   };
   const userId = assignments[key];
   return userId ? { key, userId, dueOn: key === 'shipped' ? sample.business.nextFollowUpOn : sample.dueOn } : undefined;

@@ -121,10 +121,15 @@
   font-size: 14px;
 }
 
+.plainList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .responsibilityItem {
-  display: block !important;
-  padding: 5px 0 !important;
-  border: 0 !important;
+  display: block;
+  padding: 5px 0;
 }
 
 .stepList {
@@ -157,11 +162,10 @@
 }
 
 .noteItem {
-  display: flex !important;
-  align-items: flex-start !important;
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
-  padding: 4px 0 !important;
-  border: 0 !important;
+  padding: 4px 0;
 }
 
 .noteIcon {

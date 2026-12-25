@@ -252,7 +252,7 @@ test('pending standards lead each category while preserving order within both se
 test('every column filter focuses on opening and reopening; categories and summary remain visible', async () => {
   clearStandardQueryCache();
   const originalGet = api.get;
-  const sevenCategories = ['齿形阻尼器','筒型阻尼器','齿条阻尼器','锁类·同步器','空气拉绳阻尼器','空气拉柄阻尼器','智能卫浴'].map((name,index)=>({key:index===0?'gear_damper':`category-${index}`,name,fields:[]}));
+  const sevenCategories = ['齿形阻尼器','筒型阻尼器','齿条阻尼器','锁类·同步器','空气拉绳阻尼器','空气拉柄阻尼器','智能卫浴'].map((name,index)=>({key:index===0?'gear_damper':`category-${index}`,name,fields:[{key:'test_standard',label:'测试标准'}]}));
   const requests:string[]=[];
   api.get = withOverview((async (url:string) => { requests.push(url); return {data:url.endsWith('/categories') ? sevenCategories : [item('focus','客户')],total:344,overallTotal:808,version:'focus'}; }) as typeof api.get);
   const root=createRoot(document.getElementById('root')!);
@@ -267,9 +267,9 @@ test('every column filter focuses on opening and reopening; categories and summa
     const toolbar=[...document.querySelectorAll('div')].find(node=>node.querySelector('input[placeholder^="搜索内部料号"]') && node.textContent?.includes('重置筛选') && node.textContent?.includes('标准总数：808 条') && !node.querySelector('table'));
     assert(toolbar,'totals belong in the filter toolbar instead of a separate row');
     const triggers=[...document.querySelectorAll('.ant-table-header .ant-table-filter-trigger')];
-    assert.equal(triggers.length,5);
+    assert.equal(triggers.length,8);
     for(let index=0;index<triggers.length;index++) {
-      const placeholders=['筛选内部料号','筛选客户名','筛选项目代号','筛选型号','筛选客户料号'];
+      const placeholders=['筛选内部料号','筛选客户名','筛选项目代号','筛选型号','筛选客户料号','筛选测试标准','筛选性质/状态','筛选更新时间'];
       for(let attempt=0;attempt<2;attempt++) {
         await click(triggers[index]);await wait(50);
         const input=document.querySelector<HTMLInputElement>(`input[placeholder="${placeholders[index]}"]`);
@@ -281,6 +281,15 @@ test('every column filter focuses on opening and reopening; categories and summa
     const sanitary=categoryGroup!.querySelector<HTMLInputElement>('input[value="category-6"]')!;
     await click(sanitary);await wait(40);
     assert.equal(sanitary.checked,true);
+    const spec = () => [...document.querySelectorAll('th')].find(th => th.textContent?.includes('测试标准'))!
+      .querySelector('.ant-table-filter-trigger')!;
+    const specInput = () => document.querySelector<HTMLInputElement>('input[placeholder="筛选测试标准"]')!;
+    await click(spec()); await wait(40);
+    await setInput(specInput(), '3N'); await wait(240);
+    await click(spec());
+    await click(categoryGroup!.querySelector('input[value="gear_damper"]')!); await wait(80);
+    await click(spec()); await wait(40);
+    assert.equal(specInput().value, '');
     assert(requests.some(url=>new URL(url,'http://local').searchParams.get('category')==='category-6'));
   } finally {await act(()=>root.unmount());api.get=originalGet;clearStandardQueryCache();}
 });
@@ -361,6 +370,47 @@ test('internal number column submits its own filter and reset clears it', async 
     await wait(30);
     assert.equal(requests.at(-1)?.has('serialNo'), false);
     assert.equal(rows().length, 2);
+  } finally {
+    await act(() => root.unmount());
+    api.get = originalGet;
+    clearStandardQueryCache();
+  }
+});
+
+test('specifications match winter and summer values together across the category and reset without another request', async () => {
+  clearStandardQueryCache();
+  const originalGet = api.get;
+  const fields = [{ key: 'test_standard', label: '测试标准' }, { key: 'spring', label: '弹簧' }];
+  const data = Array.from({length: 55}, (_, i) => ({ ...item(String(i), '客户'), categoryKey: 'air_pull_cord',
+    fields: { test_standard: '1.0-1.2', winter_test_standard: i > 50 ? '0.7-0.9' : '0.6-0.8',
+      spring: '常规', winter_spring: i === 54 ? 'ABC' : 'DEF' } }));
+  let reads = 0;
+  api.get = withOverview((async (url: string) => {
+    if (url.endsWith('categories')) return {data:[{ key: 'air_pull_cord', name: '空气拉绳', fields }, ...categories]};
+    reads++;
+    return { ok:true, data, total:data.length, version:'spec-test' };
+  }) as typeof api.get);
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(ProductStandardPage))));
+    await wait(60);
+    await click(document.querySelector('input[value="air_pull_cord"]')!);
+    await wait(60);
+    const before = reads;
+    for (const [label, term, count] of [['测试标准', '0.7–0.9', 4], ['弹簧', 'abc', 1]] as const) {
+      const header = [...document.querySelectorAll('th')].find(th => th.textContent?.includes(label))!;
+      const trigger = header.querySelector('.ant-table-filter-trigger')!;
+      await click(trigger); await wait(40);
+      await setInput(document.querySelector<HTMLInputElement>(`input[placeholder="筛选${label}"]`)!, term);
+      await wait(250);
+      assert.equal(rows().length, count);
+      await click(trigger);
+    }
+    assert.ok(rows()[0].includes('SN-54'));
+    await click([...document.querySelectorAll('button')].find(button => button.textContent?.includes('重置筛选'))!);
+    await wait(40);
+    assert.equal(rows().length, 55);
+    assert.equal(reads, before);
   } finally {
     await act(() => root.unmount());
     api.get = originalGet;

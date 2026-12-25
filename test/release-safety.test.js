@@ -270,3 +270,22 @@ test('workflow only dispatches manually, serializes releases, and embedded shell
     assert.equal(result.status, 0, result.stderr);
   }
 });
+
+test('V1.3 rollback repairs only the shipment index and cancels obsolete queued messages', async () => {
+  const { restoreSalesShipments } = await import('../server/scripts/release-deploy.js');
+  const file = path.join(fixture().site, 'data/samples.db');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`CREATE TABLE sample_shipment_owner(id INTEGER);
+      CREATE TABLE samples(id TEXT,body TEXT);
+      CREATE TABLE sample_tasks(sampleId TEXT,key TEXT,userId TEXT);
+      CREATE TABLE sample_messages(sampleId TEXT,key TEXT,userId TEXT,status TEXT);
+      INSERT INTO samples VALUES ('a','{"status":"pending_shipment","salesId":"sales"}');
+      INSERT INTO sample_tasks VALUES ('a','pending_shipment','engineer'),('b','pending_review','reviewer');
+      INSERT INTO sample_messages VALUES ('a','pending_shipment','engineer','queued'),('a','pending_shipment','engineer','sent');`);
+    restoreSalesShipments(file);
+    restoreSalesShipments(file);
+    assert.deepEqual(db.prepare('SELECT userId FROM sample_tasks ORDER BY sampleId').all().map(r => r.userId), ['sales','reviewer']);
+    assert.deepEqual(db.prepare('SELECT status FROM sample_messages ORDER BY rowid').all().map(r => r.status), ['cancelled','sent']);
+  } finally { db.close(); }
+});

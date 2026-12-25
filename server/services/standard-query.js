@@ -56,6 +56,25 @@ function filters(options) {
     const value=text(options[name],name);
     if (value) { where.push(`instr(lower(COALESCE(${column},'')),lower(@${name}))>0`); params[name]=value; }
   }
+  const typeStatus = text(options.typeStatus, 'typeStatus').replace(/\s/g, '');
+  if (typeStatus) {
+    where.push(`instr((CASE WHEN standard_type='temporary' THEN '临时' ELSE '受控' END) ||
+      (CASE status WHEN 'draft' THEN '草稿' WHEN 'pending_review' THEN '待审核' WHEN 'published' THEN '已发布'
+        WHEN 'obsolete' THEN '已停用' WHEN 'deleted' THEN '已删除（归档）' ELSE '已归档' END) ||
+      (CASE WHEN has_pending THEN '有草稿' ELSE '' END) ||
+      (CASE WHEN retirement_id IS NOT NULL THEN '停用待审' ELSE '' END), @typeStatus)>0`);
+    params.typeStatus = typeStatus;
+  }
+  const updatedAt = text(options.updatedAt, 'updatedAt');
+  if (updatedAt) {
+    where.push("instr(datetime(display_updated_at,'+8 hours'), @updatedAt)>0");
+    params.updatedAt = updatedAt.replaceAll('/', '-').replace(/-(\d)(?=-| |$)/g, '-0$1');
+  }
+  const categoryName = text(options.categoryName, 'categoryName');
+  if (categoryName) {
+    where.push("category_key IN (SELECT key FROM standard_categories WHERE instr(lower(name),lower(@categoryName))>0)");
+    params.categoryName = categoryName;
+  }
   const search=text(options.search,'search');
   if(search){where.push("instr(lower(standard_serial || ' ' || customer || ' ' || model || ' ' || customer_part_no || ' ' || vehicle_model || ' ' || COALESCE(json_extract(CASE WHEN json_valid(fields) THEN fields ELSE '{}' END,'$.customer_model'),'') || ' ' || COALESCE(json_extract(CASE WHEN json_valid(fields) THEN fields ELSE '{}' END,'$.test_standard'),'') || ' ' || COALESCE(json_extract(CASE WHEN json_valid(fields) THEN fields ELSE '{}' END,'$.winter_test_standard'),'')),lower(@search))>0");params.search=search;}
   if(options.excludeObsolete) where.push("status!='obsolete'");

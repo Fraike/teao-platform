@@ -108,6 +108,7 @@ export function registerStandardRoutes(app) {
         includeObsolete: req.query.includeObsolete === "true",
         excludeObsolete: req.query.excludeObsolete === "true",
         serialNo: req.query.serialNo, customer: req.query.customer, model: req.query.model, customerPartNo: req.query.customerPartNo,
+        typeStatus: req.query.typeStatus, updatedAt: req.query.updatedAt, categoryName: req.query.categoryName,
         vehicleModel: req.query.vehicleModel, page: req.query.page, pageSize: req.query.all === "true" ? null : req.query.pageSize,
       });
       res.locals.responseRows = result.data.length;

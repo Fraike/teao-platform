@@ -121,6 +121,7 @@ export function createSampleReminderWorker(store: ReturnType<typeof createSample
       for (const message of store.tasks.recover(staleBefore)) {
         alert(message, 'uncertain');
       }
+      store.tasks.reconcileShipments();
       if (overdueSlot) store.tasks.queueOverdue(today);
       for (let index = 0; index < 50; index++) {
         if (isReleaseMaintenance()) break;
@@ -129,7 +130,7 @@ export function createSampleReminderWorker(store: ReturnType<typeof createSample
         const actor = lookup(message.userId);
         let status = 'sent';
         let failure: unknown;
-        if (!store.tasks.current(message) || !taskAllowed(message.key, actor)) status = 'cancelled';
+        if (!store.tasks.current(message) || !store.tasks.canReceive(message, actor)) status = 'cancelled';
         else if (!actor?.wecomUserid) status = 'unbound';
         else {
           let paused = false;
@@ -139,7 +140,7 @@ export function createSampleReminderWorker(store: ReturnType<typeof createSample
                 paused = isReleaseMaintenance();
                 if (paused) return false;
                 const current = lookup(message.userId);
-                return store.tasks.current(message) && taskAllowed(message.key, current) && current?.wecomUserid === actor.wecomUserid;
+                return store.tasks.current(message) && store.tasks.canReceive(message, current) && current?.wecomUserid === actor.wecomUserid;
               },
             });
           } catch (error) {

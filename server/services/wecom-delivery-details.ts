@@ -3,7 +3,7 @@ import type { SampleActor } from './sample-workflow.ts';
 import type { createSampleStore } from './samples.ts';
 import type { createEngineeringChangeStore } from './engineering-changes.ts';
 import { inventoryCountEligible, type createInventoryCountStore } from './inventory-counts.ts';
-import { sampleMessageTitle, taskAllowed } from './sample-tasks.ts';
+import { sampleMessageTitle } from './sample-tasks.ts';
 import { canAccessEngineeringChanges } from '../shared/engineering-change-content.ts';
 import { requestDeliveryRetry, visibleFailure } from './wecom-delivery-alerts.ts';
 import { fail } from './engineering-change-rules.ts';
@@ -38,7 +38,7 @@ export function registerSampleDelivery(app: Express, store: ReturnType<typeof cr
     return {
       stage: sampleMessageTitle(message), customer: detail.customer, recipientId: message.userId,
       status: message.status, current: store.tasks.current(message),
-      eligible: taskAllowed(message.key, getUserById(message.userId)),
+      eligible: store.tasks.canReceive(message, getUserById(message.userId)),
       enqueue: () => store.tasks.retryDelivery(message), wake: worker.wake,
     };
   };

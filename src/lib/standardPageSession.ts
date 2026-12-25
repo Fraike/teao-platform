@@ -31,6 +31,8 @@ export function standardPageRequestQuery(view:StandardPageView,canDirectPublish:
   if(status!=='all')params.set('status',status);else params.set('excludeObsolete','true');
   if(view.standardType!=='all')params.set('standardType',view.standardType);
   for(const [key,value] of Object.entries(view.filters)){
+    // Category responses contain all visible rows. Filter their displayed specifications locally.
+    if(key.startsWith('spec.') || (!globalSearch && key==='categoryName'))continue;
     if(!globalSearch&&view.category==='sanitary_damper'&&key==='customerPartNo')continue;
     if(value.trim())params.set(key,value.trim());
   }

@@ -79,16 +79,16 @@ test('full list paginates beyond notification limit and immediately clears old-a
   const props = { open: true, category: '', scope: 'first', version: 'v1', admin: true, onClose() {}, onOpen(value: StandardPendingReviewItem) { opened.push(value.id); } };
   try {
     await act(() => root.render(createElement(StandardPendingReviewDrawer, props))); await wait();
-    assert.equal(document.querySelectorAll('.ant-list-item').length, 20);
+    assert.equal(document.querySelectorAll('ul[aria-label="待审事项"] > li').length, 20);
     assert(document.body.textContent?.includes('全部 25 项'));
     await click(document.querySelector('.ant-pagination-next button')!); await wait();
-    assert.equal(document.querySelectorAll('.ant-list-item').length, 5);
+    assert.equal(document.querySelectorAll('ul[aria-label="待审事项"] > li').length, 5);
     assert(requests.some(url => new URL(url, 'http://local').searchParams.get('page') === '2'));
     await click(Array.from(document.querySelectorAll('button')).find(button => button.textContent?.includes('查看 / 处理'))!);
     assert.deepEqual(opened, ['id-20']);
     api.get = (() => new Promise(() => {})) as typeof api.get;
     await act(() => root.render(createElement(StandardPendingReviewDrawer, { ...props, scope: 'second' })));
-    assert.equal(document.querySelectorAll('.ant-list-item').length, 0);
+    assert.equal(document.querySelectorAll('ul[aria-label="待审事项"] > li').length, 0);
     assert(!document.body.textContent?.includes('SP-20'));
   } finally { await act(() => root.unmount()); api.get = originalGet; }
 });

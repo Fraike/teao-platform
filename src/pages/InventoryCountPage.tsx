@@ -91,7 +91,7 @@ export function InventoryCountPage() {
             [row.matched, row.tolerated ?? 0, row.surplus, row.shortage].join(' ／ ') },
         ]} />
     </Card>
-    <Drawer title={month ? month + ' 库存盘点' : '库存盘点'} open={Boolean(month)} onClose={() => show()} width="min(1240px, 100vw)" destroyOnHidden
+    <Drawer title={month ? month + ' 库存盘点' : '库存盘点'} open={Boolean(month)} onClose={() => show()} size="min(1240px, 100vw)" destroyOnHidden
       extra={user?.role === 'admin' && task && task.month === month && task.state !== 'completed'
         ? <InventoryCountReassign key={task.month} task={task} onUpdate={value => { setTask(value); refresh(); }} /> : undefined}>
       {detailError ? <Alert type="error" showIcon title={detailError} /> : task?.month === month && task

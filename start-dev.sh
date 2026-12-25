@@ -80,7 +80,7 @@ echo -e "${GREEN}  后端 PID: $BACKEND_PID${NC}"
 # 启动前端
 echo -e "${YELLOW}🎨 启动前端 (Vite)...${NC}"
 cd "$PROJECT_DIR"
-"$PROJECT_DIR/node_modules/.bin/vite" --host &
+"$PROJECT_DIR/node_modules/.bin/vite" &
 FRONTEND_PID=$!
 echo -e "${GREEN}  前端 PID: $FRONTEND_PID${NC}"
 
@@ -88,7 +88,7 @@ echo ""
 echo -e "${CYAN}============================================${NC}"
 echo -e "${GREEN}✅ 所有服务已启动！${NC}"
 echo -e "${CYAN}  前端: http://localhost:5173${NC}"
-if command -v ipconfig >/dev/null 2>&1; then
+if [ "${TEAO_DEV_LAN:-0}" = "1" ] && command -v ipconfig >/dev/null 2>&1; then
   LAN_ADDRESS=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)
   if [ -n "$LAN_ADDRESS" ]; then
     echo -e "${CYAN}  同一局域网访问: http://${LAN_ADDRESS}:5173${NC}"

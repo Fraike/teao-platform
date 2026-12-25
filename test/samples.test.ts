@@ -634,3 +634,62 @@ test('post-shipment corrections keep signed evidence, task state and private fie
     assert.doesNotMatch(JSON.stringify(store.detail(maker, id)), /private|755123456781/);
   } finally { db.close(); }
 });
+
+test('shipment registration transfers once to 符立超 while customer follow-up stays with sales', async () => {
+  const db = new Database(':memory:');
+  const owner = { ...actor('shipping', 'samples_engineering'), name: '符立超' };
+  const find = (id: string) => id === owner.id ? owner : lookup(id);
+  const now = () => new Date('2026-12-10T02:00:00Z');
+  const reopen = () => createSampleStore(db, find, now, products, () => [...people, owner]);
+  try {
+    const legacy = createSampleStore(db, find, now);
+    legacy.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const approve = (store: ReturnType<typeof reopen>) => {
+      const order = store.create(sales, { customer: '测试客户', recipient: { name: '收件人', phone: '13800138000' },
+        dueOn: '2026-12-09', items: [{ model: 'RD-T015', quantity: 1 }] });
+      const done = store.act(intake, order.id, { action: 'finishProduction', items: [{ categoryKey: 'gear_damper' }], version: order.version, confirm: true });
+      return store.act(reviewer, order.id, { action: 'approve', version: done.version, confirm: true });
+    };
+    const old = approve(legacy);
+    assert.equal(legacy.pending(sales).total, 1);
+    const fresh = approve(reopen());
+    const store = reopen();
+    assert.equal(store.pending(sales).total, 0);
+    assert.equal(store.pending(owner).total, 2);
+    assert.equal(store.detail(owner, old.id).owner, owner.name);
+    assert.equal(store.list(owner, { view: 'engineering', pending: true, page: 1 }).total, 2);
+    const recipients: string[] = [];
+    let time = new Date('2026-12-10T00:59:00Z');
+    const worker = createSampleReminderWorker(store, find, { now: () => time, restDay: () => false,
+      send: async id => { recipients.push(id); } });
+    await worker.drain();
+    assert.deepEqual(recipients, []);
+    time = new Date('2026-12-10T01:00:00Z');
+    await worker.drain();
+    await worker.drain();
+    assert.deepEqual(recipients, [owner.id, owner.id]);
+    const message = store.tasks.get(old.id)!;
+    owner.name = '更名后';
+    store.tasks.reconcileShipments();
+    assert.equal(store.pending(owner).total, 2);
+    owner.permissions = ['samples_access', 'samples_sales'];
+    assert.equal(store.tasks.canReceive({ ...message, id: 'test', kind: 'overdue' }, owner), false);
+    await worker.drain();
+    assert.equal(store.pending(owner).total, 0);
+    assert.equal(store.pending(sales).total, 2);
+    assert.match(store.pending(admin, 'groups').data[0].title, /备用分派/);
+    owner.status = 'disabled';
+    assert.equal(reopen().pending(sales).total, 2);
+    owner.status = 'active';
+    owner.permissions = ['samples_access', 'samples_engineering'];
+    await worker.drain();
+    assert.equal(store.pending(admin).total, 0);
+    assert.equal(store.pending(owner).total, 2);
+    for (const order of [old, fresh]) {
+      const shipped = store.act(owner, order.id, { action: 'ship', version: order.version, trackingNo: 'SF1234567890123', shippedOn: '2026-12-10' });
+      assert.equal(shipped.owner, sales.name);
+    }
+    assert.equal(store.pending(owner).total, 0);
+    assert.equal(store.pending(sales).total, 2);
+  } finally { db.close(); }
+});

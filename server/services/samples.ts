@@ -13,7 +13,7 @@ import { optional, resolveSampleItems, sampleDate, sampleItems, sampleRecipient,
 import type { SampleProductLookup } from './sample-fields.ts';
 import { createSampleAttachments } from './sample-attachments.ts';
 import { createSampleTasks, taskAllowed } from './sample-tasks.ts';
-import { actionsFor, applySampleAction, assignSampleReviewer, canReadSampleBusiness, canTakeOverSampleReview, eligibleEngineer, personName, reassignableSampleRoles, sampleAccess, sampleAdmin, sampleEngineer, sampleSales, sampleTask, selectSampleReviewer } from './sample-workflow.ts';
+import { actionsFor, applySampleAction, assignSampleReviewer, canReadSampleBusiness, canTakeOverSampleReview, eligibleEngineer, personName, reassignableSampleRoles, sampleAccess, sampleAdmin, sampleEngineer, sampleSales, selectSampleReviewer } from './sample-workflow.ts';
 import type { Sample, SampleActor, SampleLookup } from './sample-workflow.ts';
 
 interface SampleQuery {
@@ -129,7 +129,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     CREATE TABLE IF NOT EXISTS sample_config_events (actor TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sample_request_drafts (owner TEXT PRIMARY KEY, id TEXT NOT NULL, body TEXT NOT NULL);
   `);
-  const tasks = createSampleTasks(db);
+  const tasks = createSampleTasks(db, staff, now);
   const attachments = createSampleAttachments(db);
   const read = db.prepare('SELECT body FROM samples WHERE id=?');
   const write = db.prepare('UPDATE samples SET body=? WHERE id=?');
@@ -341,7 +341,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
   function detail(actor: SampleActor, id: string): SampleDetail {
     const sample = load(actor, id);
     const engineering = engineeringView(actor);
-    const task = sampleTask(sample);
+    const task = tasks.get(id);
     const { business, recipient, history, registrationNote, attachments: files, ...common } = sample;
     const accounts = new Map<string, ReturnType<SampleLookup>>();
     function account(userId: string) {

@@ -6,7 +6,6 @@ import {
   Collapse,
   Descriptions,
   Input,
-  List,
   Space,
   Tag,
   Typography,
@@ -212,16 +211,14 @@ export default function ProcessCenter() {
 
               <section className={styles.section}>
                 <Text strong className={styles.sectionTitle}>职责分工</Text>
-                <List
-                  size="small"
-                  dataSource={process.responsibilities}
-                  renderItem={(item) => (
-                    <List.Item className={styles.responsibilityItem}>
+                <ul className={styles.plainList}>
+                  {process.responsibilities.map((item, index) => (
+                    <li key={item.department + index} className={styles.responsibilityItem}>
                       <Text strong>{item.department}：</Text>
                       <Text>{item.duty}</Text>
-                    </List.Item>
-                  )}
-                />
+                    </li>
+                  ))}
+                </ul>
               </section>
 
               <section className={styles.section}>
@@ -267,16 +264,14 @@ export default function ProcessCenter() {
 
               <section className={styles.section}>
                 <Text strong className={styles.sectionTitle}>注意事项</Text>
-                <List
-                  size="small"
-                  dataSource={process.notes}
-                  renderItem={(note) => (
-                    <List.Item className={styles.noteItem}>
+                <ul className={styles.plainList}>
+                  {process.notes.map((note, index) => (
+                    <li key={note + index} className={styles.noteItem}>
                       <ExclamationCircleOutlined className={styles.noteIcon} />
                       <Text>{note}</Text>
-                    </List.Item>
-                  )}
-                />
+                    </li>
+                  ))}
+                </ul>
               </section>
 
               {process.attachments.length > 0 && (

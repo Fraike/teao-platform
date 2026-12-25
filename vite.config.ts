@@ -62,7 +62,8 @@ export default defineConfig(({ command, mode }) => {
       }),
     ],
     server: {
-      host: "0.0.0.0",
+      host: process.env.TEAO_DEV_LAN === '1' ? '0.0.0.0' : '127.0.0.1',
+      strictPort: true,
       port: 5173,
       proxy: {
         "/api": "http://127.0.0.1:3899",
@@ -70,18 +71,16 @@ export default defineConfig(({ command, mode }) => {
     },
     build: {
       sourcemap: monitored ? 'hidden' : false,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id: string) {
-            if (id.includes('node_modules')) {
-              // Core framework — loaded on every page
-              if (id.includes('react') || id.includes('react-dom') || id.includes('react-router')) return 'vendor-react'
-              // UI library — loaded on most pages, keep separate for cache
-              if (id.includes('antd') || id.includes('@ant-design') || id.includes('dayjs')) return 'vendor-antd'
-              // State management — tiny, group with react
-              if (id.includes('zustand')) return 'vendor-react'
-            }
-            // x6, html2canvas, jspdf are auto-chunked by dynamic import — don't force-group them
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [
+              { name: 'vendor-react', test: /node_modules\/(react|react-dom|react-router|scheduler|zustand)\// },
+              { name: 'flow-utils', test: /node_modules\/(@antv\/x6\/es\/(common|geometry|config|constants)|dom-align|mousetrap)\// },
+              { name: 'pdf-renderer', test: /node_modules\/pdfjs-dist\/legacy\/build\/pdf\.mjs$/ },
+              { name: 'html-canvas', test: /node_modules\/html2canvas\// },
+            ],
           },
         },
       },
