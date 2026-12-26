@@ -138,7 +138,7 @@ export function createSampleTasks(db: Database.Database, staff: () => SampleActo
     const query = notificationWindow(`SELECT sampleId AS id, number, at AS time,
       json_extract(@titles,'$.' || key) || CASE WHEN dueOn <> '' AND dueOn < @today THEN '（已逾期）' ELSE '' END AS title
       FROM sample_tasks WHERE ${where}
-      ${warning ? `UNION ALL SELECT 'shipment-owner', '请核对符立超的账号和样品工程权限', MAX(at),
+      ${warning ? `UNION ALL SELECT 'shipment-owner', '请核对寄出负责人的账号和样品工程权限', MAX(at),
         '样品寄出负责人不可用，已启用备用分派' FROM sample_tasks WHERE key='pending_shipment'` : ''}`, view);
     const rows = db.prepare(query.sql).all({ ...args, titles: JSON.stringify(titles), today: formatShanghaiDate(now), ...query.params }) as
       { id: string; title: string; time: string; number: string; groupSize?: number }[];
@@ -162,7 +162,7 @@ export function createSampleTasks(db: Database.Database, staff: () => SampleActo
   }
 
   return {
-    sync, pending, reconcileShipments, canReceive, get: (id: string) => load.get(id) as Task | undefined, claim, claimReviewSummary, reviewTasks,
+    sync, pending, shipmentDirectory, reconcileShipments, canReceive, get: (id: string) => load.get(id) as Task | undefined, claim, claimReviewSummary, reviewTasks,
     delivery(id: string) {
       return db.prepare('SELECT * FROM sample_messages WHERE id=?').get(id) as (SampleMessage & { status: string }) | undefined;
     },

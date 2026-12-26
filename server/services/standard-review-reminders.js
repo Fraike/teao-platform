@@ -57,7 +57,7 @@ const pendingCondition = `v.status='pending_review' AND v.assigned_reviewer_id<>
 
 function dueItems(d, now, activeIds, slot) {
   return d.prepare(`SELECT v.id,v.version_no,v.standard_id,v.submitted_at,v.assigned_reviewer_id,
-    v.submitted_by_id,v.submitted_by,v.customer,v.model,v.category_key,s.serial_no
+    v.submitted_by_id,v.submitted_by,v.customer,v.model,v.category_key,v.serial_no
     FROM product_standard_versions v JOIN product_standards s ON s.id=v.standard_id
     WHERE ${pendingCondition}
     AND v.assigned_reviewer_id IN (SELECT value FROM json_each(@activeIds))
@@ -189,7 +189,7 @@ async function sendGroup(d, webhook, reviewer, items, at, send, prepareManual, a
 
 function manualItem(d, id, user, expected) {
   const item = d.prepare(`SELECT v.id,v.version_no,v.status,v.standard_id,v.submitted_at,v.assigned_reviewer_id,
-    v.submitted_by_id,v.submitted_by,v.customer,v.model,v.category_key,s.serial_no
+    v.submitted_by_id,v.submitted_by,v.customer,v.model,v.category_key,v.serial_no
     FROM product_standard_versions v JOIN product_standards s ON s.id=v.standard_id
     WHERE s.id=? ORDER BY v.version_no DESC LIMIT 1`).get(id);
   if (!item) throw Object.assign(new Error("标准不存在"), { status: 404 });

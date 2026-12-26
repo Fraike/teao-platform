@@ -1,6 +1,7 @@
 import { listEmployees } from './employees.js';
 
-export function guideContact(name: '符立超' | '邓世艺') {
+export function guideContact(name: string) {
+  if (!name) return undefined;
   const department = '工程部';
   const matches = listEmployees('active').filter((employee: { name?: string; department?: string }) =>
     employee.name?.trim() === name && employee.department?.trim() === department);

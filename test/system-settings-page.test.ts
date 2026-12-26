@@ -49,3 +49,25 @@ test('administrator can edit switches, add/delete reminder times and save the la
     await act(()=>root.unmount());api.get=oldGet;api.put=oldPut;
   }
 });
+
+test('admin can preview the drawing handoff before changing any assignment',async()=>{
+  const oldGet=api.get;
+  const { BusinessOwnerCard }=await import('../src/components/BusinessOwnerCard.tsx');
+  const container=document.createElement('div');
+  document.body.appendChild(container);
+  const root=createRoot(container);
+  try {
+    api.get=(async()=>({data:{role:'drawings',from:'one',sources:[{value:'one',label:'原负责人甲'}],
+      candidates:[],records:['SP-001','SP-002'],defaults:['图纸维护负责人'],revision:'1'}})) as typeof api.get;
+    await act(async()=>root.render(createElement(BusinessOwnerCard)));
+    await act(async()=>container.querySelector('button')!.click());
+    assert.match(document.body.textContent!,/缺图纸共 2 项/);
+    assert.match(document.body.textContent!,/SP-001、SP-002/);
+    const submit=Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='确认交接');
+    assert.ok(submit?.disabled);
+  } finally {
+    api.get=oldGet;
+    await act(async()=>root.unmount());
+    container.remove();
+  }
+});

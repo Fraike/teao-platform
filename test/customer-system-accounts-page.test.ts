@@ -23,7 +23,8 @@ test('authorized users can open the customer website and see current passwords d
     sourceRows: [{ rowNumber: 2, issues: ['待确认'] }],
   };
   const accounts = [account, ...Array.from({ length: 20 }, (_, i) => ({
-    ...account, id: 'fixture-' + (i + 1), company: '内部账号 ' + (i + 1), note: '', url: '',
+    ...account, id: 'fixture-' + (i + 1), company: '内部账号 ' + (i + 1), note: '', username: '',
+    url: i === 0 ? 'https://example.test/login?redirect=' + 'a'.repeat(300) + '&lang=zh#start' : '',
   }))];
   let denied = false;
   let copied = '';
@@ -70,6 +71,18 @@ test('authorized users can open the customer website and see current passwords d
     assert.doesNotMatch(document.body.textContent!, /导入 Excel|登记换密/);
     assert.match(document.querySelector('table')?.textContent ?? '', /ui-test-password/);
     assert.match(document.body.textContent!, /password-fixture-20/);
+    const copyField = async (id: string, label: string) => {
+      const button = document.querySelector<HTMLButtonElement>(`tr[data-row-key="${id}"] button[aria-label="复制${label}"]`);
+      assert.ok(button);
+      assert.equal(button.closest('a'), null);
+      await act(async () => { button.click(); });
+    };
+    assert.equal(document.querySelectorAll('button[aria-label="复制账号"]').length, 1);
+    assert.equal(document.querySelectorAll('button[aria-label="复制登录网址"]').length, 2);
+    await copyField('fixture', '账号');
+    assert.equal(copied, '0002');
+    await copyField('fixture-1', '登录网址');
+    assert.equal(copied, accounts[1].url);
     await click('复制密码');
     assert.equal(copied, 'ui-test-password');
     const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索第三方账号"]');

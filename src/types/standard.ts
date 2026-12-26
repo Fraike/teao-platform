@@ -309,3 +309,9 @@ export interface StandardHistoryPage<T> {
   page: number;
   pageSize: number;
 }
+
+export interface StandardDuplicate {
+  id: string; revision: number; serialNo: string; customer: string; model: string;
+  torque: string; status: string; match: string; exact: boolean;
+}
+export interface StandardDuplicateWarning { token: string; hits: StandardDuplicate[] }

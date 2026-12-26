@@ -24,3 +24,27 @@ test('publish failures remain visible in the management panel',async()=>{
  await act(()=>[...document.querySelectorAll<HTMLButtonElement>('.ant-popconfirm button')].find(b=>b.classList.contains('ant-btn-primary'))!.click());await wait();assert.match(document.body.textContent!,/发布失败：文件读取失败/);
  }finally{await act(()=>root.unmount());api.post=original;}
 });
+
+test('retired PDF has authenticated preview, full customer data and confirmed restore',async()=>{
+ const original=api.post, get=api.get;
+ const calls:unknown[]=[];
+ api.post=(async(url:string,body:unknown)=>{calls.push([url,body]);return {ok:true};}) as typeof api.post;
+ api.get=(async(url:string)=>{calls.push(url);return {data:{pages:1,image:'data:image/png;base64,AA=='}};}) as typeof api.get;
+ const root=createRoot(document.getElementById('root')!);
+ const old={...drawing,status:'retired' as const,standardIds:['s']};
+ const current={...old,id:'new',version:'A2',status:'published' as const};
+ try{
+   const record={...product,standards:[{id:'s',customer:'完整客户',customerPartNo:'CP-FULL',model:'RD-X',versionNo:2,vehicleModel:'KX11'}]} as ProductArchive;
+   await act(()=>root.render(createElement(ProductFileManagement,{product:record,drawings:[old,current],onChanged:()=>{}})));
+   const click=async(label:string)=>{await act(()=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.replace(/\s/g,'')===label)!.click());await wait();};
+   await act(()=>document.querySelector<HTMLButtonElement>('[aria-label="查看完整适用范围"]')!.click());await wait();
+   assert.match(document.body.textContent!,/CP-FULL/);
+   await click('预览');
+   assert.equal(calls[0],'/api/products/p/files/f/preview?page=1');
+   await act(()=>document.querySelector<HTMLButtonElement>('.ant-modal-close')!.click());await wait();
+   await click('重新启用');
+   assert.match(document.body.textContent!,/将停用当前版本 A2/);
+   await act(()=>document.querySelector<HTMLButtonElement>('.ant-popconfirm .ant-btn-primary')!.click());
+   assert.deepEqual(calls[1],['/api/products/p/files/f/restore',{expectedCurrentId:'new'}]);
+ }finally{await act(()=>root.unmount());api.post=original;api.get=get;}
+});

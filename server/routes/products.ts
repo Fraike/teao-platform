@@ -1,5 +1,5 @@
 import {hasAccess} from '../shared/access.ts';
-import {missingStandardDrawings, productDrawingStatuses} from '../services/product-drawing-status.ts';
+import {missingDrawingRefs, missingStandardDrawings, productDrawingStatuses} from '../services/product-drawing-status.ts';
 import {createProductImports} from '../services/product-imports.ts';
 import express from 'express';
 import type {Express,Request,Response,NextFunction} from 'express';
@@ -153,8 +153,17 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
     const latest=product(String(req.params.id)).data;
     res.status(201).json({ok:true,data:svc.drawings.publish(latest,uploaded.id,userOf(req))});
   }));
+  app.post('/api/products/:id/files/:fileId/restore',jwtAuth,manager,route((req,res)=>{
+    const {svc,data}=product(String(req.params.id));
+    svc.drawings.restore(data,String(req.params.fileId),userOf(req),req.body?.expectedCurrentId);
+    res.json({ok:true});
+  }));
   for(const action of ['publish','retire'] as const) app.post(`/api/products/:id/files/:fileId/${action}`,jwtAuth,manager,route((req,res)=>{
-    const {svc,data}=product(String(req.params.id));svc.drawings[action](data,String(req.params.fileId),userOf(req));res.json({ok:true});
+    const {svc,data}=product(String(req.params.id));
+    const fileId=String(req.params.fileId);
+    if(action==='retire') svc.drawings.retire(data,fileId,userOf(req),req.body?.expectedStatus,req.body?.expectedPublishedAt);
+    else svc.drawings.publish(data,fileId,userOf(req));
+    res.json({ok:true});
   }));
   function drawingOutput(mode: 'preview' | 'content' | 'print') {
     return route(async (req, res) => {
@@ -190,6 +199,10 @@ export function registerProductRoutes(app:Express,options:RouteOptions={}) {
   return {
     start:(cron:Parameters<ReturnType<typeof createProductSync>['start']>[0])=>get().sync.start(cron),
     stop:()=>services?.sync.stop(),
+    missingDrawings() {
+      const { svc, refs } = catalog();
+      return missingDrawingRefs(svc.store, svc.store.list(refs), refs);
+    },
     sampleProduct(id: string) {
       const { svc, refs } = catalog();
       return sampleProduct(svc.store.find(id, refs));

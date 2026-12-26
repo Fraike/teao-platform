@@ -110,7 +110,13 @@ try {
  assert.equal(all.body.data.length,all.body.total);assert(all.body.total>200);
  assert(!JSON.stringify(all.body.data).includes('unpublished-full-query'));
  assert.equal((await call('reader','/api/standards?all=true')).status,400);
- const retirement = await call('admin','/api/standards','POST',{...input,serialNo:'SP-RETIRE-ROUTE'});
+ const shared = {...input,serialNo:'SP-RETIRE-ROUTE'};
+ const warning = await call('admin','/api/standards','POST',shared);
+ assert.equal(warning.status,409);
+ assert.equal(warning.body.code,'STANDARD_DUPLICATE');
+ assert.match(warning.body.details.hits[0].match,/料号不同/);
+ assert(!store.listStandards().some(row=>row.serialNo===shared.serialNo));
+ const retirement = await call('admin','/api/standards','POST',{...shared,duplicateConfirmation:warning.body.details.token});
  assert.equal(retirement.status,201);
  let retirementDetail=retirement.body.data;
  assert.equal(retirementDetail.versions[0].status,'published','admin direct publish remains independent of import entry');
@@ -129,13 +135,13 @@ try {
  assert.equal((await call('reviewer',retireUrl,'POST',retireExpected)).status,409);
  const activeWithDraft=store.getStandard(id);
  const activeVersion=activeWithDraft.versions.find(v=>v.status==='published');
- const revised=await call('editor',`/api/standards/${id}`,'PUT',{...input,versionId:activeVersion.id,revision:activeVersion.revision});
+ const revised=await call('editor',`/api/standards/${id}`,'PUT',{...input,customer:'修订客户',versionId:activeVersion.id,revision:activeVersion.revision});
  assert.equal(revised.status,200);
  const draftVersion=revised.body.data.versions[0];
  assert.equal((await call('admin',`/api/standards/${id}/retire`,'POST',{versionId:draftVersion.id,revision:draftVersion.revision,reason:'有修订稿'})).status,400);
  const imported={...input,serialNo:'SP-disabled'};
  // A release grant is distinct from administrator access and from self-review.
- const direct = { ...input, serialNo:'SP-DIRECT', directPublish:true };
+ const direct = { ...input, serialNo:'SP-DIRECT', customer:'授权发布客户', directPublish:true };
  assert.equal((await call('editor','/api/standards','POST',direct)).status,403);
  assert.equal((await setUserPermission('reviewer','engineering_submit',true)).ok,true);
  assert.equal((await setUserPermission('reviewer','engineering_publish',true)).ok,true);
@@ -152,12 +158,12 @@ try {
  assert.equal(changed.body.data.versions[0].status,'published');
  assert.equal(changed.body.data.versions[1].status,'archived');
  assert.equal((await call('reviewer',target,'PUT',edit)).status,409);
- const oldClient = await call('reviewer','/api/standards','POST',{...input,serialNo:'SP-OWN'});
+ const oldClient = await call('reviewer','/api/standards','POST',{...input,serialNo:'SP-OWN',customer:'本人草稿客户'});
  const own = oldClient.body.data.versions[0];
  assert.equal(own.status,'draft');
  assert.equal((await call('reviewer','/api/standards/'+oldClient.body.data.id,'PUT',
    {versionId:own.id,revision:own.revision,model:'RD-T003',directPublish:true})).body.data.versions[0].status,'published');
- const subordinate = await call('editor','/api/standards','POST',{...input,serialNo:'SP-STAFF'});
+ const subordinate = await call('editor','/api/standards','POST',{...input,serialNo:'SP-STAFF',customer:'下属草稿客户'});
  const staffVersion = subordinate.body.data.versions[0];
  const staffUrl = '/api/standards/'+subordinate.body.data.id;
  const staffExpected = {versionId:staffVersion.id,revision:staffVersion.revision};

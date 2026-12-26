@@ -459,7 +459,37 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
   }
 
   return {
-    create, registerShipment, act, detail, list, options, configuration, configure, tasks, notificationActor, getDraft, saveDraft,
+    transferProduction(actor: SampleActor, id: string, version: number, from: string, to: string, note: string) {
+      const sample = load(actor, id);
+      if (!sampleAdmin(actor) || !['pending_intake','pending_production','in_production'].includes(sample.status)
+        || sample.version !== version || ![sample.intakeId,sample.makerId].includes(from)) fail(409,'接单或制作岗位已变化');
+      eligibleEngineer(lookup, to, '接手人员');
+      const before = structuredClone(sample);
+      const at = now().toISOString();
+      if (sample.intakeId === from) sample.intakeId = to;
+      if (sample.makerId === from) {
+        sample.makerId = to;
+        const config = configuration();
+        if (!config) fail(409,'请先配置样品流程');
+        assignSampleReviewer(sample, config, lookup);
+      }
+      const fields = (['intakeId','makerId','reviewerId'] as const).filter(key=>before[key]!==sample[key]);
+      sample.history.push({action:'reassign',actorId:actor.id,actorName:signatureName(actor),at,
+        version:++sample.version,round:sample.round,note,fields,changes:historyChanges(before,sample)});
+      write.run(JSON.stringify(sample),id);
+      tasks.sync(sample,at);
+    },
+    transferFutureReviewer(actor: SampleActor, id: string, version: number, reviewerId: string, note: string) {
+      const sample = load(actor, id);
+      if (!sampleAdmin(actor) || !['pending_intake','pending_production','in_production'].includes(sample.status)
+        || sample.version !== version || !canTakeOverSampleReview(sample, lookup(reviewerId))) fail(409, '预设审核人无法交接');
+      const before = structuredClone(sample);
+      sample.reviewerId = reviewerId;
+      sample.history.push({ action: 'reassignReview', actorId: actor.id, actorName: signatureName(actor), at: now().toISOString(),
+        version: ++sample.version, round: sample.round, note, fields: ['reviewerId'], changes: historyChanges(before, sample) });
+      write.run(JSON.stringify(sample), id);
+    },
+    db, create, registerShipment, act, detail, list, options, configuration, configure, tasks, notificationActor, getDraft, saveDraft,
     pending: (actor: SampleActor, view?: NotificationWindow) => tasks.pending(actor, now(), view),
     attachment(actor: SampleActor, id: string, fileId: string) {
       const sample = load(actor, id);

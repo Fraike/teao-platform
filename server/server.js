@@ -1,3 +1,4 @@
+import { registerBusinessOwners } from "./routes/business-owners.ts";
 import { registerDashboardRoutes } from "./routes/dashboard.ts";
 import { registerAiRoutes } from './routes/ai.ts';
 import { registerStartupDiagnostics } from "./routes/startup-diagnostics.ts";
@@ -79,6 +80,8 @@ registerSampleHistoryRoutes(app);
 const inventoryCountWorker = registerInventoryCountRoutes(app);
 const sampleWorker = registerSampleRoutes(app, undefined, undefined, productServices);
 
+const owners = registerBusinessOwners(app, sampleWorker.samples, productServices.missingDrawings);
+
 // ---- cron: daily push ----
 
 const productionScheduler = createProductionScheduler(cron);
@@ -117,6 +120,8 @@ const standardPublicationWorker = createPublicationWorker(getStandardDB(), readC
     cron.schedule("* * * * *", engineeringChangeWorker.wake);
     inventoryCountWorker.wake();
     cron.schedule("* * * * *", inventoryCountWorker.wake);
+    owners.wake();
+    cron.schedule("* * * * *", owners.wake);
     sampleWorker.wake();
     cron.schedule("* * * * *", sampleWorker.wake);
   });

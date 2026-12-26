@@ -1,6 +1,6 @@
 import {useAccess} from '../lib/useAccess';
 import { useCallback, useEffect, useState } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
+import { CopyOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Input, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { api, isApiError } from '../lib/api';
@@ -230,6 +230,19 @@ function CustomerAccountContent({ admin, canReveal }: { admin: boolean; canRevea
 
   const displayed = draft?.account.id === newRowId ? [blankAccount, ...visible]
     : draft && !visible.some(row => row.id === draft.account.id) ? [draft.account, ...visible] : visible;
+  const copyButton = (label: '账号' | '登录网址', value: string) => {
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        void message.success(`已复制${label}`);
+      } catch {
+        void message.error(`无法访问剪贴板，请手动选择${label}复制`);
+      }
+    };
+    return <Button type="link" size="small" icon={<CopyOutlined />} title={`复制${label}`}
+      aria-label={`复制${label}`} onClick={copy} />;
+  };
+
   const columns: TableColumnsType<CustomerAccount> = [
     { title: '名称 / 用途', width: 215, render: (_, account) => field(account, 'company', '名称 / 用途', () => {
       const purpose = accountDisplayName(accountPurpose(account.note));
@@ -242,12 +255,17 @@ function CustomerAccountContent({ admin, canReveal }: { admin: boolean; canRevea
     }) },
     { title: '登录网址', width: 270, render: (_, account) => field(account, 'url', '登录网址', () => {
       const url = customerAccountUrl(account.url);
-      return url ? <a className={styles.url} href={url} target="_blank" rel="noopener noreferrer"
+      return url ? <div className={styles.copyCell}>
+        <a className={styles.url} href={url} target="_blank" rel="noopener noreferrer"
           aria-label={`打开 ${accountDisplayName(accountPurpose(account.note)) || accountDisplayName(account.company) || "登录"} 网站`}>{url}</a>
-        : '—';
+        {copyButton('登录网址', url)}
+      </div> : '—';
     }) },
     { title: '账号', width: 145, render: (_, account) => field(account, 'username', '账号',
-      () => <span className={styles.username}>{account.username || '—'}</span>) },
+      () => account.username?.trim() ? <div className={styles.copyCell}>
+        <span className={styles.username}>{account.username}</span>
+        {copyButton('账号', account.username)}
+      </div> : '—') },
     { title: '当前密码', width: 200, render: (_, account) => field(account, 'password', '当前密码', () => {
       if (account.hasPassword === false) return '未填写';
       if (!foreground || passwords?.key !== requestKey) return '—';

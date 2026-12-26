@@ -17,7 +17,7 @@ function pendingQuery(user) {
   const standardAccess = admin ? '1=1' : `(${self} AND (v.assigned_reviewer_id=@userId ${legacy ? "OR COALESCE(v.assigned_reviewer_id,'')=''" : ''}))`;
   const retirementAccess = admin ? '1=1' : canDirectRetire(user) ? 'r.reviewer_id=@userId AND r.applicant_id<>@userId' : '0=1';
   return `WITH pending AS (
-    SELECT 'review:'||v.id AS task_id,'standard' AS kind,s.id,s.serial_no,v.category_key,v.customer,v.model,
+    SELECT 'review:'||v.id AS task_id,'standard' AS kind,s.id,v.serial_no,v.category_key,v.customer,v.model,
       v.assigned_reviewer_id AS reviewer_id,v.assigned_reviewer_name AS reviewer_name,
       COALESCE(v.submitted_at,v.updated_at,v.created_at) AS submitted_at
     FROM product_standard_versions v JOIN product_standards s ON s.id=v.standard_id
@@ -25,7 +25,7 @@ function pendingQuery(user) {
       AND NOT EXISTS (SELECT 1 FROM product_standard_versions newer WHERE newer.standard_id=v.standard_id
         AND newer.version_no>v.version_no AND newer.status IN ('draft','pending_review','published','obsolete'))
     UNION ALL
-    SELECT 'retirement:'||r.id,'retirement',s.id,s.serial_no,v.category_key,v.customer,v.model,r.reviewer_id,r.reviewer_name,r.created_at
+    SELECT 'retirement:'||r.id,'retirement',s.id,v.serial_no,v.category_key,v.customer,v.model,r.reviewer_id,r.reviewer_name,r.created_at
     FROM standard_retirement_requests r JOIN product_standard_versions v ON v.id=r.version_id
     JOIN product_standards s ON s.id=r.standard_id
     WHERE r.status='pending' AND v.status='published' AND v.revision=r.version_revision AND ${retirementAccess}

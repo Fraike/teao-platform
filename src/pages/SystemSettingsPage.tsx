@@ -1,3 +1,4 @@
+import { BusinessOwnerCard } from '../components/BusinessOwnerCard';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Card, Form, Modal, Select, Space, Spin, Switch, TimePicker, Tag, Typography, message } from 'antd';
 import dayjs from 'dayjs';
@@ -95,6 +96,7 @@ export function SystemSettingsPage() {
     <Typography.Title level={3} className={styles.title}>系统设置</Typography.Title>
     {engineeringSettings}
     <SampleSettingsCard />
+    <BusinessOwnerCard />
     <InventoryCountSettingsCard />
     {error ? <Alert type="error" title={error} action={<Button disabled={busy} onClick={() => void load()}>刷新设置</Button>} /> : <Spin />}
   </div>;
@@ -110,6 +112,7 @@ export function SystemSettingsPage() {
     {error && <Alert type="error" title={error} showIcon />}
     {engineeringSettings}
     <SampleSettingsCard />
+    <BusinessOwnerCard />
     <InventoryCountSettingsCard />
     <Card className={styles.maintenanceCard}>
       <div className={styles.maintenanceHeading}><strong>产品标准临时校对模式</strong>

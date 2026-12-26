@@ -21,7 +21,7 @@ function visibleQuery(options) {
   const chosen = deleted || (options.onlyPublished ? `COALESCE(w.id,p.id, ${allowObsolete ? 'o.id' : 'NULL'})` : 'COALESCE(w.id, p.id, o.id)');
   const working = options.onlyPublished && !options.reviewerId ? 'NULL' : `(SELECT id FROM product_standard_versions WHERE standard_id=s.id AND status IN ('draft','pending_review') ${options.onlyPublished ? "AND status='pending_review' AND assigned_reviewer_id=@viewerId" : ""} ORDER BY version_no DESC LIMIT 1)`;
   return `WITH visible AS (
-    SELECT s.id AS standard_key, s.serial_no AS standard_serial, v.*,
+    SELECT s.id AS standard_key, v.serial_no AS standard_serial, v.*,
       rr.id AS retirement_id,rr.reviewer_id AS retirement_reviewer_id,rr.reviewer_name AS retirement_reviewer_name,
       rr.applicant_id AS retirement_applicant_id,rr.applicant_name AS retirement_applicant_name,rr.reason AS retirement_reason,
       rr.revision AS retirement_revision,rr.version_revision AS retirement_version_revision,rr.version_id AS retirement_version_id,
@@ -163,11 +163,11 @@ export function listPendingStandardNotifications(user,{limit=20,view}={}) {
   const where=`WHERE v.status='pending_review' AND (v.assigned_reviewer_id=@userId ${legacyAllowed ? "OR COALESCE(v.assigned_reviewer_id,'')=''" : ""}) AND NOT (COALESCE(v.submitted_by_id,'')=@userId OR (COALESCE(v.submitted_by_id,'')='' AND COALESCE(v.submitted_by,'')=@userName))
     AND NOT EXISTS (SELECT 1 FROM product_standard_versions newer WHERE newer.standard_id=v.standard_id AND newer.status IN ('draft','pending_review') AND newer.version_no>v.version_no)`;
   const total=d.prepare(`SELECT COUNT(*) AS total FROM product_standard_versions v ${where}`).get(params).total;
-  const rows=view?.type === "standard_retirement" ? [] : d.prepare(`SELECT s.id,s.serial_no,v.customer,v.model,v.category_key,COALESCE(v.submitted_at,v.updated_at,v.created_at) AS time
+  const rows=view?.type === "standard_retirement" ? [] : d.prepare(`SELECT s.id,v.serial_no,v.customer,v.model,v.category_key,COALESCE(v.submitted_at,v.updated_at,v.created_at) AS time
     FROM product_standard_versions v JOIN product_standards s ON s.id=v.standard_id ${where} ORDER BY time DESC,s.id ASC LIMIT @limit OFFSET @offset`).all({...params,limit:size,offset});
   const retirementWhere="WHERE r.status='pending' AND r.reviewer_id=@userId AND r.applicant_id<>@userId AND v.status='published' AND v.revision=r.version_revision";
   const retirementCount=canDirectRetire(user) ? d.prepare(`SELECT COUNT(*) AS total FROM standard_retirement_requests r JOIN product_standard_versions v ON v.id=r.version_id ${retirementWhere}`).get({userId:user.id}).total : 0;
-  const retirementRows=retirementCount && view?.type !== "standard_review" ? d.prepare(`SELECT r.id AS request_id,s.id,s.serial_no,v.customer,v.model,v.category_key,r.created_at AS time
+  const retirementRows=retirementCount && view?.type !== "standard_review" ? d.prepare(`SELECT r.id AS request_id,s.id,v.serial_no,v.customer,v.model,v.category_key,r.created_at AS time
     FROM standard_retirement_requests r JOIN product_standards s ON s.id=r.standard_id JOIN product_standard_versions v ON v.id=r.version_id
     ${retirementWhere} ORDER BY r.created_at DESC,r.id ASC LIMIT @size OFFSET @offset`).all({userId:user.id, size,offset}) : [];
   const items=[...rows.map(r=>({...(grouped ? {groupSize:total} : {}),id:r.id,serialNo:r.serial_no,customer:r.customer,model:r.model,categoryKey:r.category_key,updatedAt:r.time})),

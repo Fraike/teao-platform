@@ -1,3 +1,4 @@
+import { duplicateWarning } from './standard-duplicates.ts';
 import { standardTorqueError, torqueFields, splitWinterPeriod } from "../shared/standard-torque.ts";
 import { canMaintainStandards } from "./standard-maintenance.ts";
 import { greaseCategoryFields, validateGreaseAmount } from "../shared/standard-grease.ts";
@@ -267,6 +268,7 @@ function isValidStandardType(type) {
 
 function validatePayload(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw httpError(400, "标准数据格式无效");
+  if (data.serialNo !== undefined && (typeof data.serialNo !== "string" || !data.serialNo.trim() || data.serialNo.length > 200 || /[\x00-\x1f]/.test(data.serialNo))) throw httpError(400, "内部料号不能为空，最多 200 字，不能包含控制字符");
   for (const key of ["customer", "model", "customerPartNo", "vehicleModel"]) {
     if (data[key] !== undefined && (typeof data[key] !== "string" || data[key].length > 2000)) throw httpError(400, `${key} 必须为不超过2000字的文本`);
   }
@@ -434,7 +436,7 @@ export function getStandard(id, { onlyPublished = false, includeHistory = true, 
 
   return {
     id: standard.id,
-    serialNo: standard.serial_no,
+    serialNo: current.serialNo,
     categoryKey: current.categoryKey,
     categoryName: current.categoryName,
     standardType: current ? current.standardType : STANDARD_TYPES.FORMAL,
@@ -483,11 +485,19 @@ function shouldPublish(data, user, latest) {
   return true;
 }
 
+// Keep production references on the last published number while a revision is pending.
+function publishNumber(d, id, version) {
+  const changed = d.prepare('UPDATE product_standards SET serial_no=? WHERE id=? AND serial_no<>?')
+    .run(version.serial_no, id, version.serial_no).changes;
+  if (changed) d.prepare('DELETE FROM standard_drawing_sources WHERE standard_id=?').run(id);
+}
+
 function publishSavedStandard(d, id, user, now) {
   const label = actor(user).role === "admin" ? "管理员直接发布" : "授权直接发布";
   const latest = latestVersion(d, id);
   d.prepare("UPDATE product_standard_versions SET status='archived' WHERE standard_id=? AND status='published' AND id!=?").run(id,latest.id);
   d.prepare(`UPDATE product_standard_versions SET status='published',reviewed_by=?,reviewed_by_id=?,reviewed_at=?,published_at=?,review_comment=?,revision=revision+1 WHERE id=?`).run(actor(user).name,actor(user).id,now,now,label,latest.id);
+  publishNumber(d,id,latest);
   appendChange(d,id,{versionId:latest.id,description:label + "，保留历史版本"},user,now);
   queuePublishedStandard(d, id, user, { directPublish: true });
 }
@@ -511,6 +521,23 @@ function validateChangedTorque(fields = {}, previous = {}) {
     const error = standardTorqueError(fields[key]);
     if (error) throw httpError(400, (key === "torque_standard" ? "扭矩标准" : key === "test_standard" ? "测试标准" : "冬季测试标准") + "：" + error);
   }
+}
+
+// HTTP writes check the resolved version (including unchanged fields) inside the same transaction.
+export function saveInteractiveStandard(id, data, user) {
+  const db = getDB();
+  return db.transaction(() => {
+    const detail = id ? updateStandard(id,data,user) : createStandard(data,user);
+    const version = detail.versions.find(v => ['draft','pending_review','published'].includes(v.status));
+    const warning = duplicateWarning(db, detail.id, {
+      serialNo:version.serialNo, customer:version.customer, model:version.model,
+      categoryKey:version.categoryKey, fields:version.fields,
+    }, id || '');
+    if (warning && data.duplicateConfirmation !== warning.token) {
+      throw Object.assign(httpError(409, '请核对可能重复的产品标准'), { warning });
+    }
+    return detail;
+  }).immediate();
 }
 
 export function createStandard(data, user) {
@@ -596,6 +623,7 @@ function updateMaintainedStandard(id, data, user) {
     d.prepare(`UPDATE product_standard_versions SET status='published',published_at=?,revision=revision+1,
       reviewed_by='',reviewed_by_id='',reviewed_at=NULL,review_comment='',
       assigned_reviewer_id='',assigned_reviewer_name='' WHERE id=?`).run(now, latest.id);
+    publishNumber(d,id,latest);
     cancelStandardPublications(d, id);
     appendChange(d, id, { versionId: latest.id, fieldKey: 'maintenance_publication', fieldLabel: '校对更新 · 免审核', description: '校对更新 · 免审核，保存后直接生效，未发送企业微信通知' }, user, now);
     return getStandard(id);
@@ -635,6 +663,8 @@ export function updateStandard(id, data, user) {
   // 计算本次修改相对上一版的字段差异，用于生成变更记录
   const changes = [];
   validateChangedTorque(fields, prevFields);
+  const serialNo = data.serialNo?.trim() ?? latest.serial_no;
+  if (serialNo !== latest.serial_no) changes.push({ fieldKey: "serialNo", fieldLabel: "内部料号", description: diffDesc(latest.serial_no, serialNo) });
   const prevCustomer = latest?.customer ?? "";
   const prevModel = latest?.model ?? "";
   const prevPartNo = latest?.customer_part_no ?? "";
@@ -666,12 +696,12 @@ export function updateStandard(id, data, user) {
     d.transaction(() => {
     d.prepare(
       `UPDATE product_standard_versions SET
-        customer = @customer, model = @model, customer_part_no = @customerPartNo, vehicle_model = @vehicleModel,
+        serial_no = @serialNo, customer = @customer, model = @model, customer_part_no = @customerPartNo, vehicle_model = @vehicleModel,
         category_key = @categoryKey, standard_type = @standardType, fields = @fields,
         updated_at = @now, updated_by = @user
        WHERE id = @id`
     ).run({
-      customer, model, customerPartNo, vehicleModel, categoryKey, standardType,
+      serialNo, customer, model, customerPartNo, vehicleModel, categoryKey, standardType,
       fields: JSON.stringify(fields), now, user: actor(user).name, id: latest.id,
     });
     d.prepare("UPDATE product_standards SET category_key = ?, updated_at = ? WHERE id = ?").run(
@@ -694,7 +724,7 @@ export function updateStandard(id, data, user) {
         created_by, created_at, updated_at, updated_by
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      versionId, standard.id, nextVersionNo, standard.serial_no,
+      versionId, standard.id, nextVersionNo, serialNo,
       customer, model, customerPartNo, vehicleModel, categoryKey, standardType,
       JSON.stringify(fields), STANDARD_STATUS.DRAFT, "", actor(user).name, now, now, actor(user).name
     );
@@ -749,6 +779,7 @@ export function reviewStandard(id, { approve, comment, versionId, revision }, us
     d.prepare(`UPDATE product_standard_versions SET status = ?, reviewed_by = ?, reviewed_by_id = ?, reviewed_at = ?, published_at = ?, review_comment = ?, revision = revision + 1 WHERE id = ?`)
       .run(approve ? STANDARD_STATUS.PUBLISHED : STANDARD_STATUS.DRAFT, actor(user).name, actor(user).id, now, approve ? now : null, reviewComment, latest.id);
     appendChange(d, id, { description: approve ? "审核通过并发布" : `${adminReject ? "管理员介入驳回" : "审核驳回"}：${reviewComment}` }, user, now);
+    if (approve) publishNumber(d,id,latest);
     if (approve) queuePublishedStandard(d, id, user, { comment: reviewComment });
   })();
   return getStandard(id);
@@ -914,13 +945,20 @@ function databaseFingerprint() {
   return importFingerprint(getDB().prepare("SELECT id, revision, status FROM product_standard_versions ORDER BY id").all());
 }
 
+// Keep first-version identities for repeat source imports, plus the currently published identity.
+function importIdentities(db) {
+  return new Set(db.prepare(`SELECT serial_no,customer,model,vehicle_model,category_key,fields
+    FROM product_standard_versions WHERE version_no=1 OR status='published'`).all()
+    .map(row => standardImportIdentity({serialNo:row.serial_no,customer:row.customer,model:row.model,
+      vehicleModel:row.vehicle_model,categoryKey:row.category_key,fields:parseFields(row.fields)})));
+}
+
 export function previewStandardImport(records, user) {
   const { normalized, errors } = validateImportRecords(records);
   for (const [token, preview] of importPreviews) {
     if (preview.expires < Date.now()) importPreviews.delete(token);
   }
-  const existing = new Set(getDB().prepare("SELECT serial_no, customer, model, vehicle_model, fields FROM product_standard_versions WHERE version_no = 1").all()
-    .map(r => standardImportIdentity({serialNo:r.serial_no,customer:r.customer,model:r.model,vehicleModel:r.vehicle_model,fields:parseFields(r.fields)})));
+  const existing = importIdentities(getDB());
   let skipped = 0;
   for (const record of normalized) {
     const key = standardImportIdentity(record);
@@ -951,8 +989,7 @@ export async function confirmStandardImport(records, user, token, authorize = ()
   authorize();
   checkPreview();
   const inserted = [], skipped = [];
-  const existingKeys = new Set(d.prepare("SELECT serial_no, customer, model, vehicle_model, fields FROM product_standard_versions WHERE version_no = 1").all()
-    .map(row => standardImportIdentity({serialNo:row.serial_no,customer:row.customer,model:row.model,vehicleModel:row.vehicle_model,fields:parseFields(row.fields)})));
+  const existingKeys = importIdentities(d);
   const insertStandard = d.prepare("INSERT INTO product_standards (id, serial_no, category_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?)");
   const insertVersion = d.prepare(`INSERT INTO product_standard_versions (
     id, standard_id, version_no, serial_no, customer, model, customer_part_no, vehicle_model,

@@ -4,6 +4,7 @@ import { activeStandardFields } from './standardFieldGroups';
 
 export function standardVersionDiff(previous: StandardVersion | null, next: StandardVersion, categories: StandardCategory[]) {
   const base = [
+    { key: 'serialNo', label: '内部料号', before: previous?.serialNo, after: next.serialNo },
     { key: 'customer', label: '客户名', before: previous?.customer, after: next.customer },
     { key: 'model', label: '型号', before: previous?.model, after: next.model },
     { key: 'customerPartNo', label: '客户料号', before: previous?.customerPartNo, after: next.customerPartNo },

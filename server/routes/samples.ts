@@ -106,7 +106,11 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     return { rows: [...live.rows, ...history.rows], total: live.total + history.total };
   }));
   app.get(base + '/options', respond(() => samples.options(listUsers())));
-  app.get(base + '/guide-contact', respond(() => guideContact('符立超') ?? null));
+  app.get(base + '/guide-contact', respond(() => {
+    const owner = samples.db.prepare('SELECT userId FROM sample_shipment_owner').pluck().get() as string | undefined;
+    const user = owner ? getUserById(owner) : null;
+    return guideContact(owner ? user?.status === 'active' ? user.name : '' : '符立超') ?? null;
+  }));
   app.get(base + '/draft', respond(req => samples.getDraft(req.user)));
   app.put(base + '/draft', respond(req => samples.saveDraft(req.user, req.body)));
   app.post(base + '/engineering-registration', respond(req => samples.registerShipment(req.user, req.body)));
@@ -157,5 +161,5 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
       res.status(handled ? error.status as number : 500).json({ error: handled ? error.message : '附件读取失败' });
     }
   });
-  return worker;
+  return { ...worker, samples };
 }

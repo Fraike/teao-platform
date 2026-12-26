@@ -9,6 +9,8 @@ initDB();
 let listEngineeringPending = () => ({ total: 0, data: [] });
 let listInventoryCountPending = () => ({ total: 0, data: [] });
 export function registerInventoryCountPending(list) { listInventoryCountPending = list; }
+let drawingPending = () => [];
+export function registerDrawingPending(list) { drawingPending = list; }
 let listSamplePending = () => ({ total: 0, data: [] });
 export function registerEngineeringPending(list) {
   listEngineeringPending = list;
@@ -52,7 +54,8 @@ export function listNotificationsPage(user, view) {
   const samples = include('sample') ? listSamplePending(user, view) : empty;
   const counts = include('inventory_count') ? listInventoryCountPending(user, view) : empty;
   const failures = include('wecom_delivery') ? listWecomFailures(user, undefined, view) : empty;
-  const local = [...registrations, ...recoveries, ...counts.data].sort(byTime);
+  const drawings = include("missing_drawing") ? drawingPending(user) : [];
+  const local = [...drawings, ...registrations, ...recoveries, ...counts.data].sort(byTime);
   const rows = [...data, ...changes.data, ...samples.data, ...failures.data];
   if (type) {
     const page = local.filter(row => row.title === view.title).slice(view.offset, view.offset + 10);
@@ -71,7 +74,7 @@ export function listNotificationsPage(user, view) {
     }
     rows.push(...groups.values());
   } else rows.push(...local);
-  return { total: total + recoveries.length + registrations.length + changes.total + samples.total + counts.total + failures.total,
+  return { total: total + drawings.length + recoveries.length + registrations.length + changes.total + samples.total + counts.total + failures.total,
     data: rows.sort(byTime).slice(0, view ? undefined : 20) };
 }
 

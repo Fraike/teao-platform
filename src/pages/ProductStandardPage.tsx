@@ -842,7 +842,7 @@ function ProductStandardPageContent() {
         {(!isMobile || mobilePanel === "filters") && <Button className={styles.resetFilterButton} size="small" onClick={resetFilters} icon={<ClearOutlined />}>
           重置筛选
         </Button>}
-        {(!isMobile || mobilePanel === "more") && <div className={styles.standardStats}>
+        {(!isMobile || mobilePanel === "more" || searchParams.get("missingDrawings") === "1") && <div className={styles.standardStats}>
           {isMobile && printButton}
           <StandardMissingDrawings key={authScope} refreshKey={drawingRefresh} ready={standardsScope === authScope && Boolean(refreshedAt)} />
           {!isMobile && <div className={styles.standardCount}>{globalSearch && <Tag color="blue">全部分类</Tag>}标准总数：{standardsScope === authScope && overallTotal !== null ? overallTotal : "—"} 条 · 当前筛选：{visibleTotal} 条</div>}

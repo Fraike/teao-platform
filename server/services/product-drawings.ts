@@ -86,28 +86,45 @@ export function createProductDrawings(store:ProductCatalog,currentUser:(user:Pro
     })();
     return toDrawing(row(product.id,id));
   }
-  function publish(product:ProductArchive,id:string,user:ProductActor) {
+  function activate(product:ProductArchive,id:string,user:ProductActor,restore:boolean,expected?:unknown) {
     requireManager(user);
     if(!product.productionAvailable) throw productError('商品当前无有效来源或存在关联冲突，不能发布生产文件',409);
     const file=row(product.id,id);
-    if(file.status!=='draft') throw productError('仅未发布文件可以发布',409);
+    if(file.status!==(restore?'retired':'draft')) throw productError(restore?'仅停用版本可以重新启用':'仅未发布文件可以发布',409);
+    if(restore && file.kind!=='pdf') throw productError('只能重新启用 PDF 图纸',409);
     const refs:string[]=JSON.parse(file.standard_ids);
     if(product.group==='semi'&&refs.length)throw productError('半成品图纸不允许关联客户标准');
     if(refs.some(key=>!product.standards.some(s=>s.id===key))) throw productError('适用客户标准已失效，不能发布');
     read(product.id,id,user);
     const current=store.db.prepare("SELECT * FROM product_files WHERE product_id=? AND drawing_no=? AND kind=? AND status='published'").all(product.id,file.drawing_no,file.kind) as FileRow[];
     if(current.some(other=>other.structure===file.structure&&other.standard_ids!==file.standard_ids&&refs.some(key=>(JSON.parse(other.standard_ids) as string[]).includes(key)))) throw productError('与现有客户图适用范围重叠，请先停用冲突图纸',409);
+    const replacing=current.filter(r=>r.structure===file.structure&&r.standard_ids===file.standard_ids);
+    if(restore && expected!==(replacing[0]?.id ?? null)) throw productError('当前图纸已变化，请刷新后重新确认',409);
     store.db.transaction(()=>{
-      for(const old of current.filter(r=>r.structure===file.structure&&r.standard_ids===file.standard_ids)) {
+      for(const old of replacing) {
         store.db.prepare("UPDATE product_files SET status='retired' WHERE id=?").run(old.id);event(old.id,'superseded',user);
       }
-      store.db.prepare("UPDATE product_files SET status='published',published_by=?,published_at=? WHERE id=?").run(user.name,new Date().toISOString(),id);event(id,'publish',user);
+      const previous = Date.parse(file.published_at ?? '') || 0;
+      const publishedAt = new Date(Math.max(Date.now(),previous+1)).toISOString();
+      store.db.prepare("UPDATE product_files SET status='published',published_by=?,published_at=? WHERE id=?").run(user.name,publishedAt,id);event(id,restore?'restore':'publish',user);
     })();
     return toDrawing(row(product.id,id));
   }
-  function retire(product:ProductArchive,id:string,user:ProductActor) {
-    requireManager(user);row(product.id,id);
-    store.db.transaction(()=>{store.db.prepare("UPDATE product_files SET status='retired' WHERE id=?").run(id);event(id,'retire',user);})();
+  function publish(product:ProductArchive,id:string,user:ProductActor) {
+    return store.db.transaction(()=>activate(product,id,user,false)).immediate();
+  }
+  function restore(product:ProductArchive,id:string,user:ProductActor,expected:unknown) {
+    return store.db.transaction(()=>activate(product,id,user,true,expected)).immediate();
+  }
+  function retire(product:ProductArchive,id:string,user:ProductActor,expectedStatus:unknown,expectedPublishedAt:unknown) {
+    requireManager(user);
+    store.db.transaction(()=>{
+      const file=row(product.id,id);
+      if(file.status==='retired' || file.status!==expectedStatus || file.published_at!==expectedPublishedAt)
+        throw productError('图纸状态已变化，请刷新后重新确认',409);
+      store.db.prepare("UPDATE product_files SET status='retired' WHERE id=?").run(id);
+      event(id,'retire',user);
+    }).immediate();
   }
   async function print(product:ProductArchive,id:string,user:ProductActor) {
     if(!product.productionAvailable) throw productError('商品当前无有效来源或存在关联冲突，不能打印生产图纸',409);
@@ -148,7 +165,7 @@ export function createProductDrawings(store:ProductCatalog,currentUser:(user:Pro
     event(id,'print',user);
     return result;
   }
-  return {upload,publish,retire,read,print,findExisting,list:(productId:string,user:ProductActor)=>
+  return {upload,publish,restore,retire,read,print,findExisting,list:(productId:string,user:ProductActor)=>
     (store.db.prepare('SELECT * FROM product_files WHERE product_id=? ORDER BY uploaded_at DESC,id').all(productId) as FileRow[])
       .filter(r=>canManageDrawings(user)||(r.status==='published'&&r.kind==='pdf')).map(toDrawing)};
 }

@@ -417,3 +417,21 @@ test('specifications match winter and summer values together across the category
     clearStandardQueryCache();
   }
 });
+
+test('missing drawings link opens the actionable list immediately',async()=>{
+  const { StandardMissingDrawings }=await import('../src/components/standard/StandardMissingDrawings.tsx');
+  const original=api.get;
+  const div=document.createElement('div');
+  document.body.appendChild(div);
+  const root=createRoot(div);
+  try {
+    api.get=(async()=>({data:{total:1,rows:[{serialNo:'SP-DRAW-01',id:'draw1',model:'M',categoryName:'测试'}]}})) as typeof api.get;
+    await act(async()=>root.render(createElement(MemoryRouter,{initialEntries:['/product-standards?missingDrawings=1']},
+      createElement(StandardMissingDrawings,{ready:true,refreshKey:0}))));
+    assert.match(document.body.textContent!,/SP-DRAW-01/);
+  } finally {
+    api.get=original;
+    await act(async()=>root.unmount());
+    div.remove();
+  }
+});

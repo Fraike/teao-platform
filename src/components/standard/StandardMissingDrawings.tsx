@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Drawer, Table } from 'antd';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useTabPage } from '../../lib/tabPageContext';
 import type { MissingDrawingPage } from '../../types/product';
 
 export function StandardMissingDrawings({ refreshKey, ready }: { refreshKey: number; ready: boolean }) {
   const { active } = useTabPage();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [closedKey, setClosedKey] = useState('');
+  const linked = active && new URLSearchParams(location.search).get('missingDrawings') === '1' && closedKey !== location.key;
+  function close() { setClosedKey(location.key); setPage(1); setOpen(false); }
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<MissingDrawingPage>();
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const requestedPage = open ? page : 1;
+  const requestedPage = open || linked ? page : 1;
 
   useEffect(() => {
     if (!active || !ready) return;
@@ -44,7 +48,7 @@ export function StandardMissingDrawings({ refreshKey, ready }: { refreshKey: num
       setOpen(true);
       refresh();
     }}>{title}</Button>
-    <Drawer open={open} onClose={() => { setPage(1); setOpen(false); }} title={error ? '缺图纸待处理' : title} size={640}>
+    <Drawer open={open || linked} onClose={close} title={error ? '缺图纸待处理' : title} size={640}>
       {error ? <Alert type="error" showIcon title="统计失败"
         action={<Button size="small" loading={loading} onClick={refresh}>重试</Button>} /> :
         <Table rowKey="id" size="small" loading={loading} dataSource={result?.rows ?? []}
@@ -53,7 +57,7 @@ export function StandardMissingDrawings({ refreshKey, ready }: { refreshKey: num
           columns={[
             { title: '内部料号', dataIndex: 'serialNo', render: (number: string, row) =>
               <Link to={'/materials/number?' + new URLSearchParams({ number, standardId: row.id, returnTo: '/product-standards' })}
-                onClick={() => { setPage(1); setOpen(false); }}>{number}</Link> },
+                onClick={close}>{number}</Link> },
             { title: '型号', dataIndex: 'model' },
             { title: '分类', dataIndex: 'categoryName' },
           ]} />}

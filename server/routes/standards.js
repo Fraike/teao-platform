@@ -18,8 +18,7 @@ import {
   getStandardQueryVersion,
   getStandard,
   getStandardHistory,
-  createStandard,
-  updateStandard,
+  saveInteractiveStandard,
   submitStandard,
   reviewStandard,
   retireStandard,
@@ -68,7 +67,11 @@ export function registerStandardRoutes(app) {
   const reviewReminders = createStandardReviewReminders();
   app.get("/api/standards/guide-contact", jwtAuth, currentUser, (_req, res) => {
     res.set("Cache-Control", "private, no-store");
-    res.json({ ok: true, data: guideContact("邓世艺") ?? null });
+    const db = getDB();
+    const id = db.prepare("SELECT 1 FROM sqlite_master WHERE name='business_owners'").get()
+      && db.prepare("SELECT userId FROM business_owners WHERE role='standard'").pluck().get();
+    const user = id && getUserById(id);
+    res.json({ ok: true, data: guideContact(id ? user?.status === 'active' ? user.name : '' : "邓世艺") ?? null });
   });
   // 分类字段模板
   app.get("/api/standards/categories", jwtAuth, currentUser, (_req, res) => {
@@ -154,10 +157,11 @@ export function registerStandardRoutes(app) {
   // 新建草稿
   app.post("/api/standards", jwtAuth, currentUser, requirePermission("engineering_submit"), async (req, res) => {
     try {
-      const data = createStandard(req.body, actorName(req));
+      const data = saveInteractiveStandard(null, req.body, actorName(req));
       const notification = (req.user.role === "admin" || req.body.directPublish === true) ? await notifyReviewDone(data, { approve: true, directPublish: true, reviewerName: actorName(req).name }).catch(() => ({ status: "unknown", sentParts: 0, totalParts: 0 })) : undefined;
       res.status(201).json({ ok: true, data, notification });
     } catch (err) {
+      if (err.warning) return res.status(409).json({ error:err.message, code:'STANDARD_DUPLICATE', details:err.warning });
       console.error("[standards] create error:", err);
       res.status(err.status || 500).json({ error: err.message || "新增失败" });
     }
@@ -166,10 +170,11 @@ export function registerStandardRoutes(app) {
   // 编辑（生成草稿版本）
   app.put("/api/standards/:id", jwtAuth, currentUser, requirePermission("engineering_submit"), async (req, res) => {
     try {
-      const data = updateStandard(req.params.id, req.body, actorName(req));
+      const data = saveInteractiveStandard(req.params.id, req.body, actorName(req));
       const notification = (req.user.role === "admin" || req.body.directPublish === true) ? await notifyReviewDone(data, { approve: true, directPublish: true, reviewerName: actorName(req).name }).catch(() => ({ status: "unknown", sentParts: 0, totalParts: 0 })) : undefined;
       res.json({ ok: true, data, notification });
     } catch (err) {
+      if (err.warning) return res.status(409).json({ error:err.message, code:'STANDARD_DUPLICATE', details:err.warning });
       console.error("[standards] update error:", err);
       res.status(err.status || 500).json({ error: err.message || "更新失败" });
     }

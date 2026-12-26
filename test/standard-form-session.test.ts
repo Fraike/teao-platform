@@ -73,3 +73,39 @@ test('copy of a published standard submits explicit drawing source and allows op
     assert.equal(submitted.length,2);assert.equal(Object.hasOwn(submitted[1],'copyDrawingSourceId'),false);
   } finally {await act(()=>root.unmount());api.post=originalPost;}
 });
+
+test('serial edit requires an explicit second save on duplicate, returning preserves input',async()=>{
+  const {api,ApiError}=await import('../src/lib/api.ts');
+  const original=api.put;
+  const root=createRoot(document.getElementById('root')!);
+  const current=detail('SP-X','测试客户');
+  let saved=0;
+  api.put=(async(_url:string,body:Record<string,unknown>)=>{
+    assert.equal(body.serialNo,'SP-Y');
+    if (!body.duplicateConfirmation) throw new ApiError('核对',409,'STANDARD_DUPLICATE',undefined,
+      {token:'check',hits:[{id:'1',serialNo:'SP-Y',customer:'另一个客户',match:'共用料号，客户不同',status:'published'}]});
+    assert.equal(body.duplicateConfirmation,'check');
+    return {data:current};
+  }) as typeof api.put;
+  const click=async(text:string)=>{
+    await act(()=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===text)!.click());
+    await act(async()=>{await new Promise(r=>setTimeout(r,40));});
+  };
+  try {
+    await act(()=>root.render(createElement(StandardFormModal,{open:true,categories,initial:current,directPublish:false,onClose(){},onSaved(){saved++;}})));
+    const field=document.querySelector<HTMLInputElement>('#serialNo')!;
+    assert.equal(field.disabled,false);
+    await act(()=>{
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')!.set!.call(field,'SP-Y');
+      field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    });
+    await click('保存草稿');
+    assert.match(document.body.textContent!,/另一个客户/);
+    await click('返回修改');
+    assert.equal(saved,0);
+    assert.equal(field.value,'SP-Y');
+    await click('保存草稿');
+    await click('确认继续保存');
+    assert.equal(saved,1);
+  } finally {await act(()=>root.unmount());api.put=original;}
+});

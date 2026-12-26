@@ -23,3 +23,7 @@
 .printFrame{width:100%;height:72vh;border:0;background:#f5f6f8;}
 
 .viewer.fullscreenViewer {height:100%;min-height:0;}
+.scopeTrigger { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; align-items:center; overflow-wrap:anywhere; }
+.scopeDetails { width:min(330px,72vw); max-height:60dvh; overflow:auto; overflow-wrap:anywhere; line-height:1.8; }
+.scopeDetails section { margin-top:8px; padding-top:8px; border-top:1px solid #e5e7eb; }
+.scopeValue { min-width:0; }

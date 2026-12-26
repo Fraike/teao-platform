@@ -27,6 +27,16 @@
   width: min(100%, 340px);
 }
 
+.copyCell {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.copyCell > button {
+  flex: none;
+}
+
 .url {
   overflow-wrap: anywhere;
 }

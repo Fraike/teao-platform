@@ -34,7 +34,17 @@ try {
  const printed=await drawings.print(product,newer.id,reader);
  assert.equal((await PDFDocument.load(printed)).getPageCount(),1);
  assert.equal((store.db.prepare("SELECT count(*) n FROM product_file_events WHERE action='print'").get() as {n:number}).n,1);
- drawings.retire(product,newer.id,admin);
+ assert.throws(()=>drawings.restore(product,draft.id,reader,newer.id),/权限/);
+ assert.throws(()=>drawings.restore(product,draft.id,admin,null),/已变化/);
+ const restored=drawings.restore(product,draft.id,admin,newer.id);
+ assert.equal(selectProductionDrawings(drawings.list(product.id,reader),'s2')[0].id,draft.id);
+ assert.equal(selectProductionDrawings(drawings.list(product.id,reader),'s1')[0].id,own.id);
+ assert.throws(()=>drawings.restore(product,draft.id,admin,newer.id),/仅停用/);
+ assert.throws(()=>drawings.retire(product,draft.id,admin,'draft',null),/已变化/);
+ assert.throws(()=>drawings.retire(product,draft.id,admin,'published','stale'),/已变化/);
+ drawings.retire(product,draft.id,admin,restored.status,restored.publishedAt);
+ const activeAgain=drawings.restore(product,newer.id,admin,null);
+ drawings.retire(product,newer.id,admin,activeAgain.status,activeAgain.publishedAt);
  assert.throws(()=>drawings.read(product.id,newer.id,reader),/权限/);
  const rotated=await PDFDocument.create();const page=rotated.addPage([600,800]);page.drawText('Rotated crop');page.setCropBox(50,50,500,700);page.setRotation(degrees(90));
  const rotateFile=await drawings.upload(product,{...input,drawingNo:'ROTATE',version:'R1'},Buffer.from(await rotated.save()),admin);drawings.publish(product,rotateFile.id,admin);

@@ -289,3 +289,25 @@ test('V1.3 rollback repairs only the shipment index and cancels obsolete queued 
     assert.deepEqual(db.prepare('SELECT status FROM sample_messages ORDER BY rowid').all().map(r => r.status), ['cancelled','sent']);
   } finally { db.close(); }
 });
+
+test('packaged API initializes without frontend source files or live schedulers', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'teao-api-smoke-'));
+  const source = path.join(root, 'source'), stage = path.join(root, 'stage');
+  put(source, 'dist/index.html', 'smoke');
+  const server = path.resolve(import.meta.dirname, '../server');
+  fs.symlinkSync(server, path.join(source, 'server'), 'dir');
+  packageRelease(source, stage);
+  fs.symlinkSync(path.join(server,'node_modules'),path.join(stage,'server/node_modules'),'dir');
+  const data = path.join(root,'data');
+  fs.mkdirSync(data);
+  const check = spawnSync(process.execPath, ['--input-type=module','-e',`
+    import http from 'node:http';
+    http.Server.prototype.listen = () => { console.log('API initialized'); process.exit(0); };
+    await import('./server/server.js');
+  `], { cwd:stage, timeout:20000, encoding:'utf8', env:{
+    NODE_ENV:'production', DATA_DIR:data, PRODUCTION_CONFIG_PATH:path.join(data,'production-config.json'),
+    JWT_SECRET:crypto.randomUUID(), INITIAL_ADMIN_PASSWORD:'T1'+crypto.randomUUID(),
+  } });
+  assert.equal(check.status,0,check.stderr);
+  assert.match(check.stdout,/API initialized/);
+});

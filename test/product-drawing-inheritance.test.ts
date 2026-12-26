@@ -39,7 +39,7 @@ try {
  assert.equal(drawings.list(reconcile().find(p=>p.internalNumber==='SP-NO-COPY')!.id,reader).length,0);
  const next=standards.createStandard({...payload,serialNo:'SP-NEXT',copyDrawingSourceId:draft.id},admin);
  assert.equal(drawings.list(reconcile().find(p=>p.internalNumber==='SP-NEXT')!.id,reader).length,1);assert(next.id);
- drawings.retire(copied,inherited[0].id,admin);reconcile();assert.equal(drawings.list(copied.id,reader).length,0,'refresh must not revive a retired inherited drawing');
+ drawings.retire(copied,inherited[0].id,admin,inherited[0].status,inherited[0].publishedAt);reconcile();assert.equal(drawings.list(copied.id,reader).length,0,'refresh must not revive a retired inherited drawing');
  assert.throws(()=>standards.createStandard({...payload,copyDrawingSourceId:'missing'},admin),/来源/);
  console.log('published standard copies inherit general drawings only, without duplicate blobs');
 } finally {store.close();standards.closeDB();}

@@ -7,9 +7,10 @@ import {useTabPage,useTabBusy,useTabDirty,useTabState,useTabForm} from "../../li
 import { groupStandardFields, activeStandardFields } from "../../lib/standardFieldGroups";
 import { useAuthStore } from "../../lib/authStore";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Form, Alert, Input, Select, Radio, Switch, Checkbox, Space, Button, Modal, message } from "antd";
-import { api } from "../../lib/api";
+import { Form, Table, Alert, Input, Select, Radio, Switch, Checkbox, Space, Button, Modal, message } from "antd";
+import { api, isApiError } from "../../lib/api";
 import type {
+  StandardDuplicateWarning,
   StandardCategory,
   StandardDetail,
   StandardFields,
@@ -72,6 +73,7 @@ export function StandardFormModal({
   const [form] = Form.useForm<FormValues>();
   const tab=useTabPage();
   const [dirty,setDirty]=useTabState("standard:form:dirty",false);
+  const [warning, setWarning] = useState<StandardDuplicateWarning>();
   const [saving, setSaving] = useState(false);
   useTabBusy(saving);
   useTabDirty(open&&dirty);
@@ -168,11 +170,12 @@ export function StandardFormModal({
     setDirty(false);
   };
   const handleClose = () => {
+    setWarning(undefined);
     endSession();
     onClose();
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (confirmation?: string) => {
     if (maintenanceBlocked) return;
     const values = await form.validateFields().catch(() => null);
     if (!values) return;
@@ -193,6 +196,7 @@ export function StandardFormModal({
     try {
       const payload = {
         serialNo: values.serialNo.trim(),
+        ...(confirmation ? { duplicateConfirmation: confirmation } : {}),
         ...(directPublish ? { directPublish: true } : {}),
         ...(maintenanceEdit ? { maintenance: true } : {}),
         ...(isCopy && canInheritDrawings && values.inheritDrawings ? { copyDrawingSourceId: copySource!.id } : {}),
@@ -213,10 +217,16 @@ export function StandardFormModal({
       else if (result.notification && result.notification.status !== "sent") message.warning(result.notification.status === "not_configured"
         ? "标准已生效，未配置企业微信群；公告已留存，可在详情中补发"
         : "标准已生效，请在详情中核查群公告送达状态，勿重复保存来补发");
+      setWarning(undefined);
       endSession();
       onSaved(result.data);
     } catch (err) {
-      message.error((err as Error).message || "保存失败");
+      if (isApiError(err) && err.code === 'STANDARD_DUPLICATE' && err.details) {
+        setWarning(err.details as StandardDuplicateWarning);
+      } else {
+        setWarning(undefined);
+        message.error((err as Error).message || "保存失败");
+      }
     } finally {
       setSaving(false);
     }
@@ -233,13 +243,14 @@ export function StandardFormModal({
       title={title}
       open={open}
       onCancel={handleClose}
+      closable={!saving} keyboard={!saving} mask={{closable:!saving}}
       width={960}
       centered
       destroyOnHidden
       footer={
         <Space>
-          <Button onClick={handleClose}>取消</Button>
-          <Button type="primary" loading={saving} disabled={maintenanceBlocked} onClick={handleSubmit}>
+          <Button disabled={saving} onClick={handleClose}>取消</Button>
+          <Button type="primary" loading={saving} disabled={maintenanceBlocked} onClick={() => void handleSubmit()}>
             {maintenanceEdit ? "保存并生效（校对）" : directPublish ? "保存并发布" : "保存草稿"}
           </Button>
         </Space>
@@ -274,9 +285,10 @@ export function StandardFormModal({
               <Form.Item
                 name="serialNo"
                 label="内部料号"
-                rules={[{ required: true, message: "请输入内部料号" }]}
+                tooltip={isEdit ? "修改生效后按新料号关联图纸，原料号图纸不会自动复制。" : undefined}
+                rules={[{ required: true, whitespace: true, message: "请输入内部料号" }]}
               >
-                <Input placeholder="如 SP0009-A" disabled={isEdit} />
+                <Input placeholder="如 SP0009-A" maxLength={200} />
               </Form.Item>
               <Form.Item name="categoryKey" label="产品分类" rules={[{ required: true, message: "请选择分类" }]}>
                 <Select
@@ -368,6 +380,21 @@ export function StandardFormModal({
           ))}
         </Form>
       </div>
+      {warning && <Modal closable={!saving} keyboard={!saving} mask={{closable:false}} cancelButtonProps={{disabled:saving}} title="请核对可能重复的产品标准" open={open} width={850}
+        getContainer={tab.container ?? undefined} confirmLoading={saving}
+        onCancel={() => setWarning(undefined)} cancelText="返回修改"
+        okText={directPublish || maintenanceEdit ? '确认继续并生效' : '确认继续保存'}
+        onOk={() => void handleSubmit(warning.token)}>
+        <Alert showIcon type={warning.hits.some(row=>row.exact) ? 'error' : 'warning'}
+          title={warning.hits.some(row=>row.exact) ? '已有相同料号、客户和规格，请重点核对。' : '请核对是否共用料号或重复建档。'} />
+        <Table size="small" rowKey="id" dataSource={warning.hits} pagination={{pageSize:6,showSizeChanger:false}}
+          scroll={{x:760}} columns={[
+            {title:'内部料号',dataIndex:'serialNo'}, {title:'客户',dataIndex:'customer'},
+            {title:'型号',dataIndex:'model'}, {title:'扭矩标准',dataIndex:'torque'},
+            {title:'状态',render:(_,r)=>r.status==='published'?'已发布':r.status==='draft'?'草稿':'待审核'},
+            {title:'核对项',dataIndex:'match',width:190},
+          ]}/>
+      </Modal>}
     </Modal>
   );
 }

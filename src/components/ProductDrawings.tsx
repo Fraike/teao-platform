@@ -1,8 +1,9 @@
+import { DrawingScope } from './DrawingScope';
 import {lazyWithFallback as lazy} from '../lib/lazyWithFallback';
 import {usesGearDrawingStructure,drawingStructureLabel} from '../lib/productDrawingPresentation';
 import {selectProductionDrawings} from '../../server/shared/product-drawing-selection';
 import { Suspense, useMemo, useState, useEffect, useId, useContext } from 'react';
-import { Alert, Button, Empty, Popconfirm, Select, Space, Spin, Table, Tag, message } from 'antd';
+import { Alert, Button, Empty, Modal, Popconfirm, Select, Space, Spin, Table, Tag, message } from 'antd';
 import { PrinterOutlined, UploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useTabState, useTabBusy, useTabDispose, useTabPage, TabPageContext } from '../lib/tabPageContext';
 import { productPdfResources } from '../lib/productPdfResources';
@@ -69,29 +70,74 @@ function ProductDrawingContext({ product, drawings, standardId, canManage, canEx
       <Spin spinning={false}><Suspense fallback={<div className={styles.viewer}><Spin /></div>}>{resourceKey && <ProductPdfViewer key={resourceKey} src={resourceKey} title={`${active.drawingNo} ${active.version} PDF预览`} />}</Suspense></Spin>}
       <div className={styles.footer}>发布人：{active.publishedBy} · 发布时间：{date(active.publishedAt)}。打印文件附料号、图号、版本和时间。</div>
     </>}
-    {canManage && <ProductFileManagement product={product} drawings={drawings.filter(d => d.status === 'draft')} onChanged={onChanged} />}
+    {canManage && <ProductFileManagement canExport={canExport} product={product} drawings={drawings.filter(d => d.status === 'draft')} onChanged={onChanged} />}
     {printOpen && <ProductPrintPreview blob={printBlob} onClose={() => setPrintOpen(false)} />}
     {uploadOpen && <ProductDrawingUpload product={product} open={uploadOpen} onClose={() => setUploadOpen(false)} onSaved={onChanged} />}
   </div>;
 }
 
-export function ProductFileManagement({ product, drawings, onChanged }: Pick<DrawingPanelProps, 'product' | 'drawings' | 'onChanged'>) {
+export function ProductFileManagement({ product, drawings, canExport, onChanged }: Pick<DrawingPanelProps, 'canExport' | 'product' | 'drawings' | 'onChanged'>) {
+  const [previewId,setPreviewId] = useState('');
+  const preview = drawings.find(d=>d.id===previewId);
   const [busy, setBusy] = useState('');
   const [actionError,setActionError]=useState('');
   useTabBusy(Boolean(busy));
-  async function action(file: ProductDrawing, verb: 'publish' | 'retire') {
-    setBusy(file.id);setActionError('');
-    try { await api.post(`/api/products/${product.id}/files/${file.id}/${verb}`); message.success(verb === 'publish' ? '已发布' : '已停用并保留历史'); productPdfResources.clear(); onChanged(); }
-    catch (error) { const reason=error instanceof Error?error.message:'操作失败';setActionError(`${verb==='publish'?'发布':'停用'}失败：${reason}`); }
+  async function action(file: ProductDrawing, verb: 'publish' | 'retire' | 'restore', replacing?: ProductDrawing) {
+    if (busy) return;
+    const label = {publish:'发布',retire:'停用',restore:'重新启用'}[verb];
+    setBusy(file.id); setActionError('');
+    try {
+      await api.post(`/api/products/${product.id}/files/${file.id}/${verb}`,
+        verb==='restore' ? {expectedCurrentId:replacing?.id ?? null}
+          : verb==='retire' ? {expectedStatus:file.status,expectedPublishedAt:file.publishedAt} : undefined);
+      message.success('已'+label);
+      productPdfResources.clear();
+      onChanged();
+    } catch (error) {
+      setActionError(label+'失败：'+(error instanceof Error?error.message:'操作失败'));
+    } finally { setBusy(''); }
+  }
+
+  async function download(file: ProductDrawing) {
+    setBusy(file.id);
+    try {
+      saveProductBlob(await productBinary(`/api/products/${product.id}/files/${file.id}/content`),file.filename);
+    } catch(error) { message.error(error instanceof Error ? error.message : '下载失败'); }
     finally { setBusy(''); }
+  }
+
+  function controls(file: ProductDrawing) {
+    const replacing = drawings.find(d=>d.status==='published' && d.kind===file.kind &&
+      d.drawingNo===file.drawingNo && d.structure===file.structure &&
+      JSON.stringify(d.standardIds)===JSON.stringify(file.standardIds));
+    const props = {size:'small' as const, disabled:Boolean(busy)};
+    return <Space wrap>
+      {file.kind==='pdf' && <Button {...props} onClick={()=>setPreviewId(file.id)}>预览</Button>}
+      {canExport && <Button {...props} onClick={()=>void download(file)}>下载</Button>}
+      {file.status==='draft' && <Popconfirm title="确认直接发布？同图号、相同范围及结构的旧版本将停用。"
+        onConfirm={()=>action(file,'publish')}><Button {...props} type="primary">发布</Button></Popconfirm>}
+      {file.status==='retired' && file.kind==='pdf' && <Popconfirm title={`重新启用 ${file.drawingNo} · ${file.version}？`}
+        description={replacing ? `将停用当前版本 ${replacing.version}，产线改用本版本。` : '启用后产线可查看此版本。'}
+        onConfirm={()=>action(file,'restore',replacing)}><Button {...props} type="primary">重新启用</Button></Popconfirm>}
+      {file.status!=='retired' && <Popconfirm title="停用后产线不可再查看此文件，历史保留。"
+        onConfirm={()=>action(file,'retire')}><Button {...props} danger>停用</Button></Popconfirm>}
+    </Space>;
   }
   if (!drawings.length) return null;
   return <div className={styles.management}><h3>图纸管理</h3>{actionError&&<Alert type="error" showIcon title={actionError} className={styles.notice} />}<Table<ProductDrawing> size="small" rowKey="id" dataSource={drawings} pagination={{ pageSize: 10 }} scroll={{ x: 700 }} columns={[
     { title: '文件 / 图号', render: (_, d) => <><div>{d.filename}</div><small>{d.drawingNo} · {d.version}</small></> },
-    { title: '适用范围', render: (_, d) => d.standardIds.length ? d.standardIds.map(id => product.standards.find(s => s.id === id)?.customer || '已失效标准').join('、') : '通用' },
+    { title: '适用范围', render: (_, d) => <DrawingScope product={product} ids={d.standardIds} drawings={[d]}>
+      <span>{d.standardIds.length ? d.standardIds.map(id => product.standards.find(s => s.id === id)?.customer || '已失效标准').join('、') : '通用'}</span>
+    </DrawingScope> },
     { title: '状态', render: (_, d) => <Tag color={d.status === 'published' ? 'green' : 'default'}>{{ draft: '未发布', published: '已发布', retired: '已停用' }[d.status]}</Tag> },
     { title: usesGearDrawingStructure(product)?'主次 / 结构':'图纸主次', render: (_,d) => `${d.role==='supplement'?'补充图':'主图'}${usesGearDrawingStructure(product)?` · ${drawingStructureLabel(d.structure)}`:''}` },
     { title: '上传时间', render: (_, d) => date(d.uploadedAt) },
-    { title: '操作', render: (_, d) => <Space wrap>{d.status === 'draft' && <Popconfirm title="确认直接发布？同图号、相同范围及结构的旧版本将停用。" onConfirm={() => action(d, 'publish')}><Button type="primary" size="small" loading={busy === d.id}>发布</Button></Popconfirm>}{d.status !== 'retired' && <Popconfirm title="停用后产线不可再查看此文件，历史保留。" onConfirm={() => action(d, 'retire')}><Button danger size="small" loading={busy === d.id}>停用</Button></Popconfirm>}</Space> },
-  ]} /></div>;
+    { title: '操作', width: 236, render: (_, d) => controls(d) },
+  ]} />
+    {preview && <Modal open title={`图纸预览 · ${preview.drawingNo} · ${preview.version}`} width={1000}
+      footer={null} onCancel={()=>setPreviewId('')}>
+      {preview.status!=='published' && <Alert type="warning" title="非现行版本，仅供核对，不作为生产依据" />}
+      <ProductDrawingPreview key={preview.id} src={`/api/products/${product.id}/files/${preview.id}/preview`} title={preview.filename} />
+    </Modal>}
+  </div>;
 }

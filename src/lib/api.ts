@@ -11,12 +11,14 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   retryAt?: string;
-  constructor(message: string, status: number, code?: string, retryAt?: string) {
+  details?: unknown;
+  constructor(message: string, status: number, code?: string, retryAt?: string, details?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.retryAt = retryAt;
+    this.details = details;
   }
 }
 
@@ -85,7 +87,7 @@ async function request<T>(
   if (res.ok && readSuccess) return readSuccess(res);
   const data = await res.json();
   if (!res.ok) {
-    throw new ApiError(data.error || `请求失败 (${res.status})`, res.status, typeof data.code === "string" ? data.code : undefined, typeof data.retryAt === "string" ? data.retryAt : undefined);
+    throw new ApiError(data.error || `请求失败 (${res.status})`, res.status, typeof data.code === "string" ? data.code : undefined, typeof data.retryAt === "string" ? data.retryAt : undefined, data.details);
   }
   return data as T;
 }

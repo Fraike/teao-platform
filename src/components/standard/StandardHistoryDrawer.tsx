@@ -71,7 +71,7 @@ function StandardHistoryContent({ standardId, onClose, includeDeleted }: { stand
                   <span>
                     <Tag color={statusColor(v.status)}>{STANDARD_STATUS_LABELS[v.status]}</Tag>
                     <Tag color={STANDARD_TYPE_COLORS[v.standardType]}>{standardTypeDisplayLabel(v.standardType,v.status)}</Tag>
-                    V{v.versionNo} · 创建人 {v.createdBy}
+                    V{v.versionNo} · {v.serialNo} · 创建人 {v.createdBy}
                   </span>
                   {v.reviewedBy && (
                     <span>

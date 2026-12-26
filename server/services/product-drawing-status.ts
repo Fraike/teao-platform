@@ -20,12 +20,17 @@ function drawingAvailability(store: ProductCatalog, products: ProductArchive[]) 
  };
 }
 
-export function missingStandardDrawings(store: ProductCatalog, products: ProductArchive[], refs: ProductStandardReference[], page: number): MissingDrawingPage {
+export function missingDrawingRefs(store: ProductCatalog, products: ProductArchive[], refs: ProductStandardReference[]) {
   const hasDrawing = drawingAvailability(store, products);
   const standards = [...new Map(refs.map(ref => [ref.id, ref])).values()]
     .filter(ref => !hasDrawing({ number: ref.serialNo, standardId: ref.id }))
     .sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'zh-CN')
       || a.serialNo.localeCompare(b.serialNo, 'zh-CN', { numeric: true }) || a.id.localeCompare(b.id));
+  return standards;
+}
+
+export function missingStandardDrawings(store: ProductCatalog, products: ProductArchive[], refs: ProductStandardReference[], page: number): MissingDrawingPage {
+  const standards = missingDrawingRefs(store, products, refs);
   return { total: standards.length, rows: standards.slice((page - 1) * 20, page * 20)
     .map(({ id, serialNo, model, categoryName }) => ({ id, serialNo, model, categoryName })) };
 }

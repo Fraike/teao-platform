@@ -55,5 +55,41 @@ try {
  longStandard = s.reviewStandard(longStandard.id,{approve:true,...expected(longStandard)},b);
  assert.equal(longStandard.versions[0].status, 'published');
  assert.equal(longStandard.versions[0].model, longModel);
+ const admin = {id:'admin',name:'管理员',role:'admin'};
+ const source = s.createStandard({...input, serialNo:'SOURCE',customer:'来源客户'},admin);
+ const original = s.createStandard({...input,serialNo:'FIRST',customer:'试制客户',copyDrawingSourceId:source.id},admin);
+ const edit = s.saveInteractiveStandard(original.id,{ ...expected(original),serialNo:'SECOND' },a);
+ assert.equal(edit.serialNo,'SECOND');
+ assert.equal(s.getStandard(edit.id,{onlyPublished:true}).serialNo,'FIRST');
+ assert.equal(s.listStandards({serialNo:'SECOND'}).find(row=>row.id===edit.id).serialNo,'SECOND');
+ const inherited = ()=>s.getDB().prepare("SELECT source_number FROM standard_drawing_sources WHERE standard_id=?").pluck().get(edit.id);
+ assert.equal(inherited(),'SOURCE');
+ const pending=s.submitStandard(edit.id,a,{...expected(edit),reviewerId:b.id});
+ assert.equal(s.getStandard(edit.id,{onlyPublished:true}).serialNo,'FIRST');
+ const released=s.reviewStandard(edit.id,{...expected(pending),approve:true},b);
+ assert.equal(s.getStandard(edit.id,{onlyPublished:true}).serialNo,'SECOND');
+ assert.equal(inherited(),undefined);
+ assert.equal(released.versions[1].serialNo,'FIRST');
+ assert.ok(released.changes.some(c=>c.fieldLabel==='内部料号' && c.description.includes('FIRST') && c.description.includes('SECOND')));
+ const other={...input,serialNo:'SECOND',customer:'另一客户'};
+ let token;
+ assert.throws(()=>s.saveInteractiveStandard(null,other,a),err=>{
+   token=err.warning.token;
+   return err.warning.hits[0].match==='共用料号，客户不同';
+ });
+ assert.throws(()=>s.saveInteractiveStandard(null,{...other,customer:'试制客户',duplicateConfirmation:token},a),
+   err=>err.warning.hits[0].exact);
+ assert.throws(()=>s.saveInteractiveStandard(null,{...other,customer:'试制客户',model:'OTHER'},a),
+   err=>err.warning.hits[0].match==='同料号、同客户，规格不同');
+ assert.equal(s.saveInteractiveStandard(null,{...other,duplicateConfirmation:token},a).serialNo,'SECOND');
+ const direct=s.saveInteractiveStandard(edit.id,{...expected(released),serialNo:'THIRD'},admin);
+ assert.equal(direct.serialNo,'THIRD');
+ assert.equal(s.getStandard(edit.id,{onlyPublished:true}).serialNo,'THIRD');
+ const records=['FIRST','THIRD'].map(serialNo=>({...input,customer:'试制客户',serialNo}));
+ const check=s.previewStandardImport(records,admin);
+ assert.equal(check.skipped,2);
+ const count=s.listStandards().length;
+ await s.confirmStandardImport(records,admin,check.token);
+ assert.equal(s.listStandards().length,count);
  console.log('standard review regression passed');
 } finally {s.closeDB();}
