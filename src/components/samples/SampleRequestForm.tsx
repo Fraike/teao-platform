@@ -1,3 +1,4 @@
+import { sampleCarrierFields } from '../../lib/samples';
 import { SampleTrackingField } from './SampleTrackingField';
 import { useRef, useState } from 'react';
 import { Alert, Button, ConfigProvider, Form, Input, Select, Space, Typography } from 'antd';
@@ -15,7 +16,7 @@ import styles from './Samples.module.css';
 
 interface Props {
   initial: SampleRequest; people: SamplePerson[]; busy: boolean; error: string;
-  shipment?: { shippedOn?: string; trackingNo?: string; editTracking: boolean; showEmail: boolean };
+  shipment?: { carrier?: string; shippedOn?: string; trackingNo?: string; editTracking: boolean; showEmail: boolean };
   allowSalesOwner?: boolean; isEditing?: boolean; status?: SampleStatus; sourceNumber?: string;
   draftId?: string; draftText?: string; onSaveDraft?: (value: SampleDraftInput) => void;
   onCancel: () => void; onSave: (value: SampleRequest) => void;
@@ -94,9 +95,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
         rules={[{ required: true, whitespace: true }]}><Input maxLength={240} /></Form.Item>
       <Form.Item name="project" label="客户项目号"
         tooltip="有车型项目代号时填写，例如 KX11。"><Input maxLength={120} placeholder="如 KX11（选填）" /></Form.Item>
-      {shipment ? <Form.Item name="shippedOn" label="实际寄出日" rules={[{ required: true, message: '请填写实际寄出日' }]}>
-        <SampleDatePicker maxDate={today} />
-      </Form.Item> : <Form.Item name="dueOn" label="预计送样日期" rules={[{ required: true, message: '请选择预计送样日期' }]}><SampleDatePicker /></Form.Item>}
+      {!shipment && <Form.Item name="dueOn" label="预计送样日期" rules={[{ required: true, message: '请选择预计送样日期' }]}><SampleDatePicker /></Form.Item>}
     </div>
     <div className={styles.recipientGrid}>
       <Form.Item name={['recipient', 'name']} label="收件人" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} /></Form.Item>
@@ -112,7 +111,7 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
 
   return <ConfigProvider theme={requestTheme}><div className={styles.formLayout}>
     <Form<RequestValues> form={form} layout="vertical" onValuesChange={() => { if (ocr?.progress !== undefined) clear(); }} initialValues={{ ...initial,
-      ...(shipment && { correctionReason: correctionReasons[0], shippedOn: shipment.shippedOn, trackingNo: shipment.trackingNo,
+      ...(shipment && { ...sampleCarrierFields(shipment.carrier), correctionReason: correctionReasons[0], shippedOn: shipment.shippedOn, trackingNo: shipment.trackingNo,
         items: initial.items.map((item, index) => ({ ...item, sourceLine: String(index + 1) })) }),
       ...initialReason(initial.reason ?? (!isEditing ? '客户送样' : undefined)), dueOn,
       salesId: isEditing || draftId ? initial.salesId : resending ? initial.salesId ?? defaultOwner : defaultOwner ?? initial.salesId }}
@@ -178,6 +177,12 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
       </section>
       <section className={styles.formSection} aria-label="跟单与送样原因">
       <Typography.Title level={5}>跟单与送样原因</Typography.Title>
+      {shipment && <div className={styles.shipmentGrid}>
+        {shipment.editTracking && <SampleTrackingField original={shipment.trackingNo} />}
+        <Form.Item name="shippedOn" label="实际寄出日" rules={[{ required: true, message: '请填写实际寄出日' }]}>
+          <SampleDatePicker maxDate={today} />
+        </Form.Item>
+      </div>}
       <div className={styles.grid}>
         {!shipment && <Form.Item name="salesId" label="跟单负责人" rules={[{ required: true }]}>
           <Select disabled={!allowSalesOwner} showSearch={{ optionFilterProp: 'label' }}
@@ -186,7 +191,6 @@ export function SampleRequestForm({ initial, shipment, people, busy, error, allo
               ...(!people.some(person => person.name === '王模君') ? [{ value: '__pending_sales_wang__', label: '王模君（待开通账号权限）', disabled: true }] : []),
             ]} />
         </Form.Item>}
-        {shipment?.editTracking && <SampleTrackingField original={shipment.trackingNo} />}
         <Form.Item name="reason" label="送样原因">
           <Select allowClear={!resending} placeholder="选择送样原因" options={SAMPLE_REASON_OPTIONS.map(value => ({ value, label: value }))} />
         </Form.Item>

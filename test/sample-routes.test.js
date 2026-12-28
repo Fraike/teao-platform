@@ -125,6 +125,10 @@ test('sample routes honor live permissions and project private fields through th
   const last = (await edit('admin', { version: 3, items: record.items })).data.data;
   assert.equal(last.items.length, 2);
   assert.equal(last.version, 4);
+  const manual = await edit('admin', { version: 4, carrier: '其他', customCarrier: '同城快运', trackingNo: 'D-0007' });
+  assert.equal(manual.data.data.carrier, '同城快运');
+  assert.equal(manual.data.data.registrationTrackingNo, 'D-0007');
+  assert.equal(await search('engineer', 'D-0007'), 1);
   assert.equal((await call('admin', registration, 'POST', record)).status, 200);
   assert.equal(wakes, 0);
   assert.equal((await call('engineer', '/api/notifications')).data.data.some(item => item.type === 'sample'), false);

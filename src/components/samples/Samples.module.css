@@ -180,7 +180,16 @@ details[open] > .resendSummary { margin-bottom: 8px; }
 .imagePreview :global(.ant-image-img) { object-fit: contain; }
 .imagePreview :global(.ant-alert) { padding: 8px 10px; }
 .imagePreview :global(.ant-alert + .ant-alert) { margin-top: 6px; }
-.grid > .imagePreview { order: 1; }
+.shipmentGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(158px, 30%); gap: 0 14px; }
+.shipmentGrid > .imagePreview { order: 1; grid-column: 1 / -1; }
+.trackingGroup > .carrierSelect { flex: 0 0 94px; min-width: 0; }
+.trackingGroup > .customCarrier { flex: 0 0 min(32%, 138px); min-width: 0; }
+.trackingGroup > .carrierArrow { flex: 0 0 32px; min-width: 0; padding-inline: 0; }
+.trackingGroup > :last-child { flex: 1; min-width: 0; }
+@media (max-width: 575px) {
+  .shipmentGrid { grid-template-columns: minmax(0, 1fr); }
+  .trackingGroup > .carrierSelect { flex-basis: 82px; }
+}
 @media (max-width: 480px) {
   .imagePreview { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }

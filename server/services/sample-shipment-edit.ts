@@ -1,7 +1,7 @@
 import type { Sample, SampleActor } from './sample-workflow.ts';
 import { actionsFor, canReadSampleBusiness, sampleLots } from './sample-workflow.ts';
 import { fail, field, obj } from './engineering-change-rules.ts';
-import { optional, resolveSampleItems, sampleItems, sampleRecipient, sampleShippedOn, sampleTrackingNo } from './sample-fields.ts';
+import { optional, resolveSampleItems, sampleItems, sampleRecipient, sampleShippedOn, sampleTracking } from './sample-fields.ts';
 import type { SampleProductLookup } from './sample-fields.ts';
 
 function correctedItems(sample: Sample, raw: unknown, lookup: SampleProductLookup) {
@@ -27,9 +27,9 @@ export function editShippedSample(sample: Sample, actor: SampleActor, body: Reco
   const note = field(body.note, '更正原因', 1000);
   const recipient = sampleRecipient(body.recipient, true);
   if (!canReadSampleBusiness(actor)) recipient.email = sample.recipient.email;
-  if (body.trackingNo !== undefined) {
-    if (!actionsFor(sample, actor).includes('correctShipment')) fail(403, '无权修改顺丰单号');
-    if (body.trackingNo !== sample.business.trackingNo) sample.business.trackingNo = sampleTrackingNo(body.trackingNo);
+  if (body.trackingNo !== undefined || body.carrier !== undefined) {
+    if (!actionsFor(sample, actor).includes('correctShipment')) fail(403, '无权修改快递信息');
+    Object.assign(sample.business, sampleTracking(body, sample.business));
   }
   const items = correctedItems(sample, body.items, lookup);
   // Old orders without a ledger must keep the signed quantities, even after a correction.

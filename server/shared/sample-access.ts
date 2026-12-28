@@ -33,6 +33,8 @@ export const SAMPLE_STAGES = {
 export function sampleStatusLabel(status: keyof typeof SAMPLE_STAGES, engineeringRegistration?: boolean) {
   return status === 'completed' && !engineeringRegistration ? '已结案' : SAMPLE_STAGE_LABELS[SAMPLE_STAGES[status]];
 }
+export const DEFAULT_SAMPLE_CARRIER = '顺丰速运';
+export const SAMPLE_CARRIERS = [DEFAULT_SAMPLE_CARRIER, '跨越速运', '京东快递', '中通快递', '圆通速递', '申通快递', '韵达快递', '极兔速递', '德邦快递', '邮政 EMS'];
 export const normalizeSampleTrackingNo = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 export const SAMPLE_TRACKING_PATTERN = /^(?:SF\d{13}|\d{12})$/;
 export const SAMPLE_ACTION = {

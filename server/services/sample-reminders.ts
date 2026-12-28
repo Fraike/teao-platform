@@ -8,7 +8,7 @@ import type { createSampleStore } from './samples.ts';
 import { sampleMessageTitle, taskAllowed } from './sample-tasks.ts';
 import type { SampleMessage } from './sample-tasks.ts';
 import type { SampleActor, SampleLookup } from './sample-workflow.ts';
-import { sampleLink, SAMPLE_PATH } from '../shared/sample-access.ts';
+import { DEFAULT_SAMPLE_CARRIER, sampleLink, SAMPLE_PATH } from '../shared/sample-access.ts';
 
 interface ReminderOptions {
   now?: () => Date;
@@ -24,7 +24,7 @@ const sampleNextSteps: Partial<Record<SampleMessage['key'], string>> = {
   in_production: '请完成样品制作，登记结果并签字。',
   pending_inspection: '请核对样品并登记检验结果，由本人签字。',
   pending_review: '请核对样品需求和制作结果，审核通过后由本人签字。',
-  pending_shipment: '审核已通过。寄出后请填写顺丰单号和实际寄出日期，保存即完成寄出登记。',
+  pending_shipment: '审核已通过。寄出后请填写快递公司、单号和实际寄出日期，保存即完成寄出登记。',
   shipped: '请跟进客户并记录本次反馈。如需继续跟进，请填写下次跟进日期。',
 };
 
@@ -34,6 +34,8 @@ function reminderContent(store: ReturnType<typeof createSampleStore>, actor: Sam
     `【${sampleMessageTitle(message)}】`,
     `样品单 ${message.number}`,
     sampleBrief(detail),
+    message.key === 'shipped' && detail.business?.trackingNo &&
+      `快递：${detail.business.carrier ?? DEFAULT_SAMPLE_CARRIER} ${detail.business.trackingNo}`,
     message.dueOn && `${message.key === 'shipped' ? '下次跟进日期' : '预计送样日期'}：${message.dueOn}`,
     sampleNextSteps[message.key],
     `处理入口：${new URL(sampleLink(message.sampleId), origin)}`,

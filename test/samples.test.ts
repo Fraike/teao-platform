@@ -115,6 +115,42 @@ test('a reviewer can make a sample and the assigned backup reviews it', () => {
   } finally { db.close(); }
 });
 
+test('manual carriers support shipment, carrier-only correction and custom names', async () => {
+  const db = new Database(':memory:');
+  try {
+    const store = createSampleStore(db, lookup, () => new Date('2026-12-08T04:00:00Z'));
+    store.configure(admin, { intakeId: intake.id, reviewerId: reviewer.id, backupIds: [] });
+    const { id } = store.create(sales, { customer: '测试客户', recipient: { name: '收件人', phone: '13800138000' },
+      items: [{ model: 'RD-T015', quantity: 1 }] });
+    const run = (user: typeof admin, action: string, data: Record<string, unknown>) =>
+      store.act(user, id, { action, version: store.detail(admin, id).version, ...data });
+    run(intake, 'finishProduction', { confirm: true, items: [{ categoryKey: 'gear_damper' }] });
+    run(reviewer, 'approve', { confirm: true });
+    const shipment = { trackingNo: '00123-ZT', shippedOn: '2026-12-08', carrier: '中通快递' };
+    expectStatus(() => run(sales, 'ship', { ...shipment, carrier: '其他', customCarrier: ' ' }), 400);
+    expectStatus(() => run(sales, 'ship', { ...shipment, trackingNo: '' }), 400);
+    assert.equal(run(sales, 'ship', shipment).business?.trackingNo, shipment.trackingNo);
+    const correction = { ...shipment, note: '更正快递公司', carrier: '圆通速递' };
+    expectStatus(() => run(otherSales, 'correctShipment', correction), 403);
+    const result = run(sales, 'correctShipment', correction);
+    assert.equal(result.status, 'shipped');
+    assert.equal(result.shippedOn, shipment.shippedOn);
+    assert.equal(result.business?.carrier, '圆通速递');
+    expectStatus(() => run(sales, 'correctShipment', correction), 400);
+    expectStatus(() => run(sales, 'correctShipment', { ...correction, carrier: '顺丰速运' }), 400);
+    run(sales, 'correctShipment', { ...correction, carrier: '其他', customCarrier: ' 本地快运 ' });
+    const row = store.list(sales, { view: 'sales', page: 1 }).rows[0];
+    assert.equal(row.carrier, '本地快运');
+    assert.equal(row.trackingNo, shipment.trackingNo);
+    const messages: string[] = [];
+    await createSampleReminderWorker(store, lookup, {
+      now: () => new Date('2026-12-08T04:00:00Z'), restDay: () => false,
+      send: async (id, body) => { if (id === sales.id) messages.push(body); },
+    }).drain();
+    assert.ok(messages.some(message => message.includes('快递：本地快运 00123-ZT')));
+  } finally { db.close(); }
+});
+
 test('old inspection tasks move to review only with a current production signature', () => {
   const db = new Database(':memory:');
   try {
@@ -606,6 +642,7 @@ test('post-shipment corrections keep signed evidence, task state and private fie
       items: [{ model: 'RD-T018', quantity: 4, sourceLine: '2' }, { model: 'NEW', quantity: 1, actualTorque: '伪造值' }],
       shippedOn: '2026-12-06' };
     expectStatus(() => run(otherSales, 'editShipment', edit), 403);
+    expectStatus(() => run(stranger, 'editShipment', { ...edit, carrier: '中通快递' }), 403);
     expectStatus(() => run(stranger, 'editShipment', { ...edit, trackingNo: '755123456780' }), 403);
     for (const invalid of [{ note: ' ' }, { shippedOn: '2026-12-09' }, { items: [] }, { items: [edit.items[0], edit.items[0]] }])
       expectStatus(() => run(maker, 'editShipment', { ...edit, ...invalid }), 400);

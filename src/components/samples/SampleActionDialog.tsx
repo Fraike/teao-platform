@@ -5,7 +5,7 @@ import { InputNumber, Card, Alert, Button, Checkbox, Form, Input, Modal, Select,
 import type { UploadFile } from 'antd';
 import { encodeChangeAttachment } from '../../lib/engineeringChange';
 import { SAMPLE_ACTION, SAMPLE_CLOSURE_RESULTS } from '../../../server/shared/sample-access.ts';
-import { sampleError } from '../../lib/samples';
+import { sampleCarrierFields, sampleError } from '../../lib/samples';
 import type { SampleAction, SampleDetail, SampleOptions, SamplePerson, SampleRequest } from '../../types/samples';
 import { SampleDatePicker } from './SampleDatePicker';
 import { SampleItemFields } from './SampleItemFields';
@@ -94,7 +94,7 @@ function ActionFields({ detail, action, options }: Pick<Props, 'detail' | 'actio
         {Object.values(detail.recipient).some(Boolean) && <Typography.Paragraph type="secondary">
           收件信息 {[detail.recipient.name, detail.recipient.phone, detail.recipient.address].filter(Boolean).join(' · ')}
         </Typography.Paragraph>}
-        <div className={styles.grid}>
+        <div className={styles.shipmentGrid}>
           <SampleTrackingField mode={action === 'ship' ? 'ship' : 'edit'} original={detail.trackingNo ?? detail.business?.trackingNo}
             recipient={detail.recipient.name} />
           <Form.Item name="shippedOn" label="实际寄出日" rules={required}><SampleDatePicker maxDate={today()} /></Form.Item>
@@ -152,6 +152,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   const initial = action === 'followUp' ? { followedOn: today() } : {
     items: detail.items, dueOn: detail.dueOn,
     recipient: detail.recipient,
+    ...sampleCarrierFields(detail.carrier ?? detail.business?.carrier),
     shippedOn: action === 'correctShipment' ? detail.shippedOn : today(), trackingNo: (detail.trackingNo ?? detail.business?.trackingNo),
   };
   async function submit(values: Record<string, unknown>) {
@@ -173,7 +174,7 @@ export function SampleActionDialog({ detail, action, options, userId, admin, bus
   return <Modal className={styles.actionModal} open title={title + ' · ' + detail.number} width={requestForm ? 1080 : action === 'editTechnical' || action === 'finishProduction' ? 760 : 620}
     footer={null} mask={{ closable: !busy && !encoding }} closable={!busy && !encoding} onCancel={onClose}>
     {requestForm ? <SampleRequestForm initial={detail}
-      shipment={action === 'editShipment' ? { shippedOn: detail.shippedOn, trackingNo: (detail.trackingNo ?? detail.business?.trackingNo),
+      shipment={action === 'editShipment' ? { carrier: detail.carrier ?? detail.business?.carrier, shippedOn: detail.shippedOn, trackingNo: (detail.trackingNo ?? detail.business?.trackingNo),
         editTracking: detail.actions.includes('correctShipment'), showEmail: Boolean(detail.business) } : undefined} people={options?.sales ?? []} busy={busy} error={error}
       allowSalesOwner={ownRequest} isEditing status={detail.status} onCancel={onClose}
       onSave={(value: SampleRequest) => { void onSubmit({ ...value }); }} /> :

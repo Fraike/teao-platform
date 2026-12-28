@@ -16,7 +16,7 @@ import { SampleArchives } from '../components/samples/SampleArchives';
 import { SampleHistoryDetailView } from '../components/samples/SampleHistoryDetailView';
 import { SampleTutorial } from '../components/samples/SampleTutorial';
 import { SampleShipmentRegistrationDialog } from '../components/samples/SampleShipmentRegistrationDialog';
-import { SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleLink, sampleStatusLabel } from '../../server/shared/sample-access.ts';
+import { DEFAULT_SAMPLE_CARRIER, SAMPLE_ENGINEERING, SAMPLE_SALES, SAMPLE_STAGE_LABELS, sampleLink, sampleStatusLabel } from '../../server/shared/sample-access.ts';
 import { sampleError, samplesApi } from '../lib/samples';
 import { useAuthStore } from '../lib/authStore';
 import { useTabPage } from '../lib/tabPageContext';
@@ -84,9 +84,9 @@ function ShipmentTracking({ row, edit }: { row: SampleListRow; edit: ShipmentEdi
   const action = row.engineeringRegistration ? 'editRegistration' : 'editShipment';
   const canEdit = row.actions?.includes(action) && (row.engineeringRegistration || row.actions.includes('correctShipment'));
   return <div className={styles.waybill}>
-    {row.trackingNo && <><span translate="no">{row.trackingNo}</span><CopyInfo text={row.trackingNo} label="顺丰单号" /></>}
+    {row.trackingNo && <><span translate="no">{row.carrier ?? DEFAULT_SAMPLE_CARRIER} · {row.trackingNo}</span><CopyInfo text={row.trackingNo} label={row.carrier ? '快递单号' : '顺丰单号'} /></>}
     {canEdit && !row.trackingNo && <Button color="primary" variant="filled" size="small" icon={<PlusOutlined />} onClick={() => edit(row, action)}>
-      补录顺丰单号</Button>}
+      补录快递单号</Button>}
   </div>;
 }
 
@@ -477,7 +477,7 @@ export function SampleManagementPage() {
         <div className={styles.filterBar}>
           <div className={styles.primaryFilters}>
             <label className={styles.filter}><span className={styles.filterLabel}>综合搜索</span>
-              <Input allowClear maxLength={160} placeholder="客户、联系人、电话、地址、单号…" title="支持客户、联系人、电话、地址、客户项目号、邮箱、样品单号及顺丰单号，多个关键词用空格分隔" value={filters.customer}
+              <Input allowClear maxLength={160} placeholder="客户、联系人、电话、地址、单号…" title="支持客户、联系人、电话、地址、客户项目号、邮箱、样品单号及快递单号，多个关键词用空格分隔" value={filters.customer}
                 onChange={event => changeFilter({ customer: event.target.value })} /></label>
             <label className={styles.filter}><span className={styles.filterLabel}>产品型号</span>
               <Input allowClear placeholder="搜索型号" value={filters.model}

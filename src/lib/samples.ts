@@ -1,3 +1,4 @@
+import { DEFAULT_SAMPLE_CARRIER, SAMPLE_CARRIERS } from '../../server/shared/sample-access.ts';
 import { standardCategoryKey } from '../../server/shared/product-classification.ts';
 import { api } from './api';
 import type { SampleAction, SampleConfig, SampleDetail, SampleDraft, SampleDraftInput, SampleListRow, SampleOptions, SampleProduct, SampleRequest, SampleSettings, SampleSettingsInput } from '../types/samples';
@@ -8,6 +9,10 @@ import { finishedProductModelNames, groupFinishedProductModels, productModelSear
 
 const base = '/api/samples';
 const itemUrl = (id: string) => base + '/' + encodeURIComponent(id);
+export function sampleCarrierFields(carrier = DEFAULT_SAMPLE_CARRIER) {
+  return SAMPLE_CARRIERS.includes(carrier) ? { carrier } : { carrier: '其他', customCarrier: carrier };
+}
+
 export const samplesApi = {
   list: (query: string, signal: AbortSignal) => api.get<{ data: { rows: SampleListRow[]; total: number } }>(base + '?' + query, { signal }),
   get: (id: string, signal: AbortSignal) => api.get<{ data: SampleDetail | SampleHistoryDetail }>(itemUrl(id), { signal }),

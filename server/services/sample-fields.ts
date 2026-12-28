@@ -1,7 +1,7 @@
 import { sampleCategories } from '../shared/standard-categories.ts';
 import { fail, field, obj } from './engineering-change-rules.ts';
-import type { SampleFollowUp, SampleItem, SampleProduct, SampleRecipient } from '../../src/types/samples.ts';
-import { nextSampleDate, normalizeSampleTrackingNo, SAMPLE_EMAIL_PATTERN, SAMPLE_TRACKING_PATTERN, validSamplePhone } from '../shared/sample-access.ts';
+import type { SampleBusiness, SampleFollowUp, SampleItem, SampleProduct, SampleRecipient } from '../../src/types/samples.ts';
+import { DEFAULT_SAMPLE_CARRIER, nextSampleDate, normalizeSampleTrackingNo, SAMPLE_EMAIL_PATTERN, SAMPLE_TRACKING_PATTERN, validSamplePhone } from '../shared/sample-access.ts';
 
 export type SampleProductLookup = (id: string) => SampleProduct | undefined;
 
@@ -90,10 +90,22 @@ export function sampleFollowUp(row: Record<string, unknown>, today: string): Sam
   };
 }
 
-export function sampleTrackingNo(value: unknown) {
-  const normalized = normalizeSampleTrackingNo(field(value, '顺丰单号', 160));
+export function sampleTracking(body: Record<string, unknown>, previous?: SampleBusiness, mode: 'ship' | 'edit' | 'registration' = 'edit') {
+  const name = body.carrier === undefined ? previous?.carrier ?? DEFAULT_SAMPLE_CARRIER
+    : field(body.carrier === '其他' ? body.customCarrier : body.carrier, '快递公司', 60);
+  if (name === '其他' || /[\r\n]/.test(name)) fail(400, '请填写实际快递公司名称');
+  // Missing carrier is the original SF record format.
+  const carrier = name === DEFAULT_SAMPLE_CARRIER || name === '顺丰' ? undefined : name;
+  const trackingNo = optional(body.trackingNo, '快递单号', 160);
+  if (!trackingNo && mode === 'registration') return { carrier, trackingNo };
+  if (mode !== 'ship' && previous && previous.trackingNo === trackingNo && previous.carrier === carrier) {
+    return { carrier, trackingNo };
+  }
+  if (!trackingNo || /[\r\n]/.test(trackingNo)) fail(400, '请填写快递单号');
+  if (carrier) return { carrier, trackingNo };
+  const normalized = normalizeSampleTrackingNo(trackingNo);
   if (!SAMPLE_TRACKING_PATTERN.test(normalized)) fail(400, '顺丰单号须为 SF 加 13 位数字，或 12 位纯数字');
-  return normalized;
+  return { carrier, trackingNo: normalized };
 }
 
 export function sampleShippedOn(value: unknown, today: string, required = false) {

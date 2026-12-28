@@ -9,7 +9,7 @@ import { SAMPLE_STAGE_LABELS, SAMPLE_STAGES, SAMPLE_STATUS } from '../shared/sam
 import { sampleLots } from './sample-workflow.ts';
 import type { SampleAction, SampleBusiness, SampleConfig, SampleDetail, SampleDraft, SampleFollowUp, SampleFollowUpRecord, SampleHistory, SampleListRow, SampleOptions, SampleRecipient, SampleRequest, SampleStatus, SampleView } from '../../src/types/samples.ts';
 import { fail, obj } from './engineering-change-rules.ts';
-import { optional, resolveSampleItems, sampleDate, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTrackingNo } from './sample-fields.ts';
+import { optional, resolveSampleItems, sampleDate, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTracking } from './sample-fields.ts';
 import type { SampleProductLookup } from './sample-fields.ts';
 import { createSampleAttachments } from './sample-attachments.ts';
 import { createSampleTasks, taskAllowed } from './sample-tasks.ts';
@@ -234,8 +234,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
 
   function registrationFields(body: Record<string, unknown>, today: string, previous?: Sample) {
     const shippedOn = sampleShippedOn(body.shippedOn, today, true);
-    const submitted = optional(body.trackingNo, '顺丰单号', 160);
-    const trackingNo = submitted && submitted !== previous?.business.trackingNo ? sampleTrackingNo(submitted) : submitted;
+    const tracking = sampleTracking(body, previous?.business, 'registration');
     const salesId = optional(body.salesId, '跟单负责人', 120);
     if (salesId && salesId !== previous?.salesId && !sampleSales(lookup(salesId))) fail(400, '请选择有样品业务权限的跟单负责人');
     const items = resolveSampleItems(sampleItems(body.items, false), productLookup);
@@ -250,7 +249,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
     const recipient = sampleRecipient(body.recipient);
     if (previous) recipient.email = previous.recipient.email;
     return { shippedOn, salesId, items, customer: optional(body.customer, '客户名称'), recipient,
-      registrationNote: optional(body.note, '工程备注', 2000), business: { ...previous?.business, trackingNo } };
+      registrationNote: optional(body.note, '工程备注', 2000), business: { ...previous?.business, ...tracking } };
   }
 
   const registerShipment = db.transaction((actor: SampleActor, input: unknown) => {
@@ -315,8 +314,8 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       const fields = Object.keys(changes.after);
       if (!fields.length) fail(400, '寄样信息没有变化');
       if (action === 'editShipment' && fields.includes('business')) {
-        changes.before.business = { trackingNo: before.business.trackingNo };
-        changes.after.business = { trackingNo: sample.business.trackingNo };
+        changes.before.business = { carrier: before.business.carrier, trackingNo: before.business.trackingNo };
+        changes.after.business = { carrier: sample.business.carrier, trackingNo: sample.business.trackingNo };
       }
       sample.history.push({ action, actorId: actor.id, actorName: signatureName(actor), at,
         version: ++sample.version, round: sample.round, note, fields, changes });
@@ -368,8 +367,8 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       ...(sample.engineeringRegistration && (engineering || actions.includes('editRegistration')) && {
         registrationNote: registrationNote ?? registrationNoteOf(sample),
       }),
-      ...(actions.includes('editRegistration') && { registrationTrackingNo: business.trackingNo }),
-      ...(actions.includes('correctShipment') && { trackingNo: business.trackingNo }),
+      ...(actions.includes('editRegistration') && { carrier: business.carrier, registrationTrackingNo: business.trackingNo }),
+      ...(actions.includes('correctShipment') && { carrier: business.carrier, trackingNo: business.trackingNo }),
       ...common, lots: sampleLots(sample), items: engineering ? sample.items : sampleItems(sample.items, false).map((item, index) =>
         canReadSampleBusiness(actor) ? { ...item, actualTorque: sample.items[index].actualTorque } : item),
       recipient: canReadSampleBusiness(actor) ? recipient : sharedRecipient(recipient),
@@ -444,7 +443,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       const itemSummaries = sample.items.map(({ model, requestedTorque, spec, quantity, actualTorque }) =>
         ({ model, requestedTorque, spec, quantity, ...(showMeasurement && actualTorque && { actualTorque }) }));
       return { id, number, customer, contact: sharedRecipient(sample.recipient ?? {}), project, status, createdAt, dueOn, shippedOn, engineeringRegistration,
-        ...(showMeasurement && (status === 'shipped' || status === 'completed') && { trackingNo: sample.business?.trackingNo }),
+        ...(showMeasurement && (status === 'shipped' || status === 'completed') && { carrier: sample.business?.carrier, trackingNo: sample.business?.trackingNo }),
         actions: actionsFor(sample, actor),
         myTask: Boolean(taskKey && taskUserId === actor.id && taskAllowed(taskKey, actor)),
         models: itemSummaries.map(item => item.model), itemSummaries, owner: ownerId ? names.get(ownerId) : undefined,

@@ -2,7 +2,7 @@ import { SampleTrackingField } from './SampleTrackingField';
 import { useState } from 'react';
 import { Alert, Form, Input, Modal, Select } from 'antd';
 import { isApiError } from '../../lib/api';
-import { sampleError, samplesApi } from '../../lib/samples';
+import { sampleCarrierFields, sampleError, samplesApi } from '../../lib/samples';
 import type { SampleDetail, SamplePerson, SampleShipmentRegistration } from '../../types/samples';
 import { SampleDatePicker } from './SampleDatePicker';
 import { SampleItemFields } from './SampleItemFields';
@@ -45,7 +45,7 @@ export function SampleShipmentRegistrationDialog({ people, onClose, onSaved, exi
     closable={!busy} mask={{ closable: !busy }} cancelButtonProps={{ disabled: busy }}
     onOk={() => form.submit()} onCancel={onClose}>
     <Form<SampleShipmentRegistration> form={form} className={styles.registration} layout="vertical" disabled={busy}
-      initialValues={initial} onFinish={submit}>
+      initialValues={{ ...initial, ...sampleCarrierFields(existing?.carrier ?? existing?.business?.carrier) }} onFinish={submit}>
       {error && <Alert type="error" showIcon title={error} className={styles.submitError} />}
       <section className={styles.formSection}>
         <h3>样品信息</h3>
@@ -53,11 +53,11 @@ export function SampleShipmentRegistrationDialog({ people, onClose, onSaved, exi
       </section>
       <section className={styles.formSection}>
         <h3>寄样记录</h3>
-        <div className={styles.grid}>
+        <div className={styles.shipmentGrid}>
+          <SampleTrackingField mode="registration" original={existing?.registrationTrackingNo} />
           <Form.Item name="shippedOn" label="实际寄出日期" rules={[{ required: true, message: '请选择实际寄出日期' }]}>
             <SampleDatePicker maxDate={today} />
           </Form.Item>
-          <SampleTrackingField mode="registration" original={existing?.registrationTrackingNo} />
         </div>
         <Form.Item name="note" label="工程备注"><Input.TextArea autoSize maxLength={2000} placeholder="选填" /></Form.Item>
       </section>

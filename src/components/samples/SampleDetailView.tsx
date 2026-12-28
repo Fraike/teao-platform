@@ -1,6 +1,6 @@
 import { demandTorque } from '../../../server/shared/sample-torque.ts';
 import { Button, Card, Collapse, Descriptions, Space, Tag, Typography } from 'antd';
-import { SAMPLE_ACTION, SAMPLE_STATUS, SAMPLE_STAGES, sampleStatusLabel } from '../../../server/shared/sample-access.ts';
+import { DEFAULT_SAMPLE_CARRIER, SAMPLE_ACTION, SAMPLE_STATUS, SAMPLE_STAGES, sampleStatusLabel } from '../../../server/shared/sample-access.ts';
 import { displaySampleTime, samplesApi } from '../../lib/samples';
 import type { SampleAction, SampleDetail, SampleItem } from '../../types/samples';
 import { ChangeAttachmentList } from '../engineeringChange/ChangeAttachmentList';
@@ -17,7 +17,7 @@ const labels: Record<string, string> = {
   weldDelay: '焊接延迟', weldTime: '焊接时间', pressure: '超声气压', weldHeight: '焊接高度',
   inspection: '检验结果', inspectionNote: '检验备注', items: '样品明细', recipient: '收件信息',
   name: '收件人', phone: '电话', address: '地址', email: '邮箱', business: '寄送跟进',
-  trackingNo: '顺丰单号', followedOn: '跟进日期', nextFollowUpOn: '下次跟进日', result: '跟进结果',
+  carrier: '快递公司', trackingNo: '快递单号', followedOn: '跟进日期', nextFollowUpOn: '下次跟进日', result: '跟进结果',
   feedback: '客户反馈', remark: '业务备注', attachments: '制作附件',
   closureResult: '结案结果', closureNote: '结案说明',
   makerId: '制作人', inspectorId: '检验人', reviewerId: '审核人', salesId: '跟单负责人',
@@ -96,6 +96,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
   const followUps = detail.followUps?.slice().sort((left, right) => (right.followedOn || right.at.slice(0, 10))
     .localeCompare(left.followedOn || left.at.slice(0, 10)) || right.version - left.version) ?? [];
   const businessSummary = business && fieldItems({
+    carrier: business.carrier ?? (business.trackingNo ? DEFAULT_SAMPLE_CARRIER : undefined),
     trackingNo: business.trackingNo,
     nextFollowUpOn: detail.status === 'shipped' ? business.nextFollowUpOn : undefined,
     closureResult: business.closureResult ?? (detail.status === 'completed' && !detail.engineeringRegistration ? '未记录结案结果' : undefined),
@@ -143,7 +144,7 @@ export function SampleDetailView({ detail, engineeringAccess, onAction, onApprov
     <Card size="small" title="样品需求">
       <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={info} />
       {detail.registrationNote && <div className={styles.values}>工程备注：{detail.registrationNote}</div>}
-      {!detail.business && (detail.trackingNo || detail.registrationTrackingNo) && <div>顺丰单号：{detail.trackingNo || detail.registrationTrackingNo}</div>}
+      {!detail.business && (detail.trackingNo || detail.registrationTrackingNo) && <div>{detail.carrier ?? DEFAULT_SAMPLE_CARRIER} · {detail.trackingNo || detail.registrationTrackingNo}</div>}
     </Card>
     {detail.lots?.some(lot => lot.scrapped) && <Card size="small" title="样品报废台账">
       {detail.lots.map((lot, i) => <div key={i}>{lot.model} {demandTorque(lot.requestedTorque)} · 第 {lot.round} 轮

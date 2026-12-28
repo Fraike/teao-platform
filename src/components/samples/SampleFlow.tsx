@@ -7,7 +7,7 @@ const steps = [
   { key: 'draft', title: '填写需求', text: '发起人核对产品、扭矩和数量。' },
   { key: 'making', title: SAMPLE_STAGE_LABELS.making, text: '接单／制作人按需求型号和数量完成样品后签字。' },
   { key: 'confirming', title: SAMPLE_STAGE_LABELS.confirming, text: '制作签字后，由审核人核对样品并签字。' },
-  { key: 'sending', title: SAMPLE_STAGE_LABELS.sending, text: '审核通过后，工程人员、管理员或跟单负责人登记顺丰单号。' },
+  { key: 'sending', title: SAMPLE_STAGE_LABELS.sending, text: '审核通过后，工程人员、管理员或跟单负责人登记快递公司和单号。' },
   { key: 'sent', title: SAMPLE_STAGE_LABELS.sent, text: '整单已寄出，在详情中记录业务跟进。' },
 ];
 

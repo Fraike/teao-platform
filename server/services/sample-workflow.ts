@@ -2,7 +2,7 @@ import { isRandomTorque, validMeasurement } from '../shared/sample-torque.ts';
 import { SAMPLE_CLOSURE_RESULTS, SAMPLE_ENGINEERING, SAMPLE_SALES, hasSampleAccess } from '../shared/sample-access.ts';
 import type { SampleLot, SampleAction, SampleAssignment, SampleAttachment, SampleBusiness, SampleConfig, SampleHistory, SampleItem, SampleRequest, SampleStatus } from '../../src/types/samples.ts';
 import { fail, field, obj } from './engineering-change-rules.ts';
-import { optional, resolveSampleItems, sampleDate, sampleFollowUp, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTrackingNo } from './sample-fields.ts';
+import { optional, resolveSampleItems, sampleDate, sampleFollowUp, sampleItems, sampleRecipient, sampleSchedule, sampleShippedOn, sampleTracking } from './sample-fields.ts';
 import type { SampleProductLookup } from './sample-fields.ts';
 
 export interface SampleActor {
@@ -373,17 +373,17 @@ export function applySampleAction(sample: Sample, actor: SampleActor, action: Sa
       break;
     case 'ship':
       if (!sample.history.some(row => row.round === round && row.signature === 'review')) fail(409, '当前轮次尚未审核签字');
-      sample.business.trackingNo = sampleTrackingNo(body.trackingNo);
+      Object.assign(sample.business, sampleTracking(body, sample.business, 'ship'));
       sample.shippedOn = sampleShippedOn(body.shippedOn, today);
       sample.status = 'shipped';
       break;
     case 'correctShipment': {
       field(note, '更正原因', 1000);
-      const submitted = optional(body.trackingNo, '顺丰单号', 160);
-      const trackingNo = submitted === sample.business.trackingNo ? submitted : sampleTrackingNo(submitted);
+      const tracking = sampleTracking(body, sample.business);
       const shippedOn = sampleShippedOn(body.shippedOn, today, true);
-      if (trackingNo === sample.business.trackingNo && shippedOn === sample.shippedOn) fail(400, '顺丰单号和实际寄出日没有变化');
-      sample.business.trackingNo = trackingNo;
+      if (tracking.carrier === sample.business.carrier && tracking.trackingNo === sample.business.trackingNo
+        && shippedOn === sample.shippedOn) fail(400, '快递公司、单号和实际寄出日没有变化');
+      Object.assign(sample.business, tracking);
       sample.shippedOn = shippedOn;
       break;
     }

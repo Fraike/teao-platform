@@ -183,18 +183,43 @@ test('sample list shows each specification and offers direct shipment registrati
     const submitShipment = shipment.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await act(async () => submitShipment.click());
     assert.equal(submitted.length, 2);
-    assert.match(shipment.textContent ?? '', /顺丰单号/);
+    assert.match(shipment.textContent ?? '', /快递单号/);
+    const group = shipment.querySelector('#trackingNo')!.closest('.ant-space-compact')!;
+    assert.ok(group.contains(shipment.querySelector('#carrier')));
+    assert.match(group.textContent ?? '', /顺丰/);
     assert.match(shipment.textContent ?? '', /截图识别请换用 Chrome 或 Edge/);
     assert.equal(shipment.querySelector('input[type=file]'), null);
-    await act(async () => setFieldValue('trackingNo', 'SF1234567890123'));
+    const chooseCarrier = async (name: string) => {
+      const field = shipment.querySelector<HTMLInputElement>('#carrier')!;
+      await act(async () => field.closest('.ant-select')!.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })));
+      const option = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(node => node.textContent === name);
+      assert.ok(option);
+      await act(async () => option.click());
+    };
+    await chooseCarrier('跨越速运');
+    assert.match(group.textContent ?? '', /跨越/);
+    assert.doesNotMatch(shipment.textContent ?? '', /截图识别/);
+    await chooseCarrier('其他');
+    assert.ok(group.contains(shipment.querySelector('#customCarrier')));
+    assert.doesNotMatch(shipment.textContent ?? '', /截图识别/);
+    await act(async () => setFieldValue('trackingNo', 'ZT001234'));
+    await act(async () => submitShipment.click());
+    assert.equal(submitted.length, 2);
+    await act(async () => setFieldValue('customCarrier', '本地快运'));
+    await chooseCarrier('中通快递');
+    assert.equal(shipment.querySelector('#customCarrier'), null);
     await act(async () => submitShipment.click());
     assert.equal(submitted.length, 3);
     assert.match(row('SAMPLE-3')?.textContent ?? '', /已寄出.*2026-12-04/);
+    const shipmentValues = (submitted[2] as { values: Record<string, unknown> }).values;
+    assert.equal(shipmentValues.carrier, '中通快递');
+    assert.equal(shipmentValues.customCarrier, undefined);
+    assert.equal(shipmentValues.trackingNo, 'ZT001234');
     assert.equal((submitted[2] as { id: string }).id, 'sample-3');
     assert.equal((submitted[2] as { version: number }).version, 3);
     const registered: SampleDetail = { ...baseDetail, id: 'sample-1', number: 'SAMPLE-1', version: 5,
       status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], customer,
-      registrationNote: '原备注', registrationTrackingNo: 'SF1234567890123', shippedOn: '2026-12-03',
+      registrationNote: '原备注', carrier: '本地快运', registrationTrackingNo: 'LOCAL001', shippedOn: '2026-12-03',
       items: [{ model: 'T013B', quantity: 10, requestedTorque: '随机扭矩', actualTorque: '650 gf·cm' }] };
     const savedGet = samplesApi.get;
     const savedAct = samplesApi.act;
@@ -211,6 +236,7 @@ test('sample list shows each specification and offers direct shipment registrati
     await act(async () => registrationMenu.find(item => item.textContent === '修改寄样信息')!.click());
     assert.equal(document.querySelector<HTMLInputElement>('#items_0_actualTorque')?.value, '650');
     assert.equal(document.querySelector<HTMLInputElement>('#trackingNo')?.value, registered.registrationTrackingNo);
+    assert.equal(document.querySelector<HTMLInputElement>('#customCarrier')?.value, '本地快运');
     assert.equal(document.querySelector<HTMLTextAreaElement>('#note')?.value, '原备注');
     await act(async () => setFieldValue('items_0_actualTorque', '720'));
     await act(async () => button('保存修改')!.click());
@@ -423,7 +449,7 @@ test('one recognized product is shared by all torque rows with the workflow visi
     assert.equal((document.getElementById('items_1_model') as HTMLInputElement).value, 'RD-T013B');
     assert.match(document.querySelector('[aria-current="step"]')?.textContent ?? '', /填写需求/);
     assert.ok(document.getElementById('salesId'));
-    assert.match(document.body.textContent ?? '', /登记顺丰单号/);
+    assert.match(document.body.textContent ?? '', /登记快递公司和单号/);
     assert.equal(document.querySelector('input[id="unassignedTorque"]'), null);
     await act(async () => document.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
     assert.equal(saved[0]?.salesId, 'wang');

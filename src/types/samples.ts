@@ -65,6 +65,7 @@ export interface SampleShipmentRegistration {
   customer?: string;
   recipient?: SampleRecipient;
   salesId?: string;
+  carrier?: string;
   trackingNo?: string;
 }
 export interface SampleFollowUp {
@@ -80,6 +81,7 @@ export interface SampleFollowUpRecord extends SampleFollowUp {
   version: number;
 }
 export interface SampleBusiness extends SampleFollowUp {
+  carrier?: string;
   trackingNo?: string;
   closureResult?: typeof SAMPLE_CLOSURE_RESULTS[number];
   closureNote?: string;
@@ -119,6 +121,7 @@ export interface SampleListItemSummary {
   quantity?: number | string;
 }
 export interface SampleListRow {
+  carrier?: string;
   trackingNo?: string;
   contact?: Pick<SampleRecipient, 'name' | 'address' | 'phone'>;
   id: string;
