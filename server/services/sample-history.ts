@@ -13,7 +13,7 @@ type ArchiveStore = ReturnType<typeof createSampleArchiveStore>;
 type SourceInput = { engineeringId: string; salesId: string };
 type SourceChoice = HistorySource['department'];
 export interface HistoryQuery {
-  view: string; customer?: string; model?: string; from?: string; to?: string; date?: string;
+  view: string; customer?: string; project?: string; model?: string; from?: string; to?: string; date?: string;
   owner?: string; status?: string; pending?: boolean; limit: number; offset: number;
 }
 
@@ -203,6 +203,11 @@ export function createSampleHistoryStore(directory: string, archives: () => Arch
       where.push('sample_matches(body,@customer,@sales,@engineering)');
       Object.assign(args, { customer: query.customer, sales: Number(mayRead(actor, 'sales')),
         engineering: Number(mayRead(actor, 'engineering')) });
+    }
+    if (query.project) {
+      if (!canReadSampleBusiness(actor)) return { rows: [], total: 0 };
+      where.push('instr(lower(project),lower(@project))>0');
+      args.project = query.project;
     }
     if (query.model) {
       where.push('instr(lower(model),lower(@model))>0');

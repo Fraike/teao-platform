@@ -17,7 +17,7 @@ import { actionsFor, applySampleAction, assignSampleReviewer, canReadSampleBusin
 import type { Sample, SampleActor, SampleLookup } from './sample-workflow.ts';
 
 interface SampleQuery {
-  view: SampleView; page: number; pageSize?: number; origin?: string; customer?: string; model?: string; owner?: string;
+  view: SampleView; page: number; pageSize?: number; origin?: string; customer?: string; project?: string; model?: string; owner?: string;
   status?: string; date?: string; from?: string; to?: string; pending?: boolean;
 }
 
@@ -406,6 +406,7 @@ export function createSampleStore(db: Database.Database, lookup: SampleLookup, n
       Object.assign(params, { customer: query.customer, sales: Number(canReadSampleBusiness(actor)),
         engineering: Number(engineeringView(actor)) });
     }
+    filter("instr(lower(json_extract(s.body,'$.project')),lower(@project))>0", 'project', query.project);
     filter(`EXISTS (SELECT 1 FROM json_each(s.body,'$.items') i
       WHERE instr(lower(json_extract(i.value,'$.model')),lower(@model))>0
         OR instr(lower(json_extract(i.value,'$.productNumber')),lower(@model))>0

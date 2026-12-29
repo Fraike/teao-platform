@@ -29,7 +29,7 @@ test('historical import requires confirmation, is idempotent and projects each s
     ['甲', 'T-014', '20', '2026-11-18', '750'], ['乙', 'T-018', '1', '2026-11-19', '800'],
   ] }));
   const business = archives.upload(admin, 'sales', '业务.xlsx', book({ 国内客户: [
-    ['名称', '产品型号', '数量', '寄样日期', '快递单号', '反馈情况'], ['甲', 'T013', '10', '2026-11-18', 'PRIVATE', 'PRIVATE FEEDBACK'],
+    ['名称', '产品型号', '数量', '寄样日期', '快递单号', '反馈情况', '项目代号'], ['甲', 'T013', '10', '2026-11-18', 'PRIVATE', 'PRIVATE FEEDBACK', 'KX11'],
     ['甲', 'T014', '15', '2026-11-18', '', ''],
   ], 国外客户: [['名称', '产品型号', '数量']] }));
   const input = { engineeringId: engineering.id, salesId: business.id };
@@ -47,6 +47,9 @@ test('historical import requires confirmation, is idempotent and projects each s
   assert.equal(history.preview(admin, input).alreadyImported, 5);
   const search = { view: 'sales', limit: 1, offset: 0, customer: '甲 private' };
   assert.equal(history.list(sales, search).total, 1);
+  assert.equal(history.list(sales, { ...search, project: 'kx1' }).total, 1);
+  assert.equal(history.list(sales, { ...search, project: 'private' }).total, 0);
+  assert.equal(history.list(engineer, { view: 'engineering', limit: 1, offset: 0, project: 'kx1' }).total, 0);
   assert.equal(history.list(sales, { ...search, customer: 'FEEDBACK' }).total, 0);
   assert.equal(history.list(engineer, { ...search, view: 'engineering' }).total, 0);
   const listing = history.list(engineer, { view: 'engineering', limit: 1, offset: 0, model: 'T-013' });

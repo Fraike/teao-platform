@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import { sampleBrief } from '../../server/shared/sample-message.ts';
-import { isRandomTorque, randomTorque } from '../../server/shared/sample-torque.ts';
+import { ShipmentItems, ShipmentItemsHeader } from '../components/samples/ShipmentItems';
 import { useIsMobile } from '../lib/useIsMobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, DatePicker, Drawer, Dropdown, Input, Modal, Pagination, Empty, Segmented, Select, Space, Spin, Tag, Typography } from 'antd';
@@ -25,7 +25,7 @@ import type { SampleAction, SampleDetail, SampleDraft, SampleDraftInput, SampleL
 import type { SampleHistoryDetail } from '../types/sampleHistory';
 import styles from '../components/samples/Samples.module.css';
 
-interface Filters { customer?: string; model?: string; owner?: string; status?: string; origin?: string; date?: string; from?: string; to?: string }
+interface Filters { customer?: string; project?: string; model?: string; owner?: string; status?: string; origin?: string; date?: string; from?: string; to?: string }
 type RequestDraft = SampleRequest & { sourceNumber?: string; draftId?: string; draftText?: string };
 const initialRequest = (salesId?: string, source?: SampleDetail): RequestDraft => ({
   salesId, sourceId: source?.id, sourceNumber: source?.number, customer: source?.customer,
@@ -57,6 +57,7 @@ function CustomerInfo({ row }: { row: SampleListRow }) {
   return <div className={styles.customerName}>
     <div><strong>{row.customer || (!text && '—')}</strong>
       {text && <CopyInfo text={text} label="收件信息" />}</div>
+    {row.project && <div className={styles.project} translate="no">项目：{row.project}</div>}
     {address && <span>{address}</span>}
     {person && <span>{person}</span>}
   </div>;
@@ -68,13 +69,6 @@ function SampleNumber({ row, open }: { row: SampleListRow; open: (id: string) =>
     {row.historical ? <Tag>历史档案</Tag> : row.engineeringRegistration
       ? <Tag color="orange">工程寄样登记</Tag> : <Tag color="blue">新建样品单</Tag>}
   </div>;
-}
-
-function torqueSummary(item: SampleListRow['itemSummaries'][number], row: SampleListRow) {
-  const value = item.requestedTorque || (row.historical ? item.spec : undefined);
-  if (!isRandomTorque(value)) return value || '—';
-  if (item.actualTorque) return randomTorque + ' · 实测 ' + item.actualTorque;
-  return randomTorque + (['completed', 'shipped', 'cancelled'].includes(row.status) ? ' · 未记录' : ' · 待测量');
 }
 
 type ShipmentEdit = (row: SampleListRow, action: SampleAction) => void;
@@ -92,30 +86,23 @@ function ShipmentTracking({ row, edit }: { row: SampleListRow; edit: ShipmentEdi
 
 function columns(view: SampleView, page: number, pageSize: number, open: (id: string) => void, tracking: (row: SampleListRow) => React.ReactNode): NonNullable<TableProps<SampleListRow>['columns']> {
   return [
-    { title: '序号', key: 'index', fixed: 'left', width: 56, align: 'center', render: (_, _row, index) => (page - 1) * pageSize + index + 1 },
+    { title: '序号', key: 'index', fixed: 'left', width: 50, align: 'center', render: (_, _row, index) => (page - 1) * pageSize + index + 1 },
     { title: '样品单号', key: 'number', width: 160, render: (_, row) =>
       <SampleNumber row={row} open={open} /> },
     { title: '客户信息', dataIndex: 'customer',
       render: (_, row) => <CustomerInfo row={row} /> },
-    { title: <div className={styles.specQuantity}><span>型号</span><span>扭矩</span><span>数量</span></div>,
-      key: 'specQuantity', render: (_, row) =>
-        <ul translate="no" className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
-          <li className={styles.specQuantity} key={index}>
-            <span>{item.model || row.models[index] || '—'}</span>
-            <span>{torqueSummary(item, row)}</span>
-            <span>{item.quantity ?? '—'}</span>
-          </li>) : row.models.map((model, index) => <li key={index}>{model}</li>)}</ul> },
-    { title: '状态', key: 'status', width: 104, render: (_, row) => <Space size={3} wrap>
+    { title: <ShipmentItemsHeader />, key: 'specQuantity', width: 300,
+      render: (_, row) => <ShipmentItems row={row} /> },
+    { title: '状态', key: 'status', width: 88, render: (_, row) => <Space size={3} wrap>
       <Tag color={row.historical ? undefined : row.status === 'shipped' || row.status === 'completed' ? 'green' : 'blue'}>
         {row.historical ? '历史已结束' : sampleStatusLabel(row.status, row.engineeringRegistration)}
       </Tag>
       {row.overdue && <Tag color="red">逾期</Tag>}
     </Space> },
-    { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 110, ellipsis: true,
+    { title: view === 'sales' ? '跟单负责人' : '当前处理人', dataIndex: 'owner', width: 98, ellipsis: true,
       render: value => value || '—' },
-    { title: '实际送样日期', dataIndex: 'shippedOn', width: 184,
+    { title: '实际送样日期', dataIndex: 'shippedOn', width: 162,
       render: (value, row) => <>{value || '—'}{tracking(row)}</> },
-    ...(view === 'sales' ? [{ title: '客户项目号', dataIndex: 'project', width: 112, ellipsis: true, responsive: ['xl' as const] }] : []),
   ];
 }
 
@@ -189,12 +176,13 @@ export function SampleManagementPage() {
   const selected = search.get('sampleId');
   const pending = search.get('pending') === '1';
   const savedDraft = draft?.ownerId === user?.id ? draft?.value : undefined;
-  const [debounced, setDebounced] = useState({ customer: '', model: '' });
+  const [debounced, setDebounced] = useState({ customer: '', project: '', model: '' });
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced({ customer: filters.customer?.trim() || '', model: filters.model?.trim() || '' }), 250);
+    const timer = window.setTimeout(() => setDebounced({ customer: filters.customer?.trim() || '',
+      project: filters.project?.trim() || '', model: filters.model?.trim() || '' }), 250);
     return () => window.clearTimeout(timer);
-  }, [filters.customer, filters.model]);
+  }, [filters.customer, filters.project, filters.model]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -278,7 +266,7 @@ export function SampleManagementPage() {
   };
   function resetFilters() {
     setFilters({});
-    setDebounced({ customer: '', model: '' });
+    setDebounced({ customer: '', project: '', model: '' });
     setPage(1);
   }
   const changeFilter = (update: Partial<Filters>) => {
@@ -479,6 +467,9 @@ export function SampleManagementPage() {
             <label className={styles.filter}><span className={styles.filterLabel}>综合搜索</span>
               <Input allowClear maxLength={160} placeholder="客户、联系人、电话、地址、单号…" title="支持客户、联系人、电话、地址、客户项目号、邮箱、样品单号及快递单号，多个关键词用空格分隔" value={filters.customer}
                 onChange={event => changeFilter({ customer: event.target.value })} /></label>
+            <label className={styles.filter}><span className={styles.filterLabel}>项目代号</span>
+              <Input allowClear maxLength={160} placeholder="搜索项目代号" value={filters.project}
+                onChange={event => changeFilter({ project: event.target.value })} /></label>
             <label className={styles.filter}><span className={styles.filterLabel}>产品型号</span>
               <Input allowClear placeholder="搜索型号" value={filters.model}
                 onChange={event => changeFilter({ model: event.target.value })} /></label>
@@ -521,16 +512,13 @@ export function SampleManagementPage() {
               <CustomerInfo row={row} />
               <Typography.Text type="secondary">{[row.owner, row.shippedOn, row.overdue && "逾期"].filter(Boolean).join(" · ")}</Typography.Text>
               <ShipmentTracking row={row} edit={openRowAction} />
-              <ul translate="no" className={styles.shipmentItems}>{row.itemSummaries?.length ? row.itemSummaries.map((item, index) =>
-                <li key={index}>{[item.model || row.models[index], torqueSummary(item, row),
-                  item.quantity == null ? undefined : `数量 ${item.quantity}`].filter(Boolean).join(" · ")}</li>) :
-                row.models.map((model, index) => <li key={index}>{model}</li>)}</ul>
+              <ShipmentItems row={row} mobile />
               {rowActions(row)}
             </Card>)}</div>}
           <Pagination simple current={page} pageSize={pageSize} total={result?.total ?? 0} onChange={changePage} showSizeChanger pageSizeOptions={[20, 50, 100]} />
-        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1300} tableLayout="fixed" size="small" rowKey="id"
+        </> : <ResponsiveTable cacheKey="sample-list" bottomScrollbar={false} minWidth={1200} tableLayout="fixed" size="small" rowKey="id"
           loading={!result && !listError} dataSource={result?.rows ?? []}
-          columns={[...columns(view, page, pageSize, pick, row => <ShipmentTracking row={row} edit={openRowAction} />), { title: '操作', width: 160,
+          columns={[...columns(view, page, pageSize, pick, row => <ShipmentTracking row={row} edit={openRowAction} />), { title: '操作', width: 152,
             render: (_, row) => rowActions(row) }]}
           pagination={{ current: page, pageSize, total: result?.total ?? 0, showSizeChanger: true, pageSizeOptions: [20, 50, 100], onChange: changePage }} />}
       </div>}

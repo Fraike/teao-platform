@@ -600,6 +600,11 @@ test('随机扭矩逐项签字校验，业务可查实测值，清单不含邮�
       items: [{ model: 'RD-T015', quantity: 1, requestedTorque: '随机扭矩' },
         { model: 'RD-T013B', quantity: 2, requestedTorque: '700 gf·cm' }] });
     assert.equal(store.list(sales, { view: 'sales', page: 1, customer: 'kx11 EXAMPLE.COM' }).total, 1);
+    const filters = { page: 1, project: 'kx1', customer: '测试', model: '015' };
+    assert.equal(store.list(sales, { ...filters, view: 'sales' }).total, 1);
+    assert.equal(store.list(intake, { ...filters, view: 'engineering' }).total, 1);
+    assert.equal(store.list(sales, { ...filters, view: 'sales', model: '999' }).total, 0);
+    assert.equal(store.list(sales, { view: 'sales', page: 1, project: '测试客户' }).total, 0);
     assert.equal(store.list(intake, { view: 'engineering', page: 1, customer: 'example.com' }).total, 0);
     expectStatus(() => store.act(admin, order.id, { action: 'editRegistration', version: 1 }), 403);
     const finish = (actualTorque?: string) => store.act(intake, order.id, {

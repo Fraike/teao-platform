@@ -94,7 +94,7 @@ export function registerSampleRoutes(app: Express, injectedStore?: Store, notify
     const origin = query('origin') ?? 'all';
     if (!['all', 'current', 'history', 'registration', 'request'].includes(origin)) fail(400, '无效的样品来源筛选');
     const status = query('status');
-    const filters = { view, page, pageSize, origin, customer: query('customer'), model: query('model'), owner: query('owner'),
+    const filters = { view, page, pageSize, origin, customer: query('customer'), project: query('project'), model: query('model'), owner: query('owner'),
       status: status === 'historical' ? undefined : status, date: query('date'), from: query('from'), to: query('to'),
       pending: query('pending') === 'true' } as const;
     const current = samples.list(req.user, filters);

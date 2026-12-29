@@ -5,6 +5,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App, Form } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
+import { ShipmentItems } from '../src/components/samples/ShipmentItems.tsx';
 import { SampleItemFields } from '../src/components/samples/SampleItemFields.tsx';
 import { SampleActionDialog } from '../src/components/samples/SampleActionDialog.tsx';
 import { SampleRequestForm } from '../src/components/samples/SampleRequestForm.tsx';
@@ -32,7 +33,7 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(new URLSearchParams(query).get('date'), 'shipped');
     requestedSize = new URLSearchParams(query).get('pageSize');
     return { data: { total: 4, rows: [{
-      id: 'sample-1', number: 'SAMPLE-1', models: ['T013B', 'T013B'], createdAt: '2026-12-01T00:00:00Z',
+      id: 'sample-1', number: 'SAMPLE-1', project: '960D抽屉杂物箱阻尼器项目', models: ['T013B', 'T013B'], createdAt: '2026-12-01T00:00:00Z',
       status: 'completed', engineeringRegistration: true, actions: ['editRegistration'], trackingNo: 'SF1234567890123', customer, contact: { address: '测试地址', name: '张三', phone: '13800138000' }, shippedOn: '2026-12-03', overdue: false, itemSummaries: [
         { model: 'T013B', requestedTorque: '选品阶段扭力随机 gf·cm', actualTorque: '650 gf·cm', quantity: 10 },
         { model: 'T013B', requestedTorque: '750 gf·cm', spec: '反向', quantity: 20 },
@@ -43,7 +44,9 @@ test('sample list shows each specification and offers direct shipment registrati
     }, { id: 'sample-3', number: 'SAMPLE-3', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
       status: review.status, shippedOn: review.shippedOn, actions: review.actions, overdue: false, itemSummaries: [],
     }, { id: 'sample-4', number: 'SAMPLE-4', models: ['T013B'], createdAt: '2026-12-01T00:00:00Z',
-      status: 'pending_shipment', actions: [], overdue: false, itemSummaries: [],
+      status: 'pending_shipment', actions: [], overdue: false,
+      itemSummaries: ['RD-T010', 'RD-T009', 'RD-T022C'].flatMap(model =>
+        [55, 75, 95].map(value => ({ model, requestedTorque: value + ' gf·cm', quantity: 15 }))),
     }] } };
   };
   const baseDetail: SampleDetail = {
@@ -73,11 +76,18 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.ok(document.querySelector('[data-table-scroll-root] .ant-table-content'));
     assert.equal(document.querySelector('[aria-label="左右拖动表格"]'), null);
     assert.equal(requestedSize, '50');
-    assert.match(title, /型号扭矩数量/);
+    assert.match(title, /型号扭矩（gf·cm）数量/);
+    assert.ok(document.querySelector('[placeholder="搜索项目代号"]'));
+    assert.doesNotMatch(title, /客户项目号/);
+    const grouped = button('SAMPLE-4')!.closest('tr')!;
+    assert.deepEqual([...grouped.querySelectorAll('td li')].map(el => el.textContent),
+      ['RD-T01055、75、95各 15', 'RD-T00955、75、95各 15', 'RD-T022C55、75、95各 15']);
+    assert.doesNotMatch(grouped.textContent!, /合计/);
     assert.match(title, /实际送样日期/);
     assert.doesNotMatch(title, /记录时间/);
     const customerCell = [...document.querySelectorAll('td')].find(cell => cell.textContent?.startsWith(customer));
     assert.ok(customerCell && !customerCell.classList.contains('ant-table-cell-ellipsis'));
+    assert.match(customerCell.textContent ?? '', /项目：960D抽屉杂物箱阻尼器项目/);
     assert.match(customerCell.textContent ?? '', /测试地址张三 13800138000/);
     assert.equal(document.querySelector('a[href^="tel:"]'), null);
     assert.match(button('SAMPLE-1')!.closest('td')!.textContent!, /工程寄样登记/);
@@ -131,7 +141,7 @@ test('sample list shows each specification and offers direct shipment registrati
     assert.equal(button('SAMPLE-1')?.closest('tr')?.cells[0].textContent, '1');
     assert.equal(button('SAMPLE-2')?.closest('tr')?.cells[0].textContent, '2');
     const rows = [...button('SAMPLE-1')!.closest('tr')!.querySelectorAll('td li')].map(node => node.textContent);
-    assert.deepEqual(rows, ['T013B随机扭矩 · 实测 650 gf·cm10', 'T013B750 gf·cm20']);
+    assert.deepEqual(rows, ['T013B随机扭矩 · 实测 650 gf·cm10', '75020']);
     assert.equal(button('复寄'), undefined);
     assert.equal(button('修改需求'), undefined);
     assert.equal(button('修改寄样信息'), undefined);
@@ -683,4 +693,23 @@ test('shipped corrections keep source rows, default the reason and require free 
     await act(async () => submit());
     assert.equal(submitted[2].trackingNo, '755123456780');
   } finally { await act(() => root.unmount()); samplesApi.catalog = load; }
+});
+
+
+test('shipment summary separates units, specs and quantities, without a total row', async () => {
+  const root = createRoot(document.getElementById('root')!);
+  const item = { model: 'T009', requestedTorque: '55 gf·cm', quantity: 15 };
+  const row = { id: 'example', number: 'example', createdAt: '', status: 'shipped' as const, overdue: false,
+    models: [], itemSummaries: [item, { ...item, requestedTorque: '75 gf·cm', quantity: 10 },
+      { ...item, requestedTorque: '95 gf·cm', spec: '反向' }, { ...item, requestedTorque: '1 kgf·cm' },
+      { ...item, requestedTorque: '随机扭矩', quantity: undefined }] };
+  try {
+    await act(async () => root.render(createElement(ShipmentItems, { row, mobile: true })));
+    const list = document.querySelector('#root ul')!;
+    assert.equal(list.children.length, 5);
+    assert.match(list.textContent!, /1 kgf·cm/);
+    assert.match(list.textContent!, /随机扭矩 · 未记录/);
+    assert.equal(list.lastElementChild?.lastElementChild?.textContent, '—');
+    assert.doesNotMatch(list.parentElement!.textContent!, /合计/);
+  } finally { await act(() => root.unmount()); }
 });
